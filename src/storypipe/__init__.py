@@ -1,2 +1,2 @@
 """StoryPipe: local-first, data-driven 2D SVG episode production engine."""
-__version__ = "0.4.1"
+__version__ = "0.4.2"

@@ -43,7 +43,9 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
     """State of every block prop of shot sh at frame f. actor_row(actor_id, frame) -> that actor's body row (for
     recomputing a holder's hand position at a past transition frame)."""
     tween = int((plan.get("director") or {}).get("prop_tween_frames", 3))
-    evs = sorted([e for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"] and e["channel"] == "prop"],
+    block_shots = {s["shot_id"] for s in plan.get("shots", []) if s.get("block_id") == sh.get("block_id")} or {sh["shot_id"]}
+    # (0.4.2) prop state carries across the shots of one block: a prop taken off in shot 1 stays in the hand in shot 2
+    evs = sorted([e for e in tl.get("events", []) if e["shot_id"] in block_shots and e["channel"] == "prop"],
                  key=lambda e: (e["start_frame"], e.get("index", 0)))
     shot_start = next(s["start_frame"] for s in tl["shots"] if s["shot_id"] == sh["shot_id"])
     out = {}

@@ -72,7 +72,7 @@ event marked as agent-supplied.
 
 ## Acting (0.4)
 - One base rig per character; clothing is an outfit (`cast/actor/shot outfit`). Never register a costume as a second rig.
-- Props in hands: `prop` channel with target = prop id and value `hold:<actor>:right_hand`, then `release|throw|drop|place:x,y`; start state via `held_by`.
+- Props in hands: `prop` channel with target = prop id and value `hold:<actor>:right_hand`, then `release|throw|drop|place:x,y`; start state via `held_by`. Prop state persists across the shots of a block (0.4.2).
 - Gaze: `look` channel / `actor.look_at`. Sounds: `sfx` channel with a library sfx id (stage WAVs with kind `sfx`).
 - Several shots in one line: `shot.cuts`. Pose sequences: rig `clips` + `clip` channel. Sitting/walking: pose `parts`, body `walk`.
 - `contract capabilities --json` lists what is supported and what is not.
