@@ -30,15 +30,22 @@ def validate_construction(rig: dict, rules: dict | None = None) -> dict:
     checks = []
     joints = rules.get("joints") or {}
     laterality = rules.get("laterality") or {}
+    limbs = (rig.get("skeleton") or {}).get("limbs") or {}
     for side, names in laterality.items():
         for n in names:
-            ok = n in joints or n in (rig.get("skeleton", {}).get("limbs") or {}) or True
-            # structural presence only when joints listed; never invent missing coordinates
-            if joints and n not in joints:
-                checks.append({"id": f"joint:{n}", "status": "fail", "detail": f"laterality {side} lists {n} but joints map has no entry"})
+            # structural presence only when joints listed; never invent missing coordinates / never `or True`
+            if joints:
+                if n not in joints:
+                    checks.append({"id": f"joint:{n}", "status": "fail",
+                                   "detail": f"laterality {side} lists {n} but joints map has no entry"})
+                else:
+                    checks.append({"id": f"joint:{n}", "status": "pass", "detail": "joint listed"})
+            elif n in limbs or any(n == (v.get("hand") if isinstance(v, dict) else None) for v in limbs.values()):
+                checks.append({"id": f"joint:{n}", "status": "not_evaluated",
+                               "detail": "present on skeleton but no construction.joints coordinates to measure"})
             else:
-                checks.append({"id": f"joint:{n}", "status": "pass" if joints else "not_evaluated",
-                               "detail": "joint listed" if joints else "no joints map — structural list only"})
+                checks.append({"id": f"joint:{n}", "status": "fail",
+                               "detail": f"laterality {side} lists {n} but neither joints nor skeleton references it"})
     props = rules.get("reference_proportions") or {}
     tol = float((rules.get("tolerance") or {}).get("length", 0.15))
     sizes = rules.get("part_sizes") or {}

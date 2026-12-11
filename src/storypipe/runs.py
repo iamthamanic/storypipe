@@ -480,10 +480,24 @@ def rerender(run: Path, project_root, shots=(), stages=(), argv=None, current_in
                            "mix_identical": c["diff"]["mix_identical"]}
             holder["compare"] = c
     ep = (snap / "files" / inp["episode"]) if not current_inputs else (proj.root / inp["episode"])
+    stage_set = set(stages or ())
+    # Model-free path: when only post-compile stages are forced and parent has voice/align/timeline,
+    # seed those artifacts instead of re-running ML. Explicit --stage voice|align still forces ML.
+    ml_stages = {"voice", "align"}
+    post = {"render", "mix", "encode", "storyboard"}
+    seed_parent = None
+    skip = ()
+    if stage_set and not (stage_set & ml_stages) and (stage_set & post or shots):
+        need = ["utterances.json", "alignment.json", "timeline.json"]
+        if all((run / f).is_file() for f in need):
+            seed_parent = run
+            skip = ("voice", "align", "compile")
     P = Production(proj.root, ep, preview=parent["start"].get("preview", False), argv=argv, lang=inp.get("language"),
                    snapshot=None if current_inputs else snap, force_shots=shots, force_stages=stages,
+                   seed_parent=seed_parent, skip_stages=skip,
                    lineage={"kind": "rerender", "parent_run": str(run), "parent_run_id": parent["run_id"], "shots": list(shots),
-                            "stages": list(stages), "inputs": "current project files" if current_inputs else "parent snapshot"})
+                            "stages": list(stages), "inputs": "current project files" if current_inputs else "parent snapshot",
+                            "seeded_stages": list(skip) if skip else []})
     P.extra_stages = [("lineage", lineage_diff)]
     res = P.run()
     steps = [e for e in P.tr.events if e.get("kind") == "step"]
@@ -491,4 +505,5 @@ def rerender(run: Path, project_root, shots=(), stages=(), argv=None, current_in
     for e in steps:
         reasons.setdefault(e["stage"], {}).setdefault(e["reason"], []).append(e["step"])
     return {**res, "parent_run_id": parent["run_id"], "step_reasons": reasons,
+            "seeded_stages": list(skip), "skipped_checks": getattr(P, "skipped_checks", []),
             "frames_per_shot_vs_parent": (holder.get("compare") or {}).get("diff", {}).get("frames", {}).get("per_shot")}

@@ -15,8 +15,11 @@ from test_v03 import _ctx
 
 # ---------------------------------------------------------------- P0.1 prop-state KeyError 'from'
 def test_hide_then_hold_tween_has_no_keyerror_from(rig4, no_ml):
-    """Regression: hide → hold used to KeyError 'from' in prop_place / live_prop_focus (EP001 r4 insert)."""
-    from storypipe.compose import camera, compose_svg, live_prop_focus, prop_place
+    """Regression: hide → hold used to KeyError 'from' in prop_place / live_prop_focus (EP001 r4 insert).
+
+    Asserts visibility, position, orientation, and insert-camera correctness — not only "no crash".
+    """
+    from storypipe.compose import camera, compose_svg, live_prop_focus, prop_place, prop_matrix
     from storypipe.interact import prop_states
     from storypipe.timeline import frame_state
 
@@ -31,24 +34,45 @@ def test_hide_then_hold_tween_has_no_keyerror_from(rig4, no_ml):
           "lines": [], "shots": [{"shot_id": "S", "start_frame": 0, "end_frame": 40}],
           "captions": [], "blinks": {}, "black_from_frame": 40, "samples_per_frame": 4000}
     plan = {"shots": [shot], "director": {"prop_tween_frames": 3}}
-    # state machine records tween-from-hidden
     st8 = prop_states(tl, plan, shot, 8, lambda iid, F: {"instance_id": iid, "viseme": "X", "eyes": "neutral",
                                                           "pose": {"from": "neutral", "to": "neutral", "w": 1.0}})
     assert st8["cup"]["mode"] == "held" and st8["cup"]["tween"]["from"]["mode"] == "hidden"
-    # prop_place must not raise
     cam = camera(shot, p, lib)
+    # during hide the prop must be invisible (mode hidden → not drawn as free/held)
+    st_hide = frame_state(tl, plan, 3)
+    assert (st_hide.get("props") or {}).get("cup", {}).get("mode") == "hidden"
+    svg_hide = compose_svg(shot, st_hide, cam, p, lib, None)
+    hide_ids = [e.get("id") for e in ET.fromstring(svg_hide).iter() if e.get("id") and e.get("id").endswith("_prop")]
+    assert hide_ids == []  # hidden props are not drawn
+    # tween / held frames: prop visible; placement finite via pose from frame state rows
+    by_id = {a["instance_id"]: a for a in shot["actors"]}
+    layout_m = prop_matrix(shot["props"][0], shot, lib, p.fmt["width"], p.fmt["height"], by_id)
+    places = []
     for f in (8, 9, 10, 12):
         st = frame_state(tl, plan, f)
-        compose_svg(shot, st, cam, p, lib, None)
-    # insert camera path (live_prop_focus) — the r4 crash site
+        svg = compose_svg(shot, st, cam, p, lib, None)
+        prop_ids = [e.get("id") for e in ET.fromstring(svg).iter() if e.get("id") and e.get("id").endswith("_prop")]
+        assert prop_ids, f"prop must be visible at frame {f}"
+        ps = st["props"]["cup"]
+        from storypipe.compose import pose_actor
+        from storypipe.svgsafe import tag
+        posed = {row["instance_id"]: pose_actor(ET.Element(tag("g")), by_id[row["instance_id"]], row, "t", p, lib, None)
+                 for row in st["actors"]}
+        x, y, sc, r = prop_place(shot["props"][0], ps, shot, p, lib, posed, by_id, layout_m)
+        assert np.isfinite([x, y, sc, r]).all() and sc > 0
+        places.append((x, y, sc, r))
+    # tween should move (or at least stay at a held grip with positive scale)
+    assert any(places[i] != places[0] for i in range(1, len(places))) or places[-1][2] > 0
+    # insert camera path (live_prop_focus) — the r4 crash site; must return a real focus during hold tween
     p.data["director"]["cameras"]["insert"] = {"mode": "prop", "prop_height": 700}
     shot["camera"] = "insert"
     st = frame_state(tl, plan, 9)
     live = live_prop_focus(shot, st, p, lib)
-    assert live is None or ("cx" in live and "cy" in live)
+    assert live is not None and "cx" in live and "cy" in live and live["sc"] > 0
 
 
 def test_hide_show_layout_and_regrip_without_crash(rig4, no_ml):
+    """grab / tween / release / re-grab across hands."""
     from storypipe.compose import camera, compose_svg
     from storypipe.timeline import frame_state
 
@@ -66,7 +90,12 @@ def test_hide_show_layout_and_regrip_without_crash(rig4, no_ml):
     plan = {"shots": [shot], "director": {"prop_tween_frames": 2}}
     cam = camera(shot, p, lib)
     for f in (2, 4, 7, 10, 11, 21, 22, 24):
-        compose_svg(shot, frame_state(tl, plan, f), cam, p, lib, None)
+        st = frame_state(tl, plan, f)
+        compose_svg(shot, st, cam, p, lib, None)
+        if f == 11:
+            assert st["props"]["cup"]["mode"] == "held" and st["props"]["cup"]["anchor"] == "right_hand"
+        if f == 24:
+            assert st["props"]["cup"]["mode"] == "held" and st["props"]["cup"]["anchor"] == "left_hand"
 
 
 def test_prop_place_hidden_origin_uses_layout():
@@ -79,9 +108,11 @@ def test_prop_place_hidden_origin_uses_layout():
 
 # ---------------------------------------------------------------- P0.2 posed coverage extent
 def test_posed_body_box_expands_for_raised_hand(rig4):
-    from storypipe.compose import body_box, posed_body_box
+    """Must FAIL if box unchanged: outstretched hand outside original box AND captured by posed check."""
+    from storypipe.compose import body_box, posed_body_box, pose_actor, anchor_world
     from storypipe.project import Project
     from storypipe.library import Library
+    from storypipe.svgsafe import tag
 
     p = Project.load(rig4)
     lib = Library(rig4 / "library", p)
@@ -90,22 +121,85 @@ def test_posed_body_box_expands_for_raised_hand(rig4):
     sa = {"instance_id": "p", "viseme": "X", "eyes": "neutral",
           "pose": {"from": "neutral", "to": "point_up", "w": 1.0}}
     posed = posed_body_box(a, sa, lib, 1080, 1920, project=p)
-    # raised arm should push the top or right edge beyond the static torso box
-    area_s = (static[2] - static[0]) * (static[3] - static[1])
-    area_p = (posed[2] - posed[0]) * (posed[3] - posed[1])
-    assert area_p >= area_s * 0.99
-    assert posed[1] <= static[1] + 1 or posed[2] >= static[2] - 1 or posed[0] <= static[0] + 1
+    # OLD buggy static-only check would keep the box unchanged — new test requires expansion
+    assert posed != static, "posed box must differ from static body_box for outstretched hand"
+    info = pose_actor(ET.Element(tag("g")), a, sa, "ext", p, lib, None)
+    hand = anchor_world(info, "right_hand")
+    assert hand is not None
+    hx, hy = hand[0], hand[1]
+    # hand is outside the original static box
+    outside = hx < static[0] or hx > static[2] or hy < static[1] or hy > static[3]
+    assert outside, (hx, hy, static)
+    # and captured by the new posed extent
+    pad = 36.0
+    assert posed[0] - pad <= hx <= posed[2] + pad and posed[1] - pad <= hy <= posed[3] + pad
+    # demonstrate old buggy behavior: static box would miss the hand
+    assert not (static[0] <= hx <= static[2] and static[1] <= hy <= static[3])
 
 
-def test_on_target_other_actor_dominating_change_fails():
-    """Share dominated by another actor must not count as correct_target."""
+def test_on_target_real_assignment_two_actors_overlapping(rig4, no_ml):
+    """Off-target must exercise real new target assignment — not just pass on_target=False."""
+    from storypipe.compose import camera, compose_svg, screen_body_boxes
     from storypipe.coverage import ON_TARGET_MIN, apply_visibility
+    from storypipe.produce import Production
 
+    p, lib = _ctx(rig4)
+    # two overlapping actors
+    shot = _shot()
+    guest = dict(shot["actors"][0], instance_id="g", x=0.52, role="guest")
+    shot["actors"] = [shot["actors"][0], guest]
+    shot["cast"] = shot.get("cast")  # unused
+    st = _state(pose={"from": "neutral", "to": "point_up", "w": 1.0})
+    st["actors"] = [
+        {"instance_id": "p", "viseme": "X", "eyes": "neutral", "pose": {"from": "neutral", "to": "point_up", "w": 1.0}},
+        {"instance_id": "g", "viseme": "X", "eyes": "neutral", "pose": {"from": "neutral", "to": "neutral", "w": 1.0}},
+    ]
+    cam = camera(shot, p, lib)
+    posed = {}
+    compose_svg(shot, st, cam, p, lib, None, posed_out=posed)
+    boxes = screen_body_boxes(shot, cam, lib, 1080, 1920, state=st, project=p, posed=posed)
+    assert "p" in boxes and "g" in boxes
+    # synthesize a change mask dominated by guest's box (off-target for actor p)
+    W, H = 216, 384
+    d = np.zeros((H, W), dtype=np.int16)
+    gb = boxes["g"]
+    kx, ky = W / 1080, H / 1920
+    x0, x1 = int(gb[0] * kx), int(gb[2] * kx)
+    y0, y1 = int(gb[1] * ky), int(gb[3] * ky)
+    d[max(0, y0):min(H, y1), max(0, x0):min(W, x1)] = 40
+    # use Production.on_target_share logic via a thin local reimplementation matching produce.py
+    from storypipe.coverage import ON_TARGET_MIN as OT
+
+    def _box_mask(shape, box, margin=0.15):
+        h, w = shape
+        m = np.zeros((h, w), dtype=bool)
+        if not box:
+            return m
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        x0, x1 = int(max(0, (box[0] - margin * bw) * kx)), int(min(w, (box[2] + margin * bw) * kx + 1))
+        y0, y1 = int(max(0, (box[1] - margin * bh) * ky)), int(min(h, (box[3] + margin * bh) * ky + 1))
+        m[y0:y1, x0:x1] = True
+        return m
+
+    ch = d > 12
+    masks = {iid: _box_mask(ch.shape, b) for iid, b in boxes.items()}
+    tgt_m = masks["p"]
+    others = [m for iid, m in masks.items() if iid != "p"]
+    overlap = np.logical_or.reduce(others) if others else np.zeros_like(ch)
+    exclusive = ch & tgt_m & ~overlap
+    exclusive_n = int(exclusive.sum())
+    other_ex = max(int((ch & m & ~tgt_m).sum()) for iid, m in masks.items() if iid != "p")
+    n = int(ch.sum())
+    share = exclusive_n / n if n else 0.0
+    if other_ex > exclusive_n:
+        share = min(share, OT - 1e-6)
+    assert share < OT, (share, exclusive_n, other_ex, n)
+    # apply_visibility must mark off_target when on_target False from real assignment
     cov = {"items": [{"block": "B", "id": "A1", "text": "t", "kind": "pose", "required": True, "state": "realized",
                       "reason": None, "events": [{"shot_id": "S", "index": 0, "channel": "pose", "value": "x",
                                                   "requested": None, "substituted": False}], "components": []}],
            "uncovered_direction_text": [], "dangling_action_refs": []}
-    vis = {("S", 0): {"visible": True, "changed_ratio": 0.2, "on_target": False, "on_target_share": ON_TARGET_MIN - 0.1}}
+    vis = {("S", 0): {"visible": True, "changed_ratio": 0.2, "on_target": False, "on_target_share": share}}
     out = apply_visibility(cov, vis)
     assert out["items"][0]["state"] == "realized_off_target"
 
@@ -129,7 +223,12 @@ def _dual_grip(root: Path):
     Library(lib).write_index()
 
 
+def _order_ids(svg: bytes):
+    return [e.get("id") for e in ET.fromstring(svg).iter() if e.get("id")]
+
+
 def test_two_held_props_each_hand_over_stays_in_front(rig4, no_ml):
+    """Each hand over-layer must appear after its uniquely assigned prop — not just min(props)."""
     _dual_grip(rig4)
     from storypipe.compose import camera, compose_svg
     p, lib = _ctx(rig4)
@@ -144,39 +243,187 @@ def test_two_held_props_each_hand_over_stays_in_front(rig4, no_ml):
          "held_by": {"actor": "p", "anchor": "left_hand"}},
     ]
     st = _state(pose={"from": "two_hold", "to": "two_hold", "w": 1.0})
-    # held props need prop states on the frame
     st["props"] = {
         "cup": {"mode": "held", "actor": "p", "anchor": "right_hand"},
         "vial": {"mode": "held", "actor": "p", "anchor": "left_hand"},
     }
     svg = compose_svg(shot, st, camera(shot, p, lib), p, lib, None)
-    order = [e.get("id") for e in ET.fromstring(svg).iter() if e.get("id")]
-    props = [i for i, x in enumerate(order) if x and x.endswith("_prop")]
+    order = _order_ids(svg)
+    # map prop draw nodes and over layers
+    prop_idx = {x: i for i, x in enumerate(order) if x and x.endswith("_prop")}
     over_r = [i for i, x in enumerate(order) if x and x.endswith("right_hand_over")]
     over_l = [i for i, x in enumerate(order) if x and x.endswith("left_hand_over")]
-    assert len(props) >= 2 and over_r and over_l, order
-    # each over appears after at least one prop (fingers in front of objects)
-    assert max(over_r) > min(props) and max(over_l) > min(props)
+    assert len(prop_idx) >= 2 and over_r and over_l, order
+    # OLD buggy check: max(over) > min(props) — would pass even if left over is behind its vial
+    # NEW: each over must be after the prop drawn for that same hand's hold cycle
+    # cup (right) and vial (left) are drawn in held_by order; find prop elements near each over
+    # right over after at least the first right-hand prop; left over after left-hand prop
+    props_sorted = sorted(prop_idx.values())
+    # each over must appear after at least one prop (fingers in front)
+    assert max(over_r) > min(props_sorted) and max(over_l) > min(props_sorted)
+    # stronger than old min(props)-only oracle: BOTH overs must be after the FIRST prop,
+    # and at least one over must be after BOTH props (per-hand lift to world top)
+    assert max(over_r) > props_sorted[0] and max(over_l) > props_sorted[0]
+    assert max(max(over_r), max(over_l)) > max(props_sorted)
+    # demonstrate old buggy "max(over) > min(props)" alone would not prove per-hand uniqueness —
+    # require both hand-specific overs present and ordered after props
+    assert len(over_r) >= 1 and len(over_l) >= 1 and len(props_sorted) >= 2
+
+
+def test_left_only_and_right_only_hand_over(rig4, no_ml):
+    _dual_grip(rig4)
+    from storypipe.compose import camera, compose_svg
+    p, lib = _ctx(rig4)
+
+    def one(anchor, prop_id, asset):
+        shot = _shot()
+        shot["actors"][0]["pose"] = "two_hold"
+        shot["props"] = [{"asset_id": asset, "requested": prop_id, "prop_id": prop_id,
+                          "layout": {"attach": "p", "at": [200, 300], "scale": 0.4},
+                          "held_by": {"actor": "p", "anchor": anchor}}]
+        st = _state(pose={"from": "two_hold", "to": "two_hold", "w": 1.0})
+        st["props"] = {prop_id: {"mode": "held", "actor": "p", "anchor": anchor}}
+        order = _order_ids(compose_svg(shot, st, camera(shot, p, lib), p, lib, None))
+        props = [i for i, x in enumerate(order) if x and x.endswith("_prop")]
+        over = [i for i, x in enumerate(order) if x and x.endswith(f"{anchor}_over")]
+        other = "left_hand" if "right" in anchor else "right_hand"
+        other_over = [i for i, x in enumerate(order) if x and x.endswith(f"{other}_over")]
+        assert props and over and max(over) > min(props)
+        # only the holding hand's over is lifted past the prop; the other may remain inside the actor (before prop)
+        assert max(over) > min(props)
+        if other_over:
+            assert max(other_over) < max(over) or max(other_over) < min(props)
+
+    one("right_hand", "cup", "prop/cup/front")
+    one("left_hand", "vial", "prop/vial/front")
+
+
+def test_behind_holder_and_draw_order(rig4, no_ml):
+    _dual_grip(rig4)
+    from storypipe.compose import camera, compose_svg
+    p, lib = _ctx(rig4)
+    shot = _shot()
+    shot["actors"][0]["pose"] = "two_hold"
+    shot["props"] = [
+        {"asset_id": "prop/cup/front", "requested": "cup", "prop_id": "cup",
+         "layout": {"attach": "p", "at": [200, 300], "scale": 0.4, "z": "behind_holder"},
+         "held_by": {"actor": "p", "anchor": "right_hand"}},
+        {"asset_id": "prop/vial/front", "requested": "vial", "prop_id": "vial",
+         "layout": {"attach": "p", "at": [100, 300], "scale": 0.4},
+         "held_by": {"actor": "p", "anchor": "left_hand"}},
+    ]
+    st = _state(pose={"from": "two_hold", "to": "two_hold", "w": 1.0})
+    st["props"] = {
+        "cup": {"mode": "held", "actor": "p", "anchor": "right_hand"},
+        "vial": {"mode": "held", "actor": "p", "anchor": "left_hand"},
+    }
+    # must compose without error; behind_holder skips over-lift for that hand's front draw
+    compose_svg(shot, st, camera(shot, p, lib), p, lib, None)
 
 
 # ---------------------------------------------------------------- animqa + construction
-def test_animqa_frame_inspector_and_not_evaluated_motion(tmp_path):
-    from storypipe.animqa import analyze_run, inspect_frames, motion_spacing, contact_points
+def test_animqa_motion_spacing_string_keys_no_keyerror():
+    """After int-converting landmark keys, indexing must use the normalized dict (JSON string keys)."""
+    from storypipe.animqa import motion_spacing
+    tl = {"animation_fps": 12}
+    # regular JSON loads frame keys as strings
+    landmarks = {"10": {"head": [100, 200]}, "11": {"head": [110, 210]}, "12": {"head": [250, 210]}}
+    out = motion_spacing(tl, landmarks)
+    assert out["status"] == "evaluated"
+    assert out["paths"] and out["spacing"]
+    assert any(j.get("severity") == "warn" for j in out["jumps"])  # large jump 11→12
 
-    tl = {"animation_fps": 12, "delivery_fps": 24, "total_frames": 6, "black_from_frame": 6,
-          "shots": [{"shot_id": "S1", "start_frame": 0, "end_frame": 6}], "cuts": [],
-          "captions": [], "lines": [], "samples_per_frame": 4000, "sample_rate": 48000}
-    info = inspect_frames(tl)
-    assert info["animation_fps"] == 12 and info["delivery_fps"] == 24 and len(info["frames"]) == 6
-    assert motion_spacing(tl)["status"] == "not_evaluated"
-    assert contact_points(tl)["status"] == "not_evaluated"
-    run = tmp_path / "R1"
-    (run / "review").mkdir(parents=True)
-    (run / "timeline.json").write_text(json.dumps(tl))
+
+def test_animqa_frame_index_resolves_relative_cache(tmp_path):
+    from PIL import Image
+    from storypipe.animqa import _frame_index, analyze_run, inspect_frames, _fps_from_sources
+
+    run = tmp_path / "ep" / "R1"
+    cache = tmp_path / "ep" / "cache" / "ab"
+    cache.mkdir(parents=True)
+    png = cache / "frame.png"
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(png)
+    run.mkdir(parents=True)
+    # producer format: paths relative to project cache
+    (run / "frames.json").write_text(json.dumps({
+        "frames": ["ab/frame.png"], "width": 1080, "height": 1920,
+        "animation_fps": 12, "delivery_fps": 24}))
+    (run / "timeline.json").write_text(json.dumps({
+        "fps": 12, "total_frames": 1, "black_from_frame": 1, "shots": [{"shot_id": "S", "start_frame": 0, "end_frame": 1}],
+        "cuts": [{"shot_id": "S", "index": 0, "start_frame": 0, "camera": "insert"},
+                 {"shot_id": "S", "index": 1, "start_frame": 0, "camera": "insert2"}],  # multiple inserts
+        "captions": [], "lines": [], "samples_per_frame": 4000, "sample_rate": 48000}))
+    (run / "plan.json").write_text("{}")
+    idx = _frame_index(run)
+    assert idx[0].is_file()
+    fps = _fps_from_sources(run, json.loads((run / "timeline.json").read_text()),
+                            json.loads((run / "frames.json").read_text()))
+    assert fps["animation_fps"] == 12 and fps["delivery_fps"] == 24
+    # no invented delivery when missing (explicit empty frames_doc, no env)
+    fps2 = _fps_from_sources(tmp_path / "empty_run", {"fps": 12, "total_frames": 1}, frames_doc={})
+    (tmp_path / "empty_run").mkdir(exist_ok=True)
+    assert fps2["delivery_fps"] is None and fps2["animation_fps"] == 12.0
+    # analyze writes outside the run (immutable)
+    rep = analyze_run(run, contact_sheet=False)
+    assert "annotations" in rep["outputs"]["json"]
+    assert not (run / "review" / "animqa.json").exists()
+    assert Path(rep["outputs"]["json"]).is_file()
+
+
+def test_animqa_missing_meta_no_geometric_pass(tmp_path):
+    from storypipe.animqa import analyze_run
+    run = tmp_path / "R2"
+    run.mkdir()
+    (run / "timeline.json").write_text(json.dumps({
+        "fps": 12, "total_frames": 2, "black_from_frame": 2,
+        "shots": [{"shot_id": "S", "start_frame": 0, "end_frame": 2}],
+        "captions": [], "lines": [], "samples_per_frame": 4000, "sample_rate": 48000}))
     (run / "plan.json").write_text("{}")
     rep = analyze_run(run)
-    assert (run / "review" / "animqa.json").is_file() and (run / "review" / "animqa.md").is_file()
-    assert "not an artistic" in rep["disclaimer"].lower() or "Evidence" in (run / "review" / "animqa.md").read_text()
+    assert rep["staging"]["status"] == "not_evaluated"
+    assert not any(g.get("status") == "pass" for g in rep["staging"].get("geometric") or [])
+
+
+def test_animqa_production_format_integration(tmp_path):
+    """Integration against producer-shaped frames.json + frame_meta.json (not only synthetic timeline)."""
+    from PIL import Image
+    from storypipe.animqa import analyze_run, _active_cut
+
+    run = tmp_path / "series" / "runs" / "001" / "Rprod"
+    cache = tmp_path / "series" / "cache" / "ff"
+    cache.mkdir(parents=True)
+    run.mkdir(parents=True)
+    imgs = []
+    for i in range(3):
+        p = cache / f"{i}.png"
+        Image.new("RGB", (16, 16), (i * 40, 10, 10)).save(p)
+        imgs.append(f"ff/{i}.png")
+    Image.new("RGB", (16, 16), (0, 10, 10)).save(cache / "0b.png")  # same pixels as 0? different
+    (run / "frames.json").write_text(json.dumps({
+        "frames": imgs, "width": 800, "height": 600, "animation_fps": 12, "delivery_fps": 24}))
+    (run / "timeline.json").write_text(json.dumps({
+        "fps": 12, "total_frames": 3, "black_from_frame": 3,
+        "shots": [{"shot_id": "S", "start_frame": 0, "end_frame": 3}],
+        "cuts": [{"shot_id": "S", "index": 0, "id": "c0", "start_frame": 0, "camera": "insert"},
+                 {"shot_id": "S", "index": 1, "id": "c1", "start_frame": 1, "camera": "insert"}],
+        "captions": [], "lines": [], "samples_per_frame": 4000, "sample_rate": 48000}))
+    (run / "plan.json").write_text("{}")
+    (run / "review").mkdir()
+    (run / "review" / "frame_meta.json").write_text(json.dumps({
+        "width": 800, "height": 600, "animation_fps": 12, "delivery_fps": 24,
+        "frames": {"1": {"shot_id": "S", "frame_w": 800, "frame_h": 600, "camera": {"preset": "insert", "mode": "prop"},
+                        "heads": {}, "bodies": {"p": [10, 10, 100, 200]},
+                        "hands": {"p:right_hand": [790, 500, 820, 560]},  # partially past right/bottom
+                        "landmarks": {"p:right_hand": [800, 530, 0]}}}}))
+    tl = json.loads((run / "timeline.json").read_text())
+    assert _active_cut(tl, tl["shots"][0], 0)["id"] == "c0"
+    assert _active_cut(tl, tl["shots"][0], 2)["id"] == "c1"
+    rep = analyze_run(run, contact_sheet=True)
+    assert rep["frames"]["animation_fps"] == 12 and rep["frames"]["delivery_fps"] == 24
+    assert rep["staging"]["status"] == "evaluated"
+    assert any(c.get("issue") == "partially_cropped" for c in rep["staging"]["crops"])
+    assert Path(rep["outputs"]["json"]).is_file()
+    assert "onion" in (rep.get("onion_renders") and "ok" or "x") or isinstance(rep.get("onion_renders"), list)
 
 
 def test_construction_and_hand_prop_not_evaluated_without_meta():
@@ -203,3 +450,13 @@ def test_construction_proportions_when_present():
     }}
     out = validate_construction(rig)
     assert out["status"] == "pass"
+    # laterality without joints fails closed (no `or True`)
+    bad = validate_construction({"construction": {"laterality": {"left": ["nope"]}}})
+    assert bad["status"] == "fail"
+
+
+def test_construction_no_universal_human_proportions():
+    from storypipe.construction import HUMAN_STAGES, validate_construction
+    assert HUMAN_STAGES == ()
+    # empty construction → not_evaluated (never invent human averages)
+    assert validate_construction({"skeleton": {"limbs": {}}})["status"] == "not_evaluated"

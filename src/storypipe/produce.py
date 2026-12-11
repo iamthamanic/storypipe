@@ -80,7 +80,8 @@ def _frame_png(cache: Path, key: str) -> Path:
 
 class Production:
     def __init__(self, project_root, episode: Path, local_only=True, preview=False, argv=None, lang: str | None = None,
-                 allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None):
+                 allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None,
+                 seed_parent: Path | None = None, skip_stages: tuple | list | None = None):
         self.project = Project.load(project_root, snapshot=snapshot)
         self.ep_path = Path(episode).resolve()
         self.library = Library(self.project.path("library"), self.project)
@@ -104,12 +105,15 @@ class Production:
         self.force_shots = set(force_shots or ())
         self.force_stages = set(force_stages or ())
         self.lineage = lineage
+        self.seed_parent = Path(seed_parent).resolve() if seed_parent else None
+        self.skip_stages = set(skip_stages or ())
         self.registry = Registry(self.project)
         fm = self.project.fmt
         self.W = fm["preview_width"] if preview else fm["width"]
         self.H = int(round(fm["height"] * self.W / fm["width"]))
         self.scale = self.W / fm["width"]
         self.state: dict = {}
+        self.skipped_checks: list[dict] = []
 
     # ---------------------------------------------------------------- helpers
     def out(self, rel) -> Path:
@@ -309,40 +313,57 @@ class Production:
 
         def raster(sh, st):
             es, cam = frame_camera(sh, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            svg = compose_svg(es, st, cam, self.project, self.library, None)
+            posed = {}
+            svg = compose_svg(es, st, cam, self.project, self.library, None, posed_out=posed)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
-            last["es"], last["cam"] = es, cam
+            last["es"], last["cam"], last["posed"], last["state"] = es, cam, posed, st
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
 
         from .compose import screen_body_boxes
 
-        def _box_share(m, box):
-            """Share of True mask pixels inside box (+15% margin), scaled to the 216x384 counterfactual raster."""
+        def _box_mask(shape, box, margin=0.15):
+            """Boolean mask of pixels inside box (+margin), at the 216x384 counterfactual raster size."""
+            h, w = shape
+            m = np.zeros((h, w), dtype=bool)
             if not box:
-                return 0.0
-            kx, ky = 216 / W, 384 / H
+                return m
+            kx, ky = w / W, h / H
             bw, bh = box[2] - box[0], box[3] - box[1]
-            x0, x1 = int(max(0, (box[0] - 0.15 * bw) * kx)), int(min(216, (box[2] + 0.15 * bw) * kx + 1))
-            y0, y1 = int(max(0, (box[1] - 0.15 * bh) * ky)), int(min(384, (box[3] + 0.15 * bh) * ky + 1))
-            return float(m[y0:y1, x0:x1].sum())
+            x0, x1 = int(max(0, (box[0] - margin * bw) * kx)), int(min(w, (box[2] + margin * bw) * kx + 1))
+            y0, y1 = int(max(0, (box[1] - margin * bh) * ky)), int(min(h, (box[3] + margin * bh) * ky + 1))
+            m[y0:y1, x0:x1] = True
+            return m
 
-        def on_target_share(d, es, cam, target, state=None):
-            """(0.5 / 0.5.1) share of changed pixels inside the target's posed on-screen extent (+15% margin).
+        def on_target_share(d, es, cam, target, state=None, posed=None):
+            """(0.5 / 0.5.1) exclusive share of changed pixels assigned to the target's posed on-screen extent.
 
-            Uses animated body+hand/wrist extent when frame state is available (outstretched hands).
-            Returns None if there is no change or no target box. A change dominated by another actor's
-            posed box yields a share below ON_TARGET_MIN so the event fails correct_target (no false pass).
+            Uses animated body+hand/wrist extents from the same compose pass when ``posed`` is provided
+            (avoids a second full character compose). Changed pixels that fall in overlapping actor boxes are
+            ambiguous and do not count toward a correct_target PASS. Returns None if there is no change,
+            no target box, or assignment is ambiguous (no exclusive target pixels). A change dominated by
+            another actor yields a share below ON_TARGET_MIN.
             """
-            boxes = screen_body_boxes(es, cam, self.library, W, H, state=state, project=self.project)
+            boxes = screen_body_boxes(es, cam, self.library, W, H, state=state, project=self.project, posed=posed)
             box = boxes.get(target)
-            m = d > 12
-            n = int(m.sum())
+            ch = d > 12
+            n = int(ch.sum())
             if not box or n == 0:
                 return None
-            tgt_n = _box_share(m, box)
-            other_n = max((_box_share(m, b) for iid, b in boxes.items() if iid != target), default=0.0)
-            share = tgt_n / n
-            if other_n > tgt_n:
+            masks = {iid: _box_mask(ch.shape, b) for iid, b in boxes.items()}
+            tgt_m = masks.get(target)
+            if tgt_m is None:
+                return None
+            others = [m for iid, m in masks.items() if iid != target]
+            overlap = np.zeros_like(ch) if not others else np.logical_or.reduce(others)
+            exclusive = ch & tgt_m & ~overlap
+            contested = ch & tgt_m & overlap
+            exclusive_n = int(exclusive.sum())
+            if exclusive_n == 0:
+                # all target-region change is contested or outside → no justified PASS
+                return min(float(contested.sum()) / n, ON_TARGET_MIN - 1e-6) if contested.any() else 0.0
+            other_ex = max((int((ch & m & ~tgt_m).sum()) for iid, m in masks.items() if iid != target), default=0)
+            share = exclusive_n / n
+            if other_ex > exclusive_n:
                 return min(share, ON_TARGET_MIN - 1e-6)
             return share
 
@@ -410,17 +431,21 @@ class Production:
                     sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
                 st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
                 img1 = raster(sh, st)
-                es1, cam1 = last["es"], last["cam"]
+                es1, cam1, posed1 = last["es"], last["cam"], last.get("posed") or {}
                 d = np.abs(img1 - raster(sh0, st0))
                 ratio = float(np.mean(d > 12))
                 tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
                 if ratio > best["changed_ratio"]:
                     best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
                     if tgt and e["channel"] != "prop":
-                        sh_ = on_target_share(d, es1, cam1, tgt, state=st)
+                        sh_ = on_target_share(d, es1, cam1, tgt, state=st, posed=posed1)
                         if sh_ is not None:
                             best["on_target_share"] = round(sh_, 3)
                             best["on_target"] = sh_ >= ON_TARGET_MIN
+                        else:
+                            # missing geometry / no assignable change → never invent a correct_target PASS
+                            best["on_target"] = False
+                            best["on_target_share"] = None
                 if tgt and not best["visible"]:
                     hr = actor_ratio(sh, st, sh0, st0, tgt)
                     if hr >= best.get("actor_changed_ratio", 0.0):
@@ -529,7 +554,8 @@ class Production:
                 continue
             sh0 = plan["shots"][st["shot_index"]]
             sh, cam = frame_camera(sh0, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            svg = compose_svg(sh, st, cam, self.project, self.library, used)
+            posed = {}
+            svg = compose_svg(sh, st, cam, self.project, self.library, used, posed_out=posed)
             post = post_ops(cam, self.project.fmt["width"], self.project.fmt["height"])
             heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])
             choice = self._caption_choice(st["caption"], sh0) if st["caption"] else None
@@ -545,11 +571,30 @@ class Production:
             png = _frame_png(fcache, key)
             png.parent.mkdir(parents=True, exist_ok=True)
             jobs[f] = (str(png), svg, cap, self.W, self.H, post)
+            # landmarks from already-computed pose matrices (no second compose)
+            landmarks = {}
+            from .compose import anchor_world as _aw
+            for iid, info in posed.items():
+                for name in set((info.get("res") or {}).get("hands") or {}) | set((info.get("res") or {}).get("wrists") or {}):
+                    aw = _aw(info, name)
+                    if aw is not None:
+                        landmarks[f"{iid}:{name}"] = [round(aw[0], 2), round(aw[1], 2), round(aw[2], 2)]
+            # prop placements + hand boxes for staging crop notes
+            props_xy, hands_xy = {}, {}
+            for iid, info in posed.items():
+                for name in (info.get("res") or {}).get("hands") or {}:
+                    aw = _aw(info, name)
+                    if aw is not None:
+                        pad = 40.0 * float(info["A"][0])
+                        sx0, sy0 = aw[0] * cam["zoom"] + cam["tx"], aw[1] * cam["zoom"] + cam["ty"]
+                        hands_xy[f"{iid}:{name}"] = [sx0 - pad, sy0 - pad, sx0 + pad, sy0 + pad]
             meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap and cap["bbox"], "heads": heads, "camera": cam,
                        "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"],
-                                                   state=st, project=self.project),
+                                                   state=st, project=self.project, posed=posed),
+                       "hands": hands_xy, "landmarks": landmarks, "frame_w": self.W, "frame_h": self.H,
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
-                       "caption": st["caption"] and " ".join(st["caption"]["words"])}
+                       "caption": st["caption"] and " ".join(st["caption"]["words"]),
+                       "cut_index": st.get("cut")}
             if choice:
                 meta[f]["caption_box"] = choice["box"]
                 meta[f]["caption_choice"] = {k: choice[k] for k in ("index", "scores", "plate_reason") if k in choice}
@@ -608,9 +653,17 @@ class Production:
             all_meta.update(meta)
         frames = [Path(all_jobs[f][0]) for f in range(tl["total_frames"])]
         lst = self.out("frames.json")
-        save_json(lst, {"frames": [str(p.relative_to(self.cache)) for p in frames], "width": self.W, "height": self.H})
+        save_json(lst, {"frames": [str(p.relative_to(self.cache)) for p in frames], "width": self.W, "height": self.H,
+                        "animation_fps": tl.get("fps"), "delivery_fps": self.project.fmt.get("delivery_fps"),
+                        "cache_root": "project_cache"})
         self.state["frames"] = frames
         self.state["frame_meta"] = all_meta
+        # Persist frame geometry for animqa / transferred packages (deterministic reconstruct if missing later)
+        meta_out = {str(f): {k: v for k, v in m.items() if k != "state"} for f, m in all_meta.items()}
+        save_json(self.out("review/frame_meta.json"), {"schema_version": "1.0", "width": self.W, "height": self.H,
+                                                       "animation_fps": tl.get("fps"),
+                                                       "delivery_fps": self.project.fmt.get("delivery_fps"),
+                                                       "frames": meta_out})
 
     def s_mix(self):
         tl, fm, ld = self.state["tl"], self.project.fmt, self.project.data["loudness"]
@@ -739,9 +792,37 @@ class Production:
                             title=f"{self.ep_id} key frames (first/mid/last per shot) - draft art")
             r["outputs"] = [cs]
         with self.tr.step("review", "geometric_checks", geometric_checks) as r:
-            checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"])
+            checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"],
+                                      frame_w=self.W, frame_h=self.H)
             r["result"] = {c["id"]: c["status"] for c in checks}
             r["warnings"] = [f"{c['id']}: {c['status']}" for c in checks if c["status"] != "pass"]
+        with self.tr.step("review", "construction_hand_prop", "storypipe.construction") as r:
+            from .construction import evaluate_held_event, validate_construction
+            c_items = []
+            for sh in plan.get("shots", []):
+                for act in sh.get("actors", []):
+                    rig = self.library.rig(act["rig"])
+                    c_items.append({"shot_id": sh["shot_id"], "actor": act["instance_id"], "rig": act["rig"],
+                                    **validate_construction(rig)})
+                for p in sh.get("props", []):
+                    hb = p.get("held_by") or {}
+                    if not hb:
+                        continue
+                    holder = next((a for a in sh["actors"] if a["instance_id"] == hb.get("actor")), None)
+                    if not holder:
+                        continue
+                    prop_ent = self.library.get(p["asset_id"])
+                    c_items.append({"shot_id": sh["shot_id"], "prop": p.get("prop_id") or p["requested"],
+                                    "anchor": hb.get("anchor"),
+                                    **evaluate_held_event(self.library.rig(holder["rig"]), prop_ent,
+                                                          anchor=hb.get("anchor") or "right_hand")})
+            save_json(self.out("review/construction.json"), {"schema_version": "1.0", "items": c_items})
+            r["result"] = {"items": len(c_items),
+                           "statuses": {s: sum(1 for i in c_items if i.get("status") == s)
+                                        for s in ("pass", "fail", "not_evaluated")}}
+            r["outputs"] = [self.out("review/construction.json")]
+            if self.skipped_checks:
+                r["warnings"] = [f"skipped:{s['stage']}:{s['reason']}" for s in self.skipped_checks]
         with self.tr.step("review", "action_coverage_visible", "counterfactual render per event (with vs without)") as r:
             from .coverage import apply_visibility, planned_coverage
             ac = self.state.get("action_coverage") or planned_coverage(self.state["episode"], plan)
@@ -901,6 +982,62 @@ class Production:
                 n += 1
         return n
 
+    def _hydrate_stage(self, stage: str) -> bool:
+        """Seed voice/align/compile artifacts from a parent run (model-free render regression).
+
+        Copies saved WAVs + utterances / alignment / timeline into the new run and state so ML
+        voice/align are not required. Returns True when hydration succeeded and the stage can be skipped.
+        """
+        parent = self.seed_parent
+        if parent is None or not parent.is_dir():
+            return False
+        mapping = {
+            "voice": ("utterances.json", "utts", "voice"),
+            "align": ("alignment.json", "aligns", None),
+            "compile": ("timeline.json", "tl", None),
+        }
+        if stage not in mapping:
+            return False
+        fname, state_key, voice_dir = mapping[stage]
+        src = parent / fname
+        if not src.is_file():
+            self.tr.emit(kind="warning", code="SEED_MISSING", message=f"cannot seed {stage}: {src} missing")
+            return False
+        with self.tr.span(stage, kind="stage"):
+            with self.tr.step(stage, f"seed_from_parent_{fname}", "storypipe.produce._hydrate_stage") as r:
+                data = load_json(src)
+                dst = self.out(fname)
+                save_json(dst, data)
+                if stage == "voice":
+                    utts = data.get("utterances") or {}
+                    # copy wavs into new run/voice and rewrite paths
+                    for lid, u in utts.items():
+                        wp = Path(u.get("wav") or "")
+                        if not wp.is_file():
+                            cand = parent / "voice" / wp.name
+                            wp = cand if cand.is_file() else wp
+                        if wp.is_file():
+                            dest = self.out(f"voice/{wp.name}")
+                            if not dest.is_file():
+                                shutil.copyfile(wp, dest)
+                            u = {**u, "wav": str(dest)}
+                            utts[lid] = u
+                    save_json(dst, {**data, "utterances": utts})
+                    self.state["utts"] = utts
+                    self.state["voices"] = data.get("voices") or {}
+                    self.state["characters"] = {}
+                elif stage == "align":
+                    self.state["aligns"] = data.get("lines") or data
+                elif stage == "compile":
+                    self.state["tl"] = data
+                r["reason"] = "seeded_from_parent"
+                r["status"] = "cached"
+                r["result"] = {"parent": str(parent), "file": fname}
+                r["outputs"] = [dst]
+                self.skipped_checks.append({"stage": stage, "reason": "seeded_from_parent", "skipped": ["speech_model"]})
+                self.tr.emit(kind="stage_seeded", stage=stage, parent=str(parent), note="model-free path; speech/review ML checks skipped")
+        return True
+
     def run(self, until: str | None = None) -> dict:
         from . import envinfo
         from .runs import finalize_run
@@ -914,6 +1051,8 @@ class Production:
                          local_only=self.local_only, allow_remote=self.allow_remote, preview=self.preview, inputs=self.input_hashes,
                          language=self.lang, base_language=self.base_lang, fingerprint=self.fp, lineage=self.lineage,
                          force_shots=sorted(self.force_shots), force_stages=sorted(self.force_stages),
+                         seed_parent=str(self.seed_parent) if self.seed_parent else None,
+                         skip_stages=sorted(self.skip_stages),
                          cache=str(self.cache), stages=stages, cwd=os.getcwd())
             with self.tr.span("setup", kind="stage"):
                 env = envinfo.collect(self.project)
@@ -934,6 +1073,9 @@ class Production:
                 self.ingest_decisions()
             self._code0 = env["code_integrity"].get("tree_sha256")
             for s in stages:
+                if s in self.skip_stages and self._hydrate_stage(s):
+                    done.append(s)
+                    continue
                 with self.tr.span(s, kind="stage"):
                     getattr(self, f"s_{s}")()
                 done.append(s)

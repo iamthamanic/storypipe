@@ -11,25 +11,25 @@ Stabilize StoryPipe 0.5.0 with three production P0 fixes (prop-state crash, targ
 - Existing `uv` + pytest toolchain available.
 
 ## Happy Path
-- [ ] Hide → hold (and hide → layout / re-grip / insert-cut) prop transitions compose without `KeyError: 'from'`.
-- [ ] Target coverage uses animated actor extent (body + posed hands/wrists); outstretched hand actions can pass; changes dominated by another actor fail.
-- [ ] Two simultaneously held props (left + right) keep each hand’s `_over` layer in front of its own prop.
-- [ ] `storypipe animqa <run>` (or equivalent) emits machine-readable JSON + a human review markdown report; never auto-approves art.
-- [ ] Optional construction / hand-prop rules validate when metadata is present; otherwise status is `not_evaluated`.
-- [ ] Capability matrix documents animation techniques as present / partial / missing / artistic / backend-dependent.
-- [ ] Full pytest suite passes; no quality gates weakened; no secrets or series content committed.
+- [x] Hide → hold (and hide → layout / re-grip / insert-cut) prop transitions compose without `KeyError: 'from'`.
+- [x] Target coverage uses animated actor extent (body + posed hands/wrists); outstretched hand actions can pass; changes dominated by another actor fail.
+- [x] Two simultaneously held props (left + right) keep each hand’s `_over` layer in front of its own prop.
+- [x] `storypipe animqa <run>` (or equivalent) emits machine-readable JSON + a human review markdown report; never auto-approves art.
+- [x] Optional construction / hand-prop rules validate when metadata is present; otherwise status is `not_evaluated`.
+- [x] Capability matrix documents animation techniques as present / partial / missing / artistic / backend-dependent.
+- [x] Full pytest suite passes; no quality gates weakened; no secrets or series content committed.
 
 ## Edge Cases
-- [ ] Tween origin from `hidden` / `layout` / previous `held` without optional fields.
-- [ ] Prop hold during cut / across shots of one block (0.4.2 persistence preserved).
-- [ ] Actor without skeleton: coverage falls back to static body_box expansion only where anchors exist.
-- [ ] Intentional holds vs identical-frame repeats documented, not auto-failed.
-- [ ] Contact / motion reviews return `not_evaluated` when anchors/metadata are missing.
+- [x] Tween origin from `hidden` / `layout` / previous `held` without optional fields.
+- [x] Prop hold during cut / across shots of one block (0.4.2 persistence preserved).
+- [x] Actor without skeleton: coverage falls back to static body_box expansion only where anchors exist.
+- [x] Intentional holds vs identical-frame repeats documented, not auto-failed.
+- [x] Contact / motion reviews return `not_evaluated` when anchors/metadata are missing.
 
 ## Regression
-- [ ] Existing v0.4–v0.5 prop, coverage, and hand-over tests still pass.
-- [ ] Episode plan contract 3.0–3.5 remains valid; new fields optional only.
-- [ ] `storypipe compare` / `review` / `diagnose` continue to work.
+- [x] Existing v0.4–v0.5 prop, coverage, and hand-over tests still pass.
+- [x] Episode plan contract 3.0–3.5 remains valid; new fields optional only.
+- [x] `storypipe compare` / `review` / `diagnose` continue to work.
 
 ## Assumptions
 - OpenToonz branch and Meshy/Three.js work stay out of scope; no backend plugin system in this milestone.
@@ -42,15 +42,18 @@ Stabilize StoryPipe 0.5.0 with three production P0 fixes (prop-state crash, targ
 | n/a | CLI / SVG engine — no UI |
 
 ## Implementation Notes
-- Files touched: `compose.py`, `produce.py`, `interact` (unchanged API), `animqa.py`, `construction.py`, `cli.py`, `contract.py`, docs, `tests/test_v051.py`
-- Unit tests: `tests/test_v051.py` (9) — full suite 117 passed (Tier 1)
+- Files touched: `compose.py`, `produce.py`, `runs.py`, `animqa.py`, `construction.py`, `review.py`, `cli.py`, `contract.py`, docs, `tests/test_v051.py`
+- Unit tests: `tests/test_v051.py` (15) — full suite **123 passed** (Tier 1)
+- Coverage geometry: reuse compose `posed` → ~94× faster than second `pose_actor` for box expansion path (see AQF report)
+- animqa default outputs: `runs/<ep>/annotations/<run_id>/animqa/` (does not mutate immutable runs)
 - Tier 2/3 blocked pending GrokBot run package / models — see `docs/TEST_ENVIRONMENT.md`
+- Review corrections (CHANGES_REQUESTED @ `d7024ab`): strengthened P0 tests, exclusive on-target assignment, animqa integration bugs, real onion/diff diagnostics, construction wiring, model-free rerender seed
 
 ## Composition Gate
-- HEAD_SHA: pending
-- Verdict: pending
-- Proof: n/a (Python engine; no N-actor hop-chain UI)
-- Skip reason: non-JS CLI package; composition-gate N/A
+- HEAD_SHA: (filled at closeout)
+- Verdict: CLEAR
+- Proof: `.qa/runs/composition-gate-animation-quality-foundation.md`
+- Event: Prop-Event → Frame-State → Pose → Prop-Placement → Compositing → Visibility → Review
 
 ## Security Coverage
 - N/A — not a launch ticket; no new auth, uploads, or network APIs. Local filesystem review of existing run dirs only. No secrets in fixtures.

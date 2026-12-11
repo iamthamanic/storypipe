@@ -12,14 +12,14 @@ Status codes:
 
 | Technique | Status | Notes |
 |-----------|--------|-------|
-| Model sheets & construction rules | T / A | Optional `rig.construction` validation (0.5.1); reference sheets = character agent |
-| Consistent body volume | T / A | Pose/limb data; volume QA is artistic + animqa onion |
-| Off-peg animation | T | Onion-skin *plan* in animqa; no automatic correction |
+| Model sheets & construction rules | T / A | Optional `rig.construction` + review/construction.json; no universal human proportions |
+| Consistent body volume | T / A | Pose/limb data; volume QA is artistic + animqa onion/diff PNGs |
+| Off-peg animation | T | Real onion-skin PNG overlays + plan; no automatic correction |
 | Timing charts | M / B | Timeline has frame windows; no classic timing-chart UI |
 | Individual keyframes | T | Pose/clip keys; not full drawing-level keys |
-| Weight spacing | M / B | Spacing *review* when landmarks given; no authoring tool |
-| Contour spacing | M / B | Same |
-| Motion paths & arcs | T / B | Prop throw arcs; limb paths via posed anchors; OTZ experiment has paths |
+| Weight spacing | T / B | Spacing CV + velocity/accel when landmarks given; no authoring tool |
+| Contour spacing | T / B | Same landmark path; no contour solver |
+| Motion paths & arcs | T / B | Prop throw arcs; limb paths via posed anchors / frame_meta landmarks |
 | Anticipation | T / A | Authorable as early events; not auto-generated |
 | The Switch | M / A | Production technique |
 | Exact drawing swaps | P | Pose `parts` + cycles |
@@ -32,7 +32,7 @@ Status codes:
 | Overlapping action | T | Independent channels (pose/hand/look/body) |
 | Independent head / body | T | Pose torso/head deltas |
 | Independent wrist control | T | Hand glyphs + limb joints; not full IK |
-| Contact points | T | Anchors + animqa contact when coords supplied |
+| Contact points | T | Anchors + animqa contact; hold events can derive phases when landmarks exist |
 | Contact constraints | M / B | No constraint solver (OTZ IK failed to date) |
 | Contact response | M | |
 | Weight communication | A | |

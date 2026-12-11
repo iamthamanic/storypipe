@@ -205,22 +205,29 @@ def screen_head_boxes(shot, cam, library, W, H):
     return out
 
 
-def posed_body_box(a: dict, sa: dict | None, library, W: int, H: int, project=None):
+def posed_body_box(a: dict, sa: dict | None, library, W: int, H: int, project=None, pose_info: dict | None = None):
     """World-space body extent expanded by posed hand/wrist anchors when skeleton + frame state are available.
 
-    Static body_box alone misses outstretched hands (coverage false negatives). Missing pose/skeleton falls back to body_box.
+    Static body_box alone misses outstretched / foreshortened hands (coverage false negatives). When ``pose_info`` is
+    already available from compose (``pose_actor`` result), it is reused — no second full character compose.
+    Missing pose/skeleton falls back to body_box.
     """
     rig = library.rig(a["rig"])
     base = body_box(a, rig, W, H)
-    if not sa or not rm.has_skeleton(rig) or project is None:
+    if pose_info is None and (not sa or not rm.has_skeleton(rig) or project is None):
         return base
-    try:
-        info = pose_actor(ET.Element(tag("g")), a, sa, "ext", project, library, None)
-    except Exception:
-        return base
+    info = pose_info
+    if info is None:
+        try:
+            info = pose_actor(ET.Element(tag("g")), a, sa, "ext", project, library, None)
+        except Exception:
+            return base
     xs, ys = [base[0], base[2]], [base[1], base[3]]
     pad = 36.0 * float(a.get("scale") or 1.0)
-    for name in list((info.get("res") or {}).get("hands") or {}) or list((info.get("res") or {}).get("wrists") or {}):
+    res = info.get("res") or {}
+    # hands + wrists cover outstretched and foreshortened limbs (anchor_world applies pose matrices)
+    names = sorted(set(res.get("hands") or {}) | set(res.get("wrists") or {}))
+    for name in names:
         aw = anchor_world(info, name)
         if aw is None:
             continue
@@ -229,17 +236,26 @@ def posed_body_box(a: dict, sa: dict | None, library, W: int, H: int, project=No
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
-def screen_body_boxes(shot, cam, library, W, H, state=None, project=None):
-    """On-screen body boxes. When state+project are given, uses posed extents (hands/wrists) per actor."""
+def screen_body_boxes(shot, cam, library, W, H, state=None, project=None, posed: dict | None = None):
+    """On-screen body boxes. When state+project are given, uses posed extents (hands/wrists) per actor.
+
+    Pass ``posed`` (instance_id -> pose_actor result from the same compose pass) to avoid a second character compose.
+    """
     by_st = {x["instance_id"]: x for x in (state or {}).get("actors", [])}
     out = {}
     for a in shot["actors"]:
-        bb = posed_body_box(a, by_st.get(a["instance_id"]), library, W, H, project) if state and project else body_box(a, library.rig(a["rig"]), W, H)
-        out[a["instance_id"]] = box_to_screen(cam, W, H, bb)
+        iid = a["instance_id"]
+        info = (posed or {}).get(iid)
+        if state and project:
+            bb = posed_body_box(a, by_st.get(iid), library, W, H, project, pose_info=info)
+        else:
+            bb = body_box(a, library.rig(a["rig"]), W, H)
+        out[iid] = box_to_screen(cam, W, H, bb)
     return out
 
 
-def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set | None = None) -> bytes:
+def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set | None = None,
+                posed_out: dict | None = None) -> bytes:
     fm = project.fmt
     W, H = fm["width"], fm["height"]
     root = ET.Element(tag("svg"), {"viewBox": f"0 0 {W} {H}", "width": str(W), "height": str(H)})
@@ -330,6 +346,9 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             add(root, p["asset_id"], f"ps{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, fx in enumerate(list(shot["effects"]) + [e for e in state.get("effects", []) if e not in shot["effects"]]):
         add(root, fx, f"fx{i}")
+    if posed_out is not None:
+        posed_out.clear()
+        posed_out.update(posed)
     return ET.tostring(root)
 
 

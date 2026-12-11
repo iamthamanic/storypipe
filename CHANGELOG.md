@@ -8,16 +8,20 @@ Patch on the `feat/animation-quality-foundation` branch (engine stabilization + 
 
 ### Fixed
 - **Prop hide → hold KeyError `'from'`** (EP001 r4 insert / `live_prop_focus`): tween origins from `hidden` (and other incomplete transition states) use layout placement instead of falling through to a missing `from` field.
-- **Target coverage false negatives on outstretched hands**: `correct_target` uses posed body extent (static `body_box` expanded by wrist/hand anchors). A change dominated by another actor’s posed box fails `correct_target` (no false pass).
-- **Multi-held prop hand over-layer**: each held hand’s `_over` fingers are lifted after that hand’s props, so a second prop cannot cover an already-raised over-layer.
+- **Target coverage**: posed body+hand extents; exclusive pixel assignment for overlapping actors; ambiguous assignment never yields unjustified `correct_target` PASS; reuses compose pose matrices (no second character compose per frame).
+- **Multi-held prop hand over-layer**: each held hand’s `_over` fingers are lifted after that hand’s props.
+- **animqa**: string-key landmarks no longer KeyError after int conversion; relative `frames.json` cache paths resolve against cache roots; FPS from real sources only; active cut among multiple inserts; staging uses actual resolution; missing frame_meta → not_evaluated; outputs outside immutable runs.
+- **construction**: removed dead `or True` laterality placeholder; fail-closed when listed joints are absent.
 
 ### Added
-- **`storypipe animqa`**: frame inspector, onion-skin plan, optional motion/contact/staging diagnostics, regression compare; writes `review/animqa.json` + `animqa.md` (evidence only, never artistic approval).
-- **Optional construction / hand–prop metadata checks** (`construction.py`): `not_evaluated` when metadata absent; no universal human proportions.
-- Docs: `docs/ANIMATION_QUALITY.md`, `docs/CAPABILITY_MATRIX.md`, `docs/TEST_ENVIRONMENT.md`.
+- **`storypipe animqa`**: frame inspector, real onion/diff PNGs, motion velocity/accel, contact derivation from holds, regression compare; default outputs under `runs/<ep>/annotations/<run_id>/animqa/`.
+- **Optional construction / hand–prop checks** wired into `review/construction.json`.
+- **Model-free rerender seed**: `rerender --stage render` hydrates voice/align/compile from parent artifacts when present.
+- Persist `review/frame_meta.json` (+ fps on `frames.json`) at render for transferred packages.
+- Docs: `docs/ANIMATION_QUALITY.md`, `docs/CAPABILITY_MATRIX.md`, `docs/TEST_ENVIRONMENT.md`, `docs/reports/AQF_0.5.1.md`.
 
 ### Tests
-- `tests/test_v051.py` (9): hide→hold / regrip, posed extent, off-target, two-hand layering, animqa, construction; **117** total (Tier-1 fixtures).
+- `tests/test_v051.py` (15): hide→hold asserts, posed hand outside static box, real two-actor off-target assignment, per-hand layering / left-only / right-only / behind_holder, animqa production-format + string keys, construction; **123** total (Tier-1 fixtures).
 
 ## [0.5.0] - 2026-12-11
 
