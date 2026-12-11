@@ -88,3 +88,4 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 54 | Retired-rig warning | katulu_hd_labcoat retired in favour of katulu_hd + outfit labcoat |
 | 55 | Report evidence prints audibility numbers for sfx | changed_ratio is not defined for sound |
 | 56 | Tests: 77 total (13 new in test_v04); test_v03 walk travel bound widened (walk travels by design) | Regression coverage |
+| 57 | 0.4.1: staging frame containment + per-block staging override (contract 3.4) | Found in EP041 r2 production: 6-actor crowd block pushed the speaker out of frame; fixed as a versioned patch, not in episode data |

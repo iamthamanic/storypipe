@@ -247,7 +247,7 @@ def test_contract_33_validates_new_fields(rig4):
     assert ep["schema_version"] == "3.3"
     caps = capabilities()
     assert {"prop", "look", "clip", "sfx"} <= set(caps["event_channels"]) and "walk" in caps["body_motions"]
-    assert caps["contract"]["episode_plan"]["schema_version"] == "3.3"
+    assert caps["contract"]["episode_plan"]["schema_version"] == "3.4"  # 0.4.1: contract 3.4 (additive block staging)
     assert "cuts" in load_schema("episode_plan")["properties"]["blocks"]["items"]["properties"]["shots"]["items"]["properties"]
 
 

@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.1] - 2026-12-11
+
+Patch found in production (EP041 r2 crowd block). Contract 3.4 (one optional field, backwards compatible).
+
+### Fixed
+- **Staging pushed a body out of frame**: with many actors in one block the overlap pass could move an actor past the frame
+  edge (EP041 r2 B07: the speaking actor ended at x = -0.08). A final containment pass now keeps every body inside the frame
+  margins; containment wins over the overlap limit. Corrections are still reported as staging warnings.
+
+### Added
+- **Block staging override** (contract 3.4): `blocks[].staging` with `enabled`, `margin_px`, `max_overlap`, `min_scale_factor`,
+  merged over the project `director.staging` for that block only (e.g. a crowd that may overlap more). Unknown keys are rejected.
+
+### Tests
+- tests/test_v041.py (3 tests): frame containment, per-block override, schema; 86 total.
+
 ## [0.4.0] - 2026-12-11
 
 Acting/production release requested after EP001 r2 (docs/DEVELOPMENT_LOG.md steps 45-56). Contract 3.3 (optional, backwards compatible).

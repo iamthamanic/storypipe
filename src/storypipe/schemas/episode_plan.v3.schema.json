@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0-3.3 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.4 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -685,6 +685,30 @@
          }
         }
        ]
+      }
+     },
+     "staging": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "(3.4) per-block override of the project director.staging (e.g. a crowd that may overlap more)",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "margin_px": {
+        "type": "number",
+        "minimum": 0
+       },
+       "max_overlap": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 0.9
+       },
+       "min_scale_factor": {
+        "type": "number",
+        "minimum": 0.2,
+        "maximum": 1
+       }
       }
      }
     }
