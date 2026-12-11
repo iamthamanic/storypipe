@@ -1,5 +1,5 @@
-"""StoryPipe 0.4.3: face-level events (expression, look) are checked inside the target's head box, so small eye changes
-in wide shots are not reported as invisible."""
+"""StoryPipe 0.4.3/0.4.4: actor-level events are measured against the target's head size (changed pixels / head-box area),
+so small eye or thumb changes of small figures count; events that restate the default stay invisible."""
 from __future__ import annotations
 
 import json
@@ -37,6 +37,20 @@ def test_expression_change_is_measured_in_head_box(rig4, no_ml):  # noqa: F811
     assert res["status"] == "ok", json.dumps(res.get("error"))
     ac = json.loads((Path(res["run"]) / "review/action_coverage.json").read_text())
     v = [x for x in ac["event_visibility"] if x["channel"] == "expression" and x["value"] == "squint"][0]
-    assert "head_changed_ratio" in v and v["head_changed_ratio"] > v["changed_ratio"], v
+    assert "actor_changed_ratio" in v and v["actor_changed_ratio"] > v["changed_ratio"], v
     assert v["visible"] is True, v
     assert {i["id"]: i["state"] for i in ac["items"]}["E1"] == "realized_visible"
+
+
+def test_redundant_expression_event_stays_invisible(rig4, no_ml):  # noqa: F811
+    from storypipe.produce import Production
+    path = _ep04(rig4)
+    ep = json.loads(path.read_text())
+    b = ep["blocks"][0]
+    b["actions"].append({"id": "E2", "text": "guest keeps a neutral face", "kind": "expression"})
+    b["shots"][0]["events"].append({"at": {"line_id": "L1", "edge": "start"}, "channel": "expression", "target": "g",
+                                    "value": "neutral", "action": "E2", "duration_frames": 10})
+    path.write_text(json.dumps(ep))
+    res = Production(rig4, path, preview=True).run()
+    ac = json.loads((Path(res["run"]) / "review/action_coverage.json").read_text())
+    assert {i["id"]: i["state"] for i in ac["items"]}["E2"] == "realized_not_visible"

@@ -91,3 +91,4 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 57 | 0.4.1: staging frame containment + per-block staging override (contract 3.4) | Found in EP041 r2 production: 6-actor crowd block pushed the speaker out of frame; fixed as a versioned patch, not in episode data |
 | 58 | 0.4.2: prop state persists across the shots of a block | Found in EP041 r2 production: glasses taken off in B06 shot 1 were back on the face in shot 3 |
 | 59 | 0.4.3: head-box visibility check for expression/look events | Found in EP041 r2 / benchmark produce: 20 face-level events read as invisible at 216x384 although the eyes changed |
+| 60 | 0.4.4: actor-level visibility (changed px / target head area) for expression, look, clip, hand, pose, body, prop hold | 0.4.3 crop missed a walking speaker and thumb-scroll clips; measured on EP041 r2 + benchmark D runs before release (real changes 0.019-0.18, restated defaults 0) |
