@@ -344,7 +344,7 @@ def _prop_occlusion(shot_id, speaker_id, focus_id, actors, props, library, W, H,
     sh = {"speaker": speaker_id, "focus": focus_id}
     for p in props:
         lay = p["layout"]
-        if lay.get("space") == "screen" or lay.get("z", "front") in ("behind", "back") or lay.get("allow_cover"):
+        if lay.get("space") == "screen" or lay.get("z", "front") in ("behind", "back", "foreground") or lay.get("allow_cover"):
             continue
         _, sc, tx, ty = prop_matrix(p, sh, library, W, H, by_id)
         vb = library.get(p["asset_id"])["viewBox"]

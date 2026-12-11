@@ -78,6 +78,7 @@ event marked as agent-supplied.
 - `contract capabilities --json` lists what is supported and what is not.
 - Visibility gate (0.4.4): actor events (expression, look, clip, hand, pose, body, prop hold) are measured as changed pixels relative to the target head size; an event that restates the default (line performance, shot emotion, actor look_at) changes nothing and fails - do not author it.
 - Emotional mouths (0.4.5): give a rig angles.<view>.mouth_sets.<set>.<viseme> and mouth_set_for {expression: set}; the current expression picks the set, lip-sync keeps the viseme. Sets must cover every viseme of the view.
+- Inserts (0.4.6): camera mode prop frames the first world prop where it is at the set-up start (held props included). A prop that must sit on the background foreground layer (counter, desk front) gets z foreground.
 - Crowds (0.4.1, contract 3.4): staging never pushes a body out of frame; loosen overlap for one block with `blocks[].staging` (e.g. max_overlap 0.6).
 
 ## Run directory `runs/<episode>/<run_id>/`

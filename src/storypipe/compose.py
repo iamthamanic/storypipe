@@ -86,8 +86,12 @@ def camera(shot: dict, project, library) -> dict:
         p = ps[0]
         _, sc, tx, ty = prop_matrix(p, shot, library, W, H, by_id)
         vb = library.get(p["asset_id"])["viewBox"]
+        fx, fy = tx + vb[2] * sc / 2, ty + vb[3] * sc / 2
+        live = shot.get("prop_focus")  # (0.4.6) a held / thrown / placed prop is framed where it actually is
+        if live:
+            fx, fy, sc = live["cx"], live["cy"], live["sc"]
         z = preset.get("prop_height", 700) / (vb[3] * sc)
-        fx, fy, sy = tx + vb[2] * sc / 2, ty + vb[3] * sc / 2, preset.get("prop_center_y", 900)
+        sy = preset.get("prop_center_y", 900)
     else:
         raise StoryPipeError("UNKNOWN_CAMERA_MODE", mode, stage="compose")
     z = max(1.0, min(z, preset.get("max_zoom", 6.0)))
@@ -269,17 +273,23 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                 draw_prop(gtmp, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
                 parent.insert(list(parent).index(ins), gtmp)
         for i, (p, m) in enumerate(props):
-            if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back"):
+            if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back", "foreground"):
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, (p, m) in enumerate(props):  # free / thrown / tweening props: in front of every actor
         ps = pstates.get(p.get("prop_id") or p["requested"])
-        if i in managed and ps and not (ps.get("mode") == "held" and not ps.get("tween")) and ps.get("mode") != "hidden":
+        if i in managed and ps and not (ps.get("mode") == "held" and not ps.get("tween")) and ps.get("mode") != "hidden" \
+                and not (ps.get("mode") == "layout" and p["layout"].get("z") == "foreground"):
             if ps.get("mode") == "layout":
                 add(world, p["asset_id"], f"pf{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
             else:
                 draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m)
     if bg and library.has(f"background/{bg['id']}/{bg['view']}/foreground"):
         add(world, f"background/{bg['id']}/{bg['view']}/foreground", "bgf")
+    for i, (p, m) in enumerate(props):  # (0.4.6) z "foreground": a world prop resting on the foreground layer (e.g. on a counter)
+        if m[0] == "world" and p["layout"].get("z") == "foreground":
+            ps = pstates.get(p.get("prop_id") or p["requested"])
+            if ps is None or ps.get("mode", "layout") == "layout":
+                add(world, p["asset_id"], f"pg{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, (p, m) in enumerate(props):
         if m[0] == "screen":
             add(root, p["asset_id"], f"ps{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
@@ -499,12 +509,53 @@ def effective_shot(sh: dict, st: dict) -> dict:
     return {**sh, "camera": cut["camera"], "focus": cut.get("focus") or sh["focus"], "cut_id": cut.get("id")}
 
 
-def frame_camera(sh: dict, st: dict, project, library, cache: dict):
-    """(effective shot, camera incl. zoom event) for a frame state; camera solves are memoised per set-up."""
+def live_prop_focus(es: dict, st: dict, project, library) -> dict | None:
+    """(0.4.6) where the insert prop really is in frame state st (held in a hand, mid-throw, placed): centre and scale in
+    world px. None when the prop sits at its layout spot (the static layout solve is then exact)."""
+    preset = project.data["director"]["cameras"].get(es["camera"]) or {}
+    if preset.get("mode") != "prop":
+        return None
+    ps_ = [p for p in es["props"] if p["layout"].get("space") != "screen"]
+    if not ps_:
+        return None
+    p = ps_[0]
+    pst = (st.get("props") or {}).get(p.get("prop_id") or p["requested"])
+    if not pst or pst.get("mode", "layout") in ("layout", "hidden"):
+        return None
+    W, H = project.fmt["width"], project.fmt["height"]
+    by_id = {a["instance_id"]: a for a in es["actors"]}
+    talk = project.data["director"].get("talk_motion")
+    posed = {row["instance_id"]: pose_actor(ET.Element(tag("g")), by_id[row["instance_id"]], row, "cam", project, library, None, talk)
+             for row in st.get("actors", []) if row["instance_id"] in by_id}
+    x, y, sc, _ = prop_place(p, pst, es, project, library, posed, by_id, prop_matrix(p, es, library, W, H, by_id))
+    e = library.get(p["asset_id"])
+    vb = e["viewBox"]
+    grip = p["layout"].get("grip") or e.get("pivot") or [0, 0]
+    return {"cx": round(x + sc * (vb[0] + vb[2] / 2 - grip[0]), 3), "cy": round(y + sc * (vb[1] + vb[3] / 2 - grip[1]), 3),
+            "sc": round(sc, 6)}
+
+
+def setup_start_frame(tl: dict, st: dict) -> int:
+    """(0.4.6) first frame of the camera set-up that frame state st belongs to (shot start, or the start of a cut)."""
+    sid = tl["shots"][st["shot_index"]]
+    if st.get("cut") is None:
+        return sid["start_frame"]
+    return next(c["start_frame"] for c in tl.get("cuts", []) if c["shot_id"] == sid["shot_id"] and c["index"] == st["cut"])
+
+
+def frame_camera(sh: dict, st: dict, project, library, cache: dict, tl: dict | None = None, plan: dict | None = None):
+    """(effective shot, camera incl. zoom event) for a frame state; camera solves are memoised per set-up.
+    (0.4.6) an insert (camera mode prop) frames the prop where it is at the first frame of its set-up; with tl/plan given
+    that frame is used whatever frame asks first, so the solve does not depend on render order."""
     es = effective_shot(sh, st)
     key = sh["shot_id"] if st.get("cut") is None else f"{sh['shot_id']}#{st['cut']}"
     if key not in cache:
-        cache[key] = camera(es, project, library)
+        st_first = st
+        if tl is not None and plan is not None:
+            from .timeline import frame_state
+            st_first = frame_state(tl, plan, setup_start_frame(tl, st))
+        live = live_prop_focus(es, st_first, project, library) if not st_first.get("black") else None
+        cache[key] = camera({**es, "prop_focus": live} if live else es, project, library)
     cam = cache[key]
     if st.get("zoom", 1.0) != 1.0:
         cam = zoom_camera(cam, st["zoom"], project.fmt["width"], project.fmt["height"])

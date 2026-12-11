@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.6] - 2026-12-11
+
+Patch found in EP001 r3 production (price-list insert). Contract unchanged (3.4); one documented value added to the
+optional blocks[].props[].z override.
+
+### Fixed
+- **Insert camera framed the layout spot, not the prop**: camera mode prop solved from the prop's static layout, so a prop
+  held in a hand (or mid-throw / placed) was out of the insert. The insert now frames the prop where it really is at the
+  first frame of its set-up (shot start or cut start). With the timeline passed in, that frame is used whichever frame asks
+  first, so the solve is independent of render / caption / review order (replay-safe). Props at their layout spot solve as before.
+
+### Added
+- **z "foreground"** for world props (blocks[].props[].z or project prop_layout): drawn over the background foreground layer,
+  e.g. a document lying on a counter. Previously every world prop was drawn under that layer and could not sit on it.
+  Such props are exempt from the prop-occlusion push-back.
+
+### Tests
+- tests/test_v046.py (3 tests): held prop framed at the hand and closer to the insert centre than the layout solve; same
+  solve from the first and the last frame; foreground z draw order; 98 total.
+
 ## [0.4.5] - 2026-12-11
 
 Patch from the r3 requirements audit (milestone section 5: "a manic mouth must not have the same emotional effect as a bored
