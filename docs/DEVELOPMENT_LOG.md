@@ -63,3 +63,11 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 39 | Delivery + expressive provider capability; Kokoro receives exactly the 0.2 parameters (identity unchanged) | Expressive TTS without swapping approved voices |
 | 40 | Action Coverage: block.actions, event/line action, planned coverage at plan stage, counterfactual visibility in review, report table and quality gates. Test: a no-op expression event is caught as realized_not_visible | Spec: verify the visible effect, not only event existence |
 | 41 | Tests: 62 total (25 new in test_v03) | Regression coverage |
+
+## 0.3.1 (patch, found while preparing BENCH01 / EP001 with the installed 0.3.0)
+
+| # | Step | Why |
+|---|---|---|
+| 42 | Human rigs (no skeleton) ignored body events: EP001 needs human reactions (recoil, shake). Whole-actor motion transform for non-skeleton rigs; test checks the counterfactual render shows it | Spec: human reactions; no silent events |
+| 43 | import_staged KeyError on an empty manifest patch (hit while importing the earring art). Fixed; test added | Gate must accept art-only files |
+| 44 | contract capabilities not_supported list was stale | Agents read it to plan episodes |

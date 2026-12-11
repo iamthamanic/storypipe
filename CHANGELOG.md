@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.3.1] - 2026-12-11
+
+Patch from the BENCH01/EP001 preparation (docs/DEVELOPMENT_LOG.md steps 42-44). No contract change (3.2).
+
+### Fixed
+- Rigs without a skeleton ignored `body` events (human reactions such as recoil/shake/lean were silent). They now get the
+  procedural motion as one whole-actor transform about the rig's ground point. Talk accents stay skeleton-only.
+- `assets import` crashed after copying the file when the staged item had no manifest entry (attachment art).
+- `contract capabilities` still listed limb rigs as unsupported; the list now names the real gaps (props channel, gaze, walk cycles).
+
+### Compatibility
+- Frames of plans that use `body` events on non-skeleton rigs change (they were not animated before). Earlier runs stay untouched.
+
 ## [0.3.0] - 2026-12-11
 
 Acting release from the EP041 root cause ("569 frames, 0 animation events"): the 0.2.x plan carried acting only as free

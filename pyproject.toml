@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "storypipe"
-version = "0.3.0"
+version = "0.3.1"
 description = "Deterministic, data-driven 2D vertical-video episode production engine (SVG rigs, local TTS, forced alignment, visemes, captions, provenance)."
 readme = "README.md"
 license = "MIT"
