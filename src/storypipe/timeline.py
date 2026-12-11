@@ -379,7 +379,7 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
         for e in act:
             if e["channel"] == "expression" and e["target"] == a["instance_id"]:
                 eyes = e["value"]
-        row = {"instance_id": a["instance_id"], "viseme": vis, "eyes": "blink" if blink and eyes == a["expression"] else eyes}
+        row = {"instance_id": a["instance_id"], "viseme": vis, "eyes": "blink" if blink and eyes == a["expression"] else eyes, "mood": eyes}
         row.update(_body_state(tl, plan, sh, a, F, c, act))
         return row
     actors = [actor_row(a, f, active) for a in sh["actors"]]

@@ -65,6 +65,10 @@ class Library:
                 for k, rel in a.get("mouths", {}).items():
                     add(f"{pre}/mouth/{k}", rel, "mouth", f"{rig} viseme {k} at {angle}", layer=30, viseme=k,
                         compatible_base=pre + "/base", **common)
+                for mset, vs in (a.get("mouth_sets") or {}).items():  # (0.4.5) emotional mouth sets
+                    for k, rel in vs.items():
+                        add(f"{pre}/mouthset/{mset}/{k}", rel, "mouth", f"{rig} viseme {k} ({mset} mouth set) at {angle}",
+                            layer=30, viseme=k, mouth_set=mset, compatible_base=pre + "/base", **common)
             for k, att in (r.get("attachments") or {}).items():  # (0.3) anchored attachment art (origin = hang point)
                 if att.get("art"):
                     add(f"character/{rig}/attachment/{k}", att["art"], "attachment", f"{rig} attachment '{k}'", layer=12, rig=rig,
@@ -237,10 +241,17 @@ class Library:
             want = r.get("fang_count", 0)
             if r.get("species") in fr.get("species_fangs", {}) and fr["species_fangs"][r["species"]] != want:
                 errors.append(f"{rig}: fang_count {want} contradicts species rule for {r['species']}")
+            sets_seen = set()
             for angle, a in r["angles"].items():
-                if angle == "back" and a.get("mouths"):
+                if angle == "back" and (a.get("mouths") or a.get("mouth_sets")):
                     errors.append(f"{rig}/back: back view must not have mouths")
-                for v, rel in a.get("mouths", {}).items():
+                for mset, vs in (a.get("mouth_sets") or {}).items():  # (0.4.5) a set must cover every default viseme
+                    sets_seen.add(mset)
+                    gap = sorted(set(a.get("mouths", {})) - set(vs))
+                    if gap:
+                        errors.append(f"{rig}/{angle}: mouth set '{mset}' misses visemes {gap}")
+                mouth_items = list(a.get("mouths", {}).items()) + [(v, rel) for vs in (a.get("mouth_sets") or {}).values() for v, rel in vs.items()]
+                for v, rel in mouth_items:
                     f = {i for i in svg_ids(self.file(rel)) if i.startswith("fang_")}
                     if want == 0 and f:
                         errors.append(f"{rig}/{angle}/{v}: non-fanged rig contains fang geometry {sorted(f)}")
@@ -248,6 +259,9 @@ class Library:
                         expect = fr.get("profile_visible_fangs", 1) if angle.startswith("profile") else want
                         if len(f) != expect:
                             errors.append(f"{rig}/{angle}/{v}: expected {expect} visible fang ids, found {len(f)}")
+            for expr, mset in (r.get("mouth_set_for") or {}).items():  # (0.4.5)
+                if mset not in sets_seen:
+                    errors.append(f"{rig}: mouth_set_for '{expr}' -> '{mset}' but no view defines mouth set '{mset}'")
         return {"status": "pass" if not errors else "fail", "asset_count": len(fresh),
                 "approved_count": sum(e["status"] == "approved" for e in fresh.values()), "errors": errors,
                 "warnings": warnings, "note": "Technical validation only; not visual approval."}
@@ -276,13 +290,15 @@ class Library:
         save_json(sd / "stage.json", req)
         return {"staged": str(sd), **req}
 
-    PATCHABLE = ("skeleton", "poses", "body_box", "attachments", "outfits", "parts", "cycles", "clips", "anchors", "gaze", "hands", "costumes", "status", "retired_by")
+    PATCHABLE = ("skeleton", "poses", "body_box", "attachments", "outfits", "parts", "cycles", "clips", "anchors", "gaze", "hands", "costumes", "status", "retired_by",
+                 "mouth_set_for")
 
     def patch_manifest(self, at: list[str], value, note: str = "") -> dict:
         """(0.3) data-only manifest patch (rig skeleton / pose specs / body box); SVG art still goes through stage/import.
         Validated, never overwrites silently (previous value recorded), appended to library/manifest_patches.jsonl."""
         from . import rigmotion
-        if len(at) < 3 or at[0] != "rigs" or at[1] not in self.manifest.get("rigs", {}) or at[2] not in self.PATCHABLE:
+        mouth_sets = len(at) >= 5 and at[2] == "angles" and at[4] == "mouth_sets"  # (0.4.5) rigs.<rig>.angles.<view>.mouth_sets[...]
+        if len(at) < 3 or at[0] != "rigs" or at[1] not in self.manifest.get("rigs", {}) or (at[2] not in self.PATCHABLE and not mouth_sets):
             raise StoryPipeError("PATCH_PATH", f"patchable: rigs.<existing rig>.{{{','.join(self.PATCHABLE)}}}[...], got {'.'.join(at)}")
         m = json.loads(json.dumps(self.manifest))
         node = m
@@ -297,6 +313,14 @@ class Library:
             for k, att in rr["attachments"].items():
                 if att.get("art") and not self.file(att["art"]).is_file():
                     errs.append(f"attachment {k}: art {att['art']} not imported (stage + import the SVG first)")
+        for ang, av in rr["angles"].items():  # (0.4.5) mouth-set art must be imported and cover every viseme
+            for mset, vs in (av.get("mouth_sets") or {}).items():
+                errs += [f"mouth set {mset}/{ang}/{v}: art {rel} not imported" for v, rel in vs.items() if not self.file(rel).is_file()]
+                gap = sorted(set(av.get("mouths", {})) - set(vs))
+                if gap:
+                    errs.append(f"mouth set {mset}/{ang}: misses visemes {gap}")
+        sets = {ms for av in rr["angles"].values() for ms in (av.get("mouth_sets") or {})}
+        errs += [f"mouth_set_for {e} -> unknown mouth set {ms}" for e, ms in (rr.get("mouth_set_for") or {}).items() if ms not in sets]
         if errs:
             raise StoryPipeError("PATCH_INVALID", "; ".join(errs))
         save_json(self.manifest_path, m)
