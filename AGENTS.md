@@ -76,6 +76,7 @@ event marked as agent-supplied.
 - Gaze: `look` channel / `actor.look_at`. Sounds: `sfx` channel with a library sfx id (stage WAVs with kind `sfx`).
 - Several shots in one line: `shot.cuts`. Pose sequences: rig `clips` + `clip` channel. Sitting/walking: pose `parts`, body `walk`.
 - `contract capabilities --json` lists what is supported and what is not.
+- Crowds (0.4.1, contract 3.4): staging never pushes a body out of frame; loosen overlap for one block with `blocks[].staging` (e.g. max_overlap 0.6).
 
 ## Run directory `runs/<episode>/<run_id>/`
 - `trace.jsonl`: a span tree (run, stage, step, then subprocess/asset/qa events). Each event's `source` is engine or agent.

@@ -80,6 +80,12 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 - Rig data (series library manifest): `skeleton`, `poses`, `hands`, `body_box`, `attachments`
   ({name: {art, replaces[], views{angle: {parent, anchor{part, path|at, point, offset}, z, hidden}}}}). Change them with `assets manifest-patch`.
 
+## Contract 3.4 addition (0.4.1; optional, backwards compatible)
+
+- `blocks[].staging`: per-block override of the project `director.staging` (`enabled`, `margin_px`, `max_overlap` 0-0.9,
+  `min_scale_factor` 0.2-1). Example use: a crowd standing behind the speaker may overlap more instead of being shrunk.
+- Staging guarantee (engine 0.4.1): no body is moved outside the frame margins, regardless of the overlap limit.
+
 ## Contract 3.3 additions (0.4.0; optional, backwards compatible)
 - `cast.<role>.outfit`, `blocks[].actors[].outfit`, `blocks[].shots[].outfits {role: outfit}`: clothing layer over the base rig
   (precedence shot > actor > cast). Rig data `outfits.<name>.views.<angle> = {swap {part: art}, add [{name, art, parent, z}], hide [part]}`.

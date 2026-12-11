@@ -89,6 +89,12 @@ def solve_staging(block_id, actors: list[dict], library, W, H, cfg) -> list[dict
             hi = W - m if i == len(order) - 1 else ext(order[i + 1])[0] + ov * min(x1 - x0, ext(order[i + 1])[1] - ext(order[i + 1])[0])
             if x1 > hi:
                 a["x"] -= (x1 - hi) / W
+    for a in order:  # (0.4.1) frame containment wins over the overlap limit: no body is ever pushed out of frame
+        x0, x1 = ext(a)
+        if x0 < m:
+            a["x"] += (m - x0) / W
+        elif x1 > W - m:
+            a["x"] -= (x1 - (W - m)) / W
     for a in order:
         if abs(a["x"] - old[a["instance_id"]]) > 1e-6:
             a["x"] = round(a["x"], 5)
@@ -162,7 +168,7 @@ def make_plan(ep: dict, project, library) -> dict:
                                "pose_requested": pose_req, "speaking": is_speaker, "look_at": a.get("look_at"),
                                "base": f"character/{rig_id}/{angle}/base"})
             if staged is None:  # solve once per block (same staging for every shot of the block)
-                corrections += solve_staging(b["id"], actors, library, W, H, st_cfg)
+                corrections += solve_staging(b["id"], actors, library, W, H, {**st_cfg, **(b.get("staging") or {})})  # (3.4) block override
                 staged = {x["instance_id"]: (x["x"], x["scale"]) for x in actors}
             else:
                 for x in actors:
