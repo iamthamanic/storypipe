@@ -297,7 +297,9 @@ class Library:
         """(0.3) data-only manifest patch (rig skeleton / pose specs / body box); SVG art still goes through stage/import.
         Validated, never overwrites silently (previous value recorded), appended to library/manifest_patches.jsonl."""
         from . import rigmotion
-        mouth_sets = len(at) >= 5 and at[2] == "angles" and at[4] == "mouth_sets"  # (0.4.5) rigs.<rig>.angles.<view>.mouth_sets[...]
+        # (0.4.5) rigs.<rig>.angles.<view>.mouth_sets[...]; (0.5) also .eyes[...] / .mouths[...] (re-point imported face art,
+        # e.g. one shared expression library used by several rigs)
+        mouth_sets = len(at) >= 5 and at[2] == "angles" and at[4] in ("mouth_sets", "eyes", "mouths")
         if len(at) < 3 or at[0] != "rigs" or at[1] not in self.manifest.get("rigs", {}) or (at[2] not in self.PATCHABLE and not mouth_sets):
             raise StoryPipeError("PATCH_PATH", f"patchable: rigs.<existing rig>.{{{','.join(self.PATCHABLE)}}}[...], got {'.'.join(at)}")
         m = json.loads(json.dumps(self.manifest))
@@ -313,6 +315,11 @@ class Library:
             for k, att in rr["attachments"].items():
                 if att.get("art") and not self.file(att["art"]).is_file():
                     errs.append(f"attachment {k}: art {att['art']} not imported (stage + import the SVG first)")
+        for ang, av in rr["angles"].items():  # (0.5) eye / default-mouth art must be imported
+            if isinstance(av.get("eyes"), dict):
+                errs += [f"eyes {ang}/{k}: art {rel} not imported" for k, rel in av["eyes"].items() if not self.file(rel).is_file()]
+            if isinstance(av.get("mouths"), dict):
+                errs += [f"mouth {ang}/{k}: art {rel} not imported" for k, rel in av["mouths"].items() if not self.file(rel).is_file()]
         for ang, av in rr["angles"].items():  # (0.4.5) mouth-set art must be imported and cover every viseme
             for mset, vs in (av.get("mouth_sets") or {}).items():
                 errs += [f"mouth set {mset}/{ang}/{v}: art {rel} not imported" for v, rel in vs.items() if not self.file(rel).is_file()]

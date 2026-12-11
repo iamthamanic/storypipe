@@ -299,17 +299,35 @@ class Production:
         import cairosvg
         import numpy as np
         from PIL import Image
-        from .coverage import VISUAL_CHANNELS
+        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS
         ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body"}
         tl, plan = self.state["tl"], self.state["plan"]
         W, H = self.project.fmt["width"], self.project.fmt["height"]
         cams = self.state.setdefault("cams", {})
 
+        last = {}
+
         def raster(sh, st):
             es, cam = frame_camera(sh, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
             svg = compose_svg(es, st, cam, self.project, self.library, None)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
+            last["es"], last["cam"] = es, cam
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
+
+        from .compose import screen_body_boxes
+
+        def on_target_share(d, es, cam, target):
+            """(0.5) share of the changed pixels that lie inside the target's on-screen body box (+15% margin)."""
+            box = screen_body_boxes(es, cam, self.library, W, H).get(target)
+            m = d > 12
+            n = int(m.sum())
+            if not box or n == 0:
+                return None
+            kx, ky = 216 / W, 384 / H
+            bw, bh = box[2] - box[0], box[3] - box[1]
+            x0, x1 = int(max(0, (box[0] - 0.15 * bw) * kx)), int(min(216, (box[2] + 0.15 * bw) * kx + 1))
+            y0, y1 = int(max(0, (box[1] - 0.15 * bh) * ky)), int(min(384, (box[3] + 0.15 * bh) * ky + 1))
+            return float(m[y0:y1, x0:x1].sum()) / n
 
         from .compose import screen_head_boxes
 
@@ -374,11 +392,18 @@ class Production:
                     tl0 = tl
                     sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
                 st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
-                d = np.abs(raster(sh, st) - raster(sh0, st0))
+                img1 = raster(sh, st)
+                es1, cam1 = last["es"], last["cam"]
+                d = np.abs(img1 - raster(sh0, st0))
                 ratio = float(np.mean(d > 12))
+                tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
                 if ratio > best["changed_ratio"]:
                     best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
-                tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
+                    if tgt and e["channel"] != "prop":
+                        sh_ = on_target_share(d, es1, cam1, tgt)
+                        if sh_ is not None:
+                            best["on_target_share"] = round(sh_, 3)
+                            best["on_target"] = sh_ >= ON_TARGET_MIN
                 if tgt and not best["visible"]:
                     hr = actor_ratio(sh, st, sh0, st0, tgt)
                     if hr >= best.get("actor_changed_ratio", 0.0):
@@ -703,7 +728,7 @@ class Production:
             from .coverage import apply_visibility, planned_coverage
             ac = self.state.get("action_coverage") or planned_coverage(self.state["episode"], plan)
             vis = self._event_visibility()
-            ac = apply_visibility(ac, vis)
+            ac = apply_visibility(ac, vis, self.state["episode"].get("visual_review"))
             ac["event_visibility"] = [{"shot_id": k[0], "index": k[1], **v} for k, v in sorted(vis.items())]
             p_ = self.out("review/action_coverage.json")
             save_json(p_, ac)

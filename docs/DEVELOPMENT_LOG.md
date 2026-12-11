@@ -94,3 +94,14 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 60 | 0.4.4: actor-level visibility (changed px / target head area) for expression, look, clip, hand, pose, body, prop hold | 0.4.3 crop missed a walking speaker and thumb-scroll clips; measured on EP041 r2 + benchmark D runs before release (real changes 0.019-0.18, restated defaults 0) |
 | 61 | 0.4.5: emotional mouth sets (rig mouth_sets + mouth_set_for; expression picks the set, viseme unchanged) | r3 requirements audit: milestone section 5 asks that emotion and lip-sync combine and a manic mouth differs from a bored one; 0.4.4 had one mouth set per view |
 | 62 | 0.4.6: insert camera frames held/moving props at their real position (first frame of the set-up, order independent); world prop z foreground | Found in EP001 r3: the price list held by the employee was outside the insert, and a prop could not sit on the lab counter (foreground layer) |
+
+## 0.5.0 (engine release from the KATULU character-quality milestone; made before the r4 renders)
+
+| # | Step | Why |
+|---|---|---|
+| 63 | Hand over-layer (glyph id "over" lifted above the held prop) | Milestone section 2: fingers must wrap around held objects; a prop drawn over the whole hand reads as "hand behind the bottle" |
+| 64 | Limb foreshortening factors (upper / reach / hand_scale) | Milestone section 2/7: pointing into the camera needs a short forearm and a bigger hand; rotation alone gave "fist before the chin" |
+| 65 | Coverage stages + realized_wrong_kind / realized_off_target + human review stages (contract 3.5 visual_review, action components) | Milestone section 13: a pixel change (e.g. a jump for "looks shocked") was counted as realised |
+| 66 | Manifest patch may re-point eyes / mouths of a view | Six human rigs share one face geometry; one expression library instead of six copies |
+| 67 | Tests: 108 total (10 new) | Regression coverage |
+

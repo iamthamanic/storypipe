@@ -106,6 +106,15 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 - Library `sfx {id: {path, gain_db, license, source, status}}` (48 kHz PCM WAV). Action coverage checks sfx events by
   audibility (peak >= -40 dBFS and in-band SNR >= -10 dB vs. dialogue) instead of pixels.
 
+## Contract 3.5 additions (0.5.0; optional, backwards compatible)
+
+- episode visual_review: {action_id: {recognizable, staged_correctly, artistic_review, final_approval (pass | fail |
+  pending_human), by, note}}. The human half of the coverage stages; without an entry every human stage is pending_human
+  and the action is a final-approval blocker.
+- blocks[].actions[].components: e.g. ["expression", "hand"]; each component must be realised by its own visible event.
+- Rig data (library manifest, not the plan): pose limbs.<arm>.upper / reach / hand_scale (0.2-2.0) for foreshortened
+  limbs; hand glyph elements with id "over" are drawn in front of the prop that hand holds.
+
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,
   mouth_set, voices{lang: voice_id}, approval{status, by, at}, samples, qa, changes[]`. Older versions in `<id>/history/vN.json`.
