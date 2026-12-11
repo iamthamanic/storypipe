@@ -285,13 +285,14 @@ class Library:
             raise StoryPipeError("WOULD_OVERWRITE", f"{req['target_path']} exists with different content; use a new revision path")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(Path(stage_dir) / "asset.svg", dst)
-        patch = req["manifest_patch"]
+        patch = req.get("manifest_patch") or {}
         m = self.manifest
-        node = m
-        for key in patch["at"][:-1]:
-            node = node.setdefault(key, {})
-        node[patch["at"][-1]] = patch["value"]
-        save_json(self.manifest_path, m)
+        if patch.get("at"):  # (0.3.1) a staged file without a manifest entry (e.g. attachment art) is valid
+            node = m
+            for key in patch["at"][:-1]:
+                node = node.setdefault(key, {})
+            node[patch["at"][-1]] = patch["value"]
+            save_json(self.manifest_path, m)
         req["status"] = "imported"
         req["imported_utc"] = utc_now()
         save_json(Path(stage_dir) / "stage.json", req)

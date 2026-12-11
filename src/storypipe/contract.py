@@ -80,7 +80,8 @@ def capabilities(project=None, library=None) -> dict:
         "preflight_statuses": ["approved", "present", "compatible", "missing", "optional_absent", "blocked"],
         "asset_statuses": ["draft", "candidate", "approved"],
         "determinism": "same plan + project + library + voices + engine version + model hashes -> same frames/audio hashes (content-addressed caches)",
-        "not_supported": ["pose swaps / limb rigs", "costume overlays", "lip-sync for overlapping speakers", "music/SFX buses",
+        "not_supported": ["limb poses on rigs without a skeleton (they get whole-body motion only)", "costume overlays (use a costume rig variant)",
+                          "prop attach/detach/throw channel", "gaze/look channel", "walk cycles", "lip-sync for overlapping speakers", "music/SFX buses",
                                "multiple lines per shot", "eased camera moves"],
         "commands": COMMANDS,
     }

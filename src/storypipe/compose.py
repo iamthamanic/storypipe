@@ -286,8 +286,19 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             hm = rm.conj(Wm, res["head"])
             ovl = ET.SubElement(inner, tag("g"), {"transform": rm.svg(hm)} if not rm.is_identity(hm) else {})
         else:
-            gb = add(g, a["base"], f"a{n}b")
+            inner = ET.SubElement(g, tag("g"))
+            gb = add(inner, a["base"], f"a{n}b")
             rm.apply_attachments(gb, f"a{n}b", rig, a["angle"], att_loader(a["rig"]))
+            # (0.3.1) rigs without a skeleton still get procedural body motion (lean/recoil/shake/jump/nod...) as one
+            # whole-actor transform about the ground point; eyes/mouth overlays ride along.
+            if sa.get("body"):  # talk accents stay skeleton-only (a whole-body bob reads as floating)
+                Wm = rm.file_wrapper(read_svg(library.resolve(a["base"])[1]))
+                mot = rm.motion(sa["body"], rm.facing_of(rig, a["angle"], Wm))
+                gx, gy = rig.get("ground", [150, 434])
+                m = rm.mul(rm.T(mot["dx"], mot["dy"]), rm.mul(rm.S(mot["scale"], mot["scale"], gx, gy), rm.R(mot["torso"] + 0.5 * mot["head"], gx, gy)))
+                if not rm.is_identity(m):
+                    inner.set("transform", rm.svg(m))
+            ovl = inner
         if a["angle"] != "back":
             pre = f"character/{a['rig']}/{a['angle']}"
             eyes = sa["eyes"]
