@@ -105,6 +105,10 @@ def make_plan(ep: dict, project, library) -> dict:
     st_cfg = {**STAGING_DEFAULTS, **(d.get("staging") or {})}
     W, H = project.fmt["width"], project.fmt["height"]
     corrections = []
+    for role, c in cast.items():  # retired rigs still render (old plans replay) but are flagged with their successor
+        r = library.manifest.get("rigs", {}).get(c.get("rig"))
+        if r and r.get("status") == "retired":
+            cov.warnings.append(f"cast {role}: rig {c['rig']} is retired" + (f"; use {r['retired_by']}" if r.get("retired_by") else ""))
     for b in ep["blocks"]:
         staged = None
         bg_req = b["background"]["id"]
@@ -136,15 +140,25 @@ def make_plan(ep: dict, project, library) -> dict:
                 else:
                     want = d["listener_expression"].get(rig_id, "neutral")
                 expr = _eyes(av, rig_id, want, cov, where) if angle != "back" else None
+                outfits = rig.get("outfits") or {}
+                outfit_req = (shot.get("outfits") or {}).get(a["role"]) or a.get("outfit") or cast[a["role"]].get("outfit")
                 costume_req = a.get("costume", "role_default")
-                costume = cov.need("costume", costume_req, costume_req in rig.get("costumes", ["role_default"]), where)
+                if outfit_req is None and costume_req in outfits:  # (0.4) a costume name that is an outfit of the base rig
+                    outfit_req = costume_req
+                outfit = None
+                if outfit_req:
+                    outfit = cov.need("outfit", f"{rig_id}:{outfit_req}", outfit_req in outfits and angle in (outfits[outfit_req].get("views") or {}), where)
+                    outfit = outfit.split(":")[-1] if outfit else None
+                    costume = outfit
+                else:
+                    costume = cov.need("costume", costume_req, costume_req in rig.get("costumes", ["role_default"]), where)
                 pose_req = (line.get("pose") if is_speaker else None) or a.get("pose") or "neutral"
                 pose = cov.need("pose", pose_req, pose_req in rm.pose_names(rig), where)
                 if angle != "back" and not av.get("mouths"):
                     raise StoryPipeError("MISSING_MOUTHS", f"{where}: {rig_id}/{angle} has no mouth set")
                 actors.append({"instance_id": a["id"], "role": a["role"], "rig": rig_id, "angle": angle,
                                "x": a["position"][0], "ground_y": a["position"][1], "scale": a["scale"] * d["actor_scale"],
-                               "z": a.get("z", 10), "expression": expr, "costume": costume, "pose": pose,
+                               "z": a.get("z", 10), "expression": expr, "costume": costume, "pose": pose, **({"outfit": outfit} if outfit else {}),
                                "pose_requested": pose_req, "speaking": is_speaker, "look_at": a.get("look_at"),
                                "base": f"character/{rig_id}/{angle}/base"})
             if staged is None:  # solve once per block (same staging for every shot of the block)
@@ -164,11 +178,22 @@ def make_plan(ep: dict, project, library) -> dict:
                 if not lay:
                     cov.warnings.append(f"{where}: prop {pid} has no prop_layout; default hand-height placement used")
                     lay = {"attach": "speaker", "at": [235, 300], "scale": 0.6}
+                for k in ("at", "scale", "z", "allow_cover"):  # (0.4) per-block layout overrides
+                    if p.get(k) is not None:
+                        lay[k] = p[k]
                 if p.get("attach"):
                     lay["attach"] = "screen" if p["attach"] == "screen" else p["attach"]
                     if p["attach"] == "screen":
                         lay["space"] = "screen"
-                props.append({"asset_id": f"prop/{use}/{view}", "requested": pid, "layout": lay})
+                row = {"asset_id": f"prop/{use}/{view}", "requested": pid, "layout": lay}
+                if p.get("instance"):
+                    row["prop_id"] = p["instance"]
+                if p.get("held_by"):  # (0.4)
+                    hb = p["held_by"]
+                    if hb.get("actor") not in by_id:
+                        raise StoryPipeError("PROP_HOLDER", f"{where}: prop {pid} held_by actor {hb.get('actor')} not in block")
+                    row["held_by"] = {"actor": hb["actor"], "anchor": hb.get("anchor", "right_hand")}
+                props.append(row)
             if st_cfg.get("enabled", True):
                 corrections += _prop_occlusion(shot["id"], speaker["id"], focus["id"], actors, props, library, W, H, st_cfg)
             fx = []
@@ -230,8 +255,63 @@ def make_plan(ep: dict, project, library) -> dict:
                 elif ch == "camera_zoom":
                     if not (0.5 <= float(ev["value"]) <= 3.0):
                         raise StoryPipeError("EVENT_VALUE", f"{where}: camera_zoom {ev['value']} outside 0.5-3.0")
+                elif ch == "clip":  # (0.4) interaction clip = pose key sequence from rig 'clips'
+                    tgt = by_id.get(ev.get("target") or speaker["id"])
+                    if tgt is None:
+                        raise StoryPipeError("EVENT_TARGET", f"{where}: clip event target {ev.get('target')} not in block")
+                    rig = library.rig(tgt["rig"])
+                    clips = rig.get("clips") or {}
+                    use = cov.need("clip", f"{tgt['rig']}:{ev['value']}", ev["value"] in clips, where)
+                    if use is None:
+                        continue
+                    cl = clips[use.split(":")[-1]]
+                    missing = [k["pose"] for k in cl.get("keys", []) if k["pose"] not in rm.pose_names(rig)]
+                    if missing:
+                        raise StoryPipeError("CLIP_POSE", f"{where}: clip {ev['value']} uses poses not on {tgt['rig']}: {missing}")
+                    e.update(target=tgt["instance_id"], value=use.split(":")[-1], requested=str(ev["value"]),
+                             keys=[{"pose": k["pose"], "frames": int(k.get("frames", 4))} for k in cl["keys"]], loop=bool(cl.get("loop")))
+                    e["substituted"] = e["value"] != e["requested"]
+                elif ch == "look":  # (0.4) gaze
+                    tgt = by_id.get(ev.get("target") or speaker["id"])
+                    if tgt is None:
+                        raise StoryPipeError("EVENT_TARGET", f"{where}: look event target {ev.get('target')} not in block")
+                    v = str(ev["value"])
+                    if v not in ("left", "right", "up", "down", "camera", "away") and v not in by_id:
+                        raise StoryPipeError("EVENT_VALUE", f"{where}: look value must be an actor id or left|right|up|down|camera|away, got {v}")
+                    e["target"] = tgt["instance_id"]
+                elif ch == "prop":  # (0.4) prop interaction
+                    from .interact import parse_value
+                    pv = parse_value(ev["value"])
+                    pids = {(q.get("prop_id") or q["requested"]) for q in props}
+                    if ev.get("target") not in pids:
+                        raise StoryPipeError("EVENT_TARGET", f"{where}: prop event target {ev.get('target')} is not a prop of block {b['id']}")
+                    if pv["verb"] == "hold":
+                        if pv["actor"] not in by_id:
+                            raise StoryPipeError("EVENT_TARGET", f"{where}: prop hold actor {pv['actor']} not in block")
+                        h = by_id[pv["actor"]]
+                        hrig = library.rig(h["rig"])
+                        ok = pv["anchor"] in ((hrig.get("skeleton") or {}).get("limbs") and
+                                              {ld.get("hand") for ld in hrig["skeleton"]["limbs"].values()} or set()) or                             h["angle"] in (((hrig.get("anchors") or {}).get(pv["anchor"]) or {}).get("at") or {})
+                        if not ok:
+                            raise StoryPipeError("PROP_ANCHOR", f"{where}: {h['rig']}/{h['angle']} has no anchor {pv['anchor']}")
+                elif ch == "sfx":  # (0.4) sound effect from the library (audio bus)
+                    use = cov.need("sfx", str(ev["value"]), library.has(f"sfx/{ev['value']}"), where)
+                    if use is None:
+                        continue
+                    e["requested"] = str(ev["value"])
+                    e["value"] = f"sfx/{use}"
                 events.append(e)
-            shots.append({"shot_id": shot["id"], "block_id": b["id"], "line_id": line["id"], "speaker": speaker["id"],
+            cuts = []
+            for c in shot.get("cuts") or []:  # (0.4) several set-ups inside one line
+                cc = cov.need("camera", c["camera"], c["camera"] in cams, where)
+                if cc is None:
+                    continue
+                fo = roles.get(c.get("focus")) if c.get("focus") else None
+                if c.get("focus") and fo is None:
+                    raise StoryPipeError("EVENT_TARGET", f"{where}: cut focus {c['focus']} is not a role of block {b['id']}")
+                cuts.append({"id": c.get("id"), "at": c["at"], "camera": cc, "camera_requested": c["camera"], "focus": fo and fo["id"],
+                             **({"action": c["action"]} if c.get("action") else {})})
+            shots.append({"shot_id": shot["id"], "block_id": b["id"], **({"cuts": cuts} if cuts else {}), "line_id": line["id"], "speaker": speaker["id"],
                           "focus": focus["id"], "after_pause_ms": line.get("after_pause_ms"), "camera": cam, "camera_requested": cam_req,
                           "transition": tr, "background": {"id": bg, "requested": bg_req, "view": bg_view} if bg else None,
                           "actors": actors, "props": props, "effects": fx, "events": events, "captions": shot.get("captions"),
@@ -243,7 +323,7 @@ def make_plan(ep: dict, project, library) -> dict:
     if corrections:
         plan["staging_corrections"] = corrections
         plan["coverage"]["warnings"] += [f"staging: {c['block'] if 'block' in c else c['shot']} {c.get('actor') or c.get('prop')} {c['kind']} {c['from']} -> {c['to']}" for c in corrections]
-    mot = {k: d[k] for k in ("pose_tween_frames", "talk_motion") if k in d}
+    mot = {k: d[k] for k in ("pose_tween_frames", "talk_motion", "pose_ease", "prop_tween_frames") if k in d}
     if mot:
         plan["director"] = mot
     plan["plan_sha256"] = sha_json({k: v for k, v in plan.items() if k != "plan_sha256"})
@@ -308,6 +388,27 @@ def required_asset_ids(plan: dict, library) -> list[str]:
             if e["channel"] == "hand":
                 a = next(x for x in s["actors"] if x["instance_id"] == e["target"])
                 ids.add(f"character/{a['rig']}/hand/{e['value'].split(':')[-1]}")
+        for e in s.get("events", []):
+            if e["channel"] == "sfx":
+                ids.add(e["value"])
+        for a in s["actors"]:  # (0.4) outfit layers and drawing variants
+            rig = library.rig(a["rig"])
+            if a.get("outfit"):
+                for nm in rm.outfit_art_names(rig, a["outfit"], a["angle"]):
+                    aid = f"character/{a['rig']}/outfit/{a['outfit']}/{a['angle']}/{nm}"
+                    if library.has(aid):
+                        ids.add(aid)
+            names = {a.get("pose")} | {e["value"] for e in s.get("events", []) if e["channel"] == "pose" and e["target"] == a["instance_id"]}
+            names |= {k["pose"] for e in s.get("events", []) if e["channel"] == "clip" and e["target"] == a["instance_id"] for k in e.get("keys", [])}
+            variants = {(pt, v) for nm in names for pt, v in (rm.pose_spec(rig, nm, a["angle"]).get("parts") or {}).items()}
+            if any(e["channel"] == "body" and e["value"] == "walk" and e["target"] == a["instance_id"] for e in s.get("events", [])):
+                cyc = (rig.get("cycles") or {}).get("walk") or {}
+                variants |= {(cyc.get("part", "legs"), v) for v in cyc.get("variants", [])}
+            for pt, v in variants:
+                for aid in (f"character/{a['rig']}/{a['angle']}/part/{pt}/{v}", f"character/{a['rig']}/part/{pt}/{v}"):
+                    if library.has(aid):
+                        ids.add(aid)
+                        break
         for a in s["actors"]:  # hand glyphs referenced by pose specs, attachment art
             rig = library.rig(a["rig"])
             for nm, att in (rig.get("attachments") or {}).items():
@@ -316,6 +417,7 @@ def required_asset_ids(plan: dict, library) -> list[str]:
                     ids.add(f"character/{a['rig']}/attachment/{nm}")
             if isinstance(rig.get("poses"), dict):
                 names = {a.get("pose")} | {e["value"] for e in s.get("events", []) if e["channel"] == "pose" and e["target"] == a["instance_id"]}
+                names |= {k["pose"] for e in s.get("events", []) if e["channel"] == "clip" and e["target"] == a["instance_id"] for k in e.get("keys", [])}
                 for nm in names:
                     for shape in (rm.pose_spec(rig, nm, a["angle"]).get("hands") or {}).values():
                         if library.has(f"character/{a['rig']}/hand/{shape}"):

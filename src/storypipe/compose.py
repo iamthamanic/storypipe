@@ -240,75 +240,44 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
         if m[0] == "world" and p["layout"].get("z") == "back":
             add(world, p["asset_id"], f"pk{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     talk_cfg = project.data["director"].get("talk_motion")
-
-    def att_loader(rig_id):
-        def load(name):
-            aid = f"character/{rig_id}/attachment/{name}"
-            if not library.has(aid):
-                return None
-            if used is not None:
-                used.add(aid)
-            return list(read_svg(library.resolve(aid)[1]))
-        return load
+    posed = {}
+    pstates = state.get("props") or {}
+    held_by = {}
+    for i, (p, m) in enumerate(props):
+        ps = pstates.get(p.get("prop_id") or p["requested"])
+        if ps and ps.get("mode") == "held" and not ps.get("tween"):
+            held_by.setdefault(ps["actor"], []).append(i)
+    managed = {i for i, (p, m) in enumerate(props) if (p.get("prop_id") or p["requested"]) in pstates}
     for n, a in enumerate(shot["actors"]):
         rig = library.rig(a["rig"])
-        s, tx, ty = actor_matrix(a, rig, W, H)
         attach = lambda p: (p["layout"].get("attach", "speaker") in (a["instance_id"],) or
                             (p["layout"].get("attach", "speaker") == "speaker" and shot["speaker"] == a["instance_id"]) or
                             (p["layout"].get("attach") == "focus" and shot["focus"] == a["instance_id"]))
         for i, (p, m) in enumerate(props):
-            if m[0] == "world" and attach(p) and p["layout"].get("z", "front") == "behind":
+            if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") == "behind":
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
-        g = ET.SubElement(world, tag("g"), {"transform": f"translate({tx:.2f} {ty:.2f}) scale({s:.4f})"})
-        sa = st[a["instance_id"]]
-        ovl = g
-        if rm.has_skeleton(rig):
-            inner = ET.SubElement(g, tag("g"))
-            gb = add(inner, a["base"], f"a{n}b")
-            Wm = rm.file_wrapper(read_svg(library.resolve(a["base"])[1]))
-            pz = sa.get("pose") or {}
-            spec = rm.blend(rm.pose_spec(rig, pz.get("from"), a["angle"]), rm.pose_spec(rig, pz.get("to", a.get("pose")), a["angle"]),
-                            float(pz.get("w", 1.0)))
-            mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg)
-
-            def glyph(shape, _rig=a["rig"]):
-                aid = f"character/{_rig}/hand/{shape}"
-                if not library.has(aid):
-                    return None
-                if used is not None:
-                    used.add(aid)
-                return list(read_svg(library.resolve(aid)[1]))
-            res = rm.apply_pose(gb, f"a{n}b", rig, a["angle"], spec, mot, sa.get("hands"), glyph)
-            rm.apply_attachments(gb, f"a{n}b", rig, a["angle"], att_loader(a["rig"]))
-            rt = rm.conj(Wm, res["root"])
-            if not rm.is_identity(rt):
-                inner.set("transform", rm.svg(rt))
-            hm = rm.conj(Wm, res["head"])
-            ovl = ET.SubElement(inner, tag("g"), {"transform": rm.svg(hm)} if not rm.is_identity(hm) else {})
-        else:
-            inner = ET.SubElement(g, tag("g"))
-            gb = add(inner, a["base"], f"a{n}b")
-            rm.apply_attachments(gb, f"a{n}b", rig, a["angle"], att_loader(a["rig"]))
-            # (0.3.1) rigs without a skeleton still get procedural body motion (lean/recoil/shake/jump/nod...) as one
-            # whole-actor transform about the ground point; eyes/mouth overlays ride along.
-            if sa.get("body"):  # talk accents stay skeleton-only (a whole-body bob reads as floating)
-                Wm = rm.file_wrapper(read_svg(library.resolve(a["base"])[1]))
-                mot = rm.motion(sa["body"], rm.facing_of(rig, a["angle"], Wm))
-                gx, gy = rig.get("ground", [150, 434])
-                m = rm.mul(rm.T(mot["dx"], mot["dy"]), rm.mul(rm.S(mot["scale"], mot["scale"], gx, gy), rm.R(mot["torso"] + 0.5 * mot["head"], gx, gy)))
-                if not rm.is_identity(m):
-                    inner.set("transform", rm.svg(m))
-            ovl = inner
-        if a["angle"] != "back":
-            pre = f"character/{a['rig']}/{a['angle']}"
-            eyes = sa["eyes"]
-            if eyes == "blink" and not library.has(f"{pre}/eyes/blink"):
-                eyes = a["expression"]
-            add(ovl, f"{pre}/eyes/{eyes}", f"a{n}e")
-            add(ovl, f"{pre}/mouth/{sa['viseme']}", f"a{n}m")
+        sa = next(x for x in state["actors"] if x["instance_id"] == a["instance_id"])
+        posed[a["instance_id"]] = pose_actor(world, a, sa, f"a{n}", project, library, used, talk_cfg)
+        for i in held_by.get(a["instance_id"], []):  # (0.4) props in hand ride with the holder (drawn in front of it)
+            p = props[i][0]
+            if p["layout"].get("z", "front") != "behind_holder":
+                draw_prop(world, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+            else:
+                ins = posed[a["instance_id"]]["group"]
+                parent = world
+                gtmp = ET.Element(tag("g"))
+                draw_prop(gtmp, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+                parent.insert(list(parent).index(ins), gtmp)
         for i, (p, m) in enumerate(props):
-            if m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back"):
+            if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back"):
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
+    for i, (p, m) in enumerate(props):  # free / thrown / tweening props: in front of every actor
+        ps = pstates.get(p.get("prop_id") or p["requested"])
+        if i in managed and ps and not (ps.get("mode") == "held" and not ps.get("tween")) and ps.get("mode") != "hidden":
+            if ps.get("mode") == "layout":
+                add(world, p["asset_id"], f"pf{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
+            else:
+                draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m)
     if bg and library.has(f"background/{bg['id']}/{bg['view']}/foreground"):
         add(world, f"background/{bg['id']}/{bg['view']}/foreground", "bgf")
     for i, (p, m) in enumerate(props):
@@ -317,3 +286,225 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
     for i, fx in enumerate(list(shot["effects"]) + [e for e in state.get("effects", []) if e not in shot["effects"]]):
         add(root, fx, f"fx{i}")
     return ET.tostring(root)
+
+
+# ---------------------------------------------------------------- (0.4) posing one actor; prop placement
+def _loader(library, used, aid_of, prefix):
+    def load(name, *more):
+        aid = aid_of(name, *more)
+        if aid is None or not library.has(aid):
+            return None
+        if used is not None:
+            used.add(aid)
+        g = ET.Element(tag("g"))
+        append_parts(g, library.resolve(aid)[1], f"{prefix}_{name}{'_' + '_'.join(more) if more else ''}")
+        return list(g)
+    return load
+
+
+def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk_cfg=None) -> dict:
+    """Append one posed actor (base + outfit + pose/motion + attachments + eyes/mouth with gaze) to parent.
+    Returns {group, A (actor matrix), W (file wrapper), res (pose matrices)}. parent may be a scratch element."""
+    W_, H_ = project.fmt["width"], project.fmt["height"]
+    rig = library.rig(a["rig"])
+    s, tx, ty = actor_matrix(a, rig, W_, H_)
+    g = ET.SubElement(parent, tag("g"), {"transform": f"translate({tx:.2f} {ty:.2f}) scale({s:.4f})"})
+    inner = ET.SubElement(g, tag("g"))
+    e, pth = library.resolve(a["base"])
+    if used is not None:
+        used.add(a["base"])
+    gb = ET.SubElement(inner, tag("g"))
+    append_parts(gb, pth, f"{pre}b")
+    Wm = rm.file_wrapper(read_svg(pth))
+    outfit = a.get("outfit")
+    if outfit:
+        rm.apply_outfit(gb, f"{pre}b", rig, a["angle"], outfit,
+                        _loader(library, used, lambda nm: f"character/{a['rig']}/outfit/{outfit}/{a['angle']}/{nm}", f"{pre}o"))
+    part_art = _loader(library, used, lambda part, variant: (f"character/{a['rig']}/{a['angle']}/part/{part}/{variant}"
+                                                              if library.has(f"character/{a['rig']}/{a['angle']}/part/{part}/{variant}")
+                                                              else f"character/{a['rig']}/part/{part}/{variant}"), f"{pre}v")
+    gx, gy = rig.get("ground", [150, 434])
+    if rm.has_skeleton(rig):
+        pz = sa.get("pose") or {}
+        spec = rm.blend(rm.pose_spec(rig, pz.get("from"), a["angle"]), rm.pose_spec(rig, pz.get("to", a.get("pose")), a["angle"]),
+                        float(pz.get("w", 1.0)))
+        mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg)
+
+        def glyph(shape, _rig=a["rig"]):
+            aid = f"character/{_rig}/hand/{shape}"
+            if not library.has(aid):
+                return None
+            if used is not None:
+                used.add(aid)
+            return list(read_svg(library.resolve(aid)[1]))
+        res = rm.apply_pose(gb, f"{pre}b", rig, a["angle"], spec, mot, sa.get("hands"), glyph, part_art)
+        rm.apply_attachments(gb, f"{pre}b", rig, a["angle"], _att_loader(library, used, a["rig"]))
+        rt = rm.conj(Wm, res["root"])
+        if not rm.is_identity(rt):
+            inner.set("transform", rm.svg(rt))
+        hm = rm.conj(Wm, res["head"])
+        ovl = ET.SubElement(inner, tag("g"), {"transform": rm.svg(hm)} if not rm.is_identity(hm) else {})
+    else:
+        rm.apply_attachments(gb, f"{pre}b", rig, a["angle"], _att_loader(library, used, a["rig"]))
+        res = {"root": rm.I, "head": rm.I, "upper": rm.I, "hands": {}, "wrists": {}}
+        pz = sa.get("pose") or {}
+        spec = rm.pose_spec(rig, pz.get("to", a.get("pose")), a["angle"])
+        if spec.get("parts"):
+            by = {x.get("id"): x for x in gb.iter() if x.get("id")}
+            for part, variant in sorted(spec["parts"].items()):
+                art = part_art(part, variant)
+                if art is not None and by.get(f"{pre}b_{part}") is not None:
+                    rm.swap_part(by[f"{pre}b_{part}"], art)
+        # (0.3.1) rigs without a skeleton still get procedural body motion as one whole-actor transform about the ground
+        if sa.get("body"):
+            mot = rm.motion(sa["body"], rm.facing_of(rig, a["angle"], Wm))
+            m = rm.mul(rm.motion_matrix(mot, gx, gy), rm.R(mot["torso"] + 0.5 * mot["head"], gx, gy))
+            res = {**res, "root": m, "head": m, "upper": m}
+            if not rm.is_identity(m):
+                inner.set("transform", rm.svg(m))
+        ovl = inner
+    if a["angle"] != "back":
+        pre_id = f"character/{a['rig']}/{a['angle']}"
+        eyes = sa["eyes"]
+        if eyes == "blink" and not library.has(f"{pre_id}/eyes/blink"):
+            eyes = a["expression"]
+        gz = sa.get("gaze")
+        gcfg = {**rm.GAZE_DEFAULTS, **(rig.get("gaze") or {})}
+        eg = ET.SubElement(ovl, tag("g"))
+        append_parts(eg, library.resolve(f"{pre_id}/eyes/{eyes}")[1], f"{pre}e")
+        if used is not None:
+            used.add(f"{pre_id}/eyes/{eyes}")
+        mg = ET.SubElement(ovl, tag("g"))
+        append_parts(mg, library.resolve(f"{pre_id}/mouth/{sa['viseme']}")[1], f"{pre}m")
+        if used is not None:
+            used.add(f"{pre_id}/mouth/{sa['viseme']}")
+        if gz and (gz["dx"] or gz["dy"]):  # (0.4) gaze: pupils move inside the eyes; path-only eye art shifts as a whole
+            fx, fy = gcfg["face_px"]
+            pups = rm.gaze_pupils(eg, float(gcfg["pupil_max_r"])) if eyes != "blink" else []
+            if pups:
+                px, py = gcfg["pupil_px"]
+                par = {c: q for q in eg.iter() for c in q}
+                for el in pups:
+                    q = par[el]
+                    k = list(q).index(el)
+                    wrap_ = ET.Element(tag("g"), {"transform": f"translate({gz['dx'] * px:.2f} {gz['dy'] * py:.2f})"})
+                    q.remove(el)
+                    wrap_.append(el)
+                    q.insert(k, wrap_)
+                eg.set("transform", f"translate({gz['dx'] * fx * 0.5:.2f} {gz['dy'] * fy * 0.5:.2f})")
+            else:
+                eg.set("transform", f"translate({gz['dx'] * fx * 1.3:.2f} {gz['dy'] * fy * 1.3:.2f})")
+            mg.set("transform", f"translate({gz['dx'] * fx * 0.6:.2f} {gz['dy'] * fy * 0.4:.2f})")
+    return {"group": g, "A": (s, tx, ty), "W": Wm, "res": res, "rig": rig, "angle": a["angle"]}
+
+
+def _att_loader(library, used, rig_id):
+    def load(name):
+        aid = f"character/{rig_id}/attachment/{name}"
+        if not library.has(aid):
+            return None
+        if used is not None:
+            used.add(aid)
+        return list(read_svg(library.resolve(aid)[1]))
+    return load
+
+
+def anchor_world(info: dict, name: str):
+    """(world x, world y, rotation deg) of an actor anchor in this frame, or None."""
+    r = rm.anchor_local(info["rig"], info["angle"], info["res"], name)
+    if r is None:
+        return None
+    m, (x, y) = r
+    full = rm.mul(info["W"], m)
+    s, tx, ty = info["A"]
+    wx, wy = rm.apply(full, x, y)
+    ang = rm.matrix_angle(rm.mul(info["W"], rm.mul(m, rm.inv(info["W"])))) if info["W"][0] >= 0 else -rm.matrix_angle(m)
+    return wx * s + tx, wy * s + ty, ang
+
+
+def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m, depth=0):
+    """World placement (x, y, scale, rotation) of a prop's grip point for a prop state (recursive for transition origins)."""
+    W_, H_ = project.fmt["width"], project.fmt["height"]
+    lay = p["layout"]
+    e = library.get(p["asset_id"])
+    piv = e.get("pivot") or [0, 0]
+    mode = ps.get("mode", "layout")
+    if mode == "layout" or depth > 12:
+        _, sc, tx, ty = layout_m
+        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
+    if mode == "held":
+        iid = ps["actor"]
+        info = posed.get(iid) if "row" not in ps else None
+        a = by_id.get(iid)
+        if a is None:
+            raise StoryPipeError("PROP_HOLDER", f"{shot['shot_id']}: prop holder {iid} not in shot", stage="compose")
+        if info is None:  # past frame: recompute the holder's pose on a scratch tree
+            info = pose_actor(ET.Element(tag("g")), a, ps["row"], "tmp", project, library, None)
+        aw = anchor_world(info, ps["anchor"])
+        if aw is None:
+            raise StoryPipeError("PROP_ANCHOR", f"{shot['shot_id']}: {a['rig']} has no anchor {ps['anchor']} at {a['angle']}", stage="compose")
+        s = info["A"][0]
+        sc = float(lay.get("held_scale", lay.get("scale", 0.6))) * s
+        rot = aw[2] * float(lay.get("follow_rotation", 0.0)) + float(lay.get("held_rotate", 0.0))
+        x, y = aw[0], aw[1]
+        if ps.get("tween"):
+            fx, fy, fs, fr = prop_place(p, ps["tween"]["from"], shot, project, library, posed, by_id, layout_m, depth + 1)
+            w = ps["tween"]["w"]
+            return fx + (x - fx) * w, fy + (y - fy) * w, fs + (sc - fs) * w, fr + (rot - fr) * w
+        return x, y, sc, rot
+    fx, fy, fs, fr = prop_place(p, ps["from"], shot, project, library, posed, by_id, layout_m, depth + 1)
+    if mode == "free":
+        return fx, fy, fs, fr
+    u = min(1.0, (ps["t"] + 1) / ps["dur"])
+    if mode == "throw":
+        holder = ps["from"].get("actor")
+        a = by_id.get(holder) if holder else None
+        face = 1.0
+        if a is not None:
+            face = -1.0 if a["x"] > 0.5 else 1.0
+        dx, dy = ps.get("x", 520.0 * face), ps.get("y", 260.0)
+        return fx + dx * u, fy + dy * u - 420.0 * u * (1 - u), fs, fr + 540.0 * u * (1 if dx >= 0 else -1)
+    if mode == "drop":
+        holder = ps["from"].get("actor")
+        a = by_id.get(holder) if holder else None
+        gy = (a["ground_y"] * H_) if a is not None else fy + 200
+        return fx, fy + (gy - fy) * u * u, fs, fr + 30.0 * u
+    if mode == "place":
+        tx_, ty_ = ps["x"] * W_, ps["y"] * H_
+        k = u * u * (3 - 2 * u)
+        return fx + (tx_ - fx) * k, fy + (ty_ - fy) * k, fs, fr * (1 - k)
+    return fx, fy, fs, fr
+
+
+def draw_prop(parent, p, ps, shot, project, library, used, posed, by_id, prefix, layout_m):
+    e = library.get(p["asset_id"])
+    grip = p["layout"].get("grip") or e.get("pivot") or [0, 0]
+    x, y, sc, rot = prop_place(p, ps, shot, project, library, posed, by_id, layout_m)
+    g = ET.SubElement(parent, tag("g"), {"id": f"{prefix}_prop", "data-state": ps.get("mode", "layout"),
+                                          "transform": f"translate({x:.2f} {y:.2f}) rotate({rot:.2f}) scale({sc:.4f}) translate({-grip[0]:.2f} {-grip[1]:.2f})"})
+    _, pth = library.resolve(p["asset_id"])
+    if used is not None:
+        used.add(p["asset_id"])
+    append_parts(g, pth, prefix)
+    return g
+
+
+def effective_shot(sh: dict, st: dict) -> dict:
+    """(0.4) the camera set-up active in this frame: a cut inside the line overrides camera/focus."""
+    c = st.get("cut")
+    if c is None or not sh.get("cuts"):
+        return sh
+    cut = sh["cuts"][c]
+    return {**sh, "camera": cut["camera"], "focus": cut.get("focus") or sh["focus"], "cut_id": cut.get("id")}
+
+
+def frame_camera(sh: dict, st: dict, project, library, cache: dict):
+    """(effective shot, camera incl. zoom event) for a frame state; camera solves are memoised per set-up."""
+    es = effective_shot(sh, st)
+    key = sh["shot_id"] if st.get("cut") is None else f"{sh['shot_id']}#{st['cut']}"
+    if key not in cache:
+        cache[key] = camera(es, project, library)
+    cam = cache[key]
+    if st.get("zoom", 1.0) != 1.0:
+        cam = zoom_camera(cam, st["zoom"], project.fmt["width"], project.fmt["height"])
+    return es, cam

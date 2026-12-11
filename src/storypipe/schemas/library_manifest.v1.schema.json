@@ -91,6 +91,30 @@
       "minItems": 4,
       "maxItems": 4,
       "description": "(0.3) body extent in rig px for staging/cut-off checks"
+     },
+     "outfits": {
+      "type": "object",
+      "description": "(0.4) wardrobe layers on this base rig: {name: {status?, source?, views: {angle: {swap?: {part: svg}, add?: [{name, art, parent, z}], hide?: [part]}}}}"
+     },
+     "parts": {
+      "type": "object",
+      "description": "(0.4) drawing variants {part: {variant: svg | {angle: svg}}} used by pose 'parts' and cycles"
+     },
+     "cycles": {
+      "type": "object",
+      "description": "(0.4) drawing cycles, e.g. walk: {part: legs, variants: [walk_a, walk_b]}"
+     },
+     "clips": {
+      "type": "object",
+      "description": "(0.4) interaction clips {name: {keys: [{pose, frames}], loop?}}"
+     },
+     "anchors": {
+      "type": "object",
+      "description": "(0.4) prop/gaze anchors {name: {part: head|upper|root|<hand id>, at: {angle: [x, y]}}}"
+     },
+     "gaze": {
+      "type": "object",
+      "description": "(0.4) gaze tuning {pupil_px: [x, y], pupil_max_r, face_px: [x, y]}"
      }
     }
    }
@@ -106,6 +130,36 @@
   },
   "overlays": {
    "type": "object"
+  },
+  "sfx": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "path"
+    ],
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "gain_db": {
+      "type": "number"
+     },
+     "license": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     }
+    }
+   },
+   "description": "(0.4) sound effects (PCM WAV) for the sfx channel"
   }
  }
 }

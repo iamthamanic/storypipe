@@ -9,7 +9,7 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.2", "the one production input (authored episode/director plan + localization layer)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.3", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
     "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
     "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
@@ -25,6 +25,10 @@ EVENT_CHANNELS = {
     "body": "(3.2) procedural body motion of target actor (value = lean_in|lean_back|recoil|shake|tremble|bounce|jump|nod|head_tilt|laugh|puff_up|slump; optional intensity)",
     "hand": "(3.2) hand shape override 'left|right|both:<shape>' from the rig's hand glyphs",
     "cut_to_black": "black frames from the anchor (last shot: ends picture)",
+    "prop": "(3.3) prop interaction, target = block prop id: hold:<actor>:<anchor> | release | throw[:dx,dy] | drop | place:<x>,<y> | hide | show; transitions start from the prop's real position",
+    "look": "(3.3) gaze of target actor: <actor id> | camera | left | right | up | down | away (pupils move; path-only eye art shifts with the face)",
+    "clip": "(3.3) interaction clip of target actor from the rig's 'clips' (pose key sequence, optional loop), e.g. scroll_phone",
+    "sfx": "(3.3) sound effect from the library (sfx/<id>, PCM WAV) mixed on the sfx bus at the anchor; intensity = linear gain factor",
 }
 COMMANDS = ["version", "doctor", "contract schema|capabilities|validate", "import", "preflight [--lang]",
             "assets index|search|show|preview|contact-sheet|validate|stage|import|manifest-patch",
@@ -72,6 +76,13 @@ def capabilities(project=None, library=None) -> dict:
                          "group": "fit all heads in block", "prop": "insert on first world prop"},
         "event_channels": EVENT_CHANNELS, "anchor_edges": ANCHOR_EDGES,
         "prop_attach": ["speaker", "focus", "<actor id>", "screen"],
+        "prop_interaction": {"start_held": "blocks[].props[].held_by {actor, anchor}", "anchors": "skeleton hand ids (wrist + grip_px) or rig 'anchors' {name: {part, at{angle}}}",
+                             "verbs": ["hold", "release", "throw", "drop", "place", "hide", "show"], "tween_frames": "director.prop_tween_frames (default 3)"},
+        "outfits": "(0.4) one base rig per character; clothing = rig 'outfits' (part swaps, added layers, hidden parts) chosen by cast.outfit, actor.outfit or shot.outfits",
+        "drawing_changes": "(0.4) pose 'parts' {part: variant} and rig 'cycles' (walk) swap part drawings (rig 'parts')",
+        "multi_shot_lines": "(0.4) shot.cuts: further camera set-ups inside one line at measured word anchors (match cuts, inserts, reverse shots)",
+        "body_motions": {k: v for k, v in __import__("storypipe.rigmotion", fromlist=["MOTIONS"]).MOTIONS.items()},
+        "pose_easing": ["linear", "overshoot"],
         "captions": {"chunk_words": [1, 5], "explicit_word_ranges": True, "emphasis": ["normal", "punch"], "auto_chunker": True},
         "timebase": {"sample_rate": 48000, "animation_fps": 12, "delivery_fps": 24, "frames": "half-open integer ranges"},
         "voice_providers": {"kokoro": "builtin, local, free; languages en-us en-gb es fr hi it ja pt zh (no German)",
@@ -80,9 +91,9 @@ def capabilities(project=None, library=None) -> dict:
         "preflight_statuses": ["approved", "present", "compatible", "missing", "optional_absent", "blocked"],
         "asset_statuses": ["draft", "candidate", "approved"],
         "determinism": "same plan + project + library + voices + engine version + model hashes -> same frames/audio hashes (content-addressed caches)",
-        "not_supported": ["limb poses on rigs without a skeleton (they get whole-body motion only)", "costume overlays (use a costume rig variant)",
-                          "prop attach/detach/throw channel", "gaze/look channel", "walk cycles", "lip-sync for overlapping speakers", "music/SFX buses",
-                               "multiple lines per shot", "eased camera moves"],
+        "not_supported": ["limb poses on rigs without a skeleton (they get whole-body motion only)", "leg joints (sitting/walking use drawing swaps, not leg bones)",
+                          "lip-sync for overlapping speakers", "music bus (only sfx)", "multiple lines per shot (use cuts for several set-ups per line)",
+                          "camera moves other than eased camera_zoom", "true 3D head turns (gaze = pupils/face shift)"],
         "commands": COMMANDS,
     }
     if project is not None:

@@ -13,9 +13,12 @@ After render, realized events are checked by a counterfactual render (frame with
 """
 from __future__ import annotations
 
-KINDS = ["gesture", "pose", "expression", "look", "movement", "prop", "camera", "effect", "static", "other"]
+KINDS = ["gesture", "pose", "expression", "look", "movement", "prop", "camera", "effect", "sound", "static", "other"]
 DECLARED = ["static", "not_implemented"]
-VISUAL_CHANNELS = {"pose", "body", "hand", "expression", "camera_zoom", "effect", "prop", "look"}
+VISUAL_CHANNELS = {"pose", "body", "hand", "expression", "camera_zoom", "effect", "prop", "look", "clip", "cut"}
+AUDIO_CHANNELS = {"sfx"}  # (0.4) verified by an audibility check instead of a pixel diff
+CHECKED_CHANNELS = VISUAL_CHANNELS | AUDIO_CHANNELS
+CUT_INDEX_BASE = 1000  # (0.4) cuts inside a line are checked like events with index 1000 + cut number
 
 
 def planned_coverage(ep: dict, plan: dict) -> dict:
@@ -27,6 +30,12 @@ def planned_coverage(ep: dict, plan: dict) -> dict:
                 by_action.setdefault(e["action"], []).append({"shot_id": s["shot_id"], "index": e["index"], "channel": e["channel"],
                                                               "value": e.get("value"), "requested": e.get("requested"),
                                                               "substituted": bool(e.get("substituted"))})
+    for s in plan["shots"]:  # (0.4) a cut (second camera set-up inside a line) can realise a camera action
+        for i, c in enumerate(s.get("cuts") or []):
+            if c.get("action"):
+                by_action.setdefault(c["action"], []).append({"shot_id": s["shot_id"], "index": CUT_INDEX_BASE + i, "channel": "cut",
+                                                              "value": c["camera"], "requested": c.get("camera_requested"),
+                                                              "substituted": c["camera"] != c.get("camera_requested", c["camera"])})
     for s in plan["shots"]:  # line-level pose (line.pose + line.action) realises an action through the speaker's pose
         if s.get("line_action"):
             sp = next((a for a in s["actors"] if a["instance_id"] == s["speaker"]), None)
@@ -71,7 +80,7 @@ def apply_visibility(cov: dict, vis: dict) -> dict:
     for it in cov["items"]:
         if it["state"] != "realized":
             continue
-        res = [vis.get((e["shot_id"], e["index"])) for e in it["events"] if e["channel"] in VISUAL_CHANNELS]
+        res = [vis.get((e["shot_id"], e["index"])) for e in it["events"] if e["channel"] in CHECKED_CHANNELS]
         res = [r for r in res if r is not None]
         for e in it["events"]:
             r = vis.get((e["shot_id"], e["index"]))

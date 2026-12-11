@@ -26,6 +26,15 @@ def _j(p: Path):
         return None
 
 
+def _vis(v) -> str:
+    """Evidence text for one counterfactual check: pixel change ratio, or (sfx) peak level and in-band SNR vs. dialogue."""
+    if not v:
+        return ""
+    if v.get("check") == "audibility":
+        return f" peak {v.get('peak_dbfs')} dBFS, SNR {v.get('snr_vs_dialogue_db')} dB"
+    return f" Δ{v.get('changed_ratio')}"
+
+
 def load_run(run: Path) -> dict:
     run = Path(run)
     if not (run / "trace.jsonl").is_file():
@@ -110,7 +119,7 @@ def render_report(run: Path, project=None) -> str:
         for it in ac["items"]:
             evd = "; ".join(f"{e['shot_id']}#{e['index']} {e['channel']}={e.get('value')}"
                             + (f" (requested {e['requested']})" if e.get("substituted") else "")
-                            + (f" Δ{e['visibility']['changed_ratio']}" if e.get("visibility") else "") for e in it["events"]) or (it.get("reason") or "-")
+                            + _vis(e.get("visibility")) for e in it["events"]) or (it.get("reason") or "-")
             L.append(f"| {it['block']} | {it['id']}: {it['text'][:60]} | {it['kind']} | {it['required']} | {it['state']} | {evd[:160]} |")
         L.append("")
     gates = {"technically_validated": "pass" if st else "unknown",

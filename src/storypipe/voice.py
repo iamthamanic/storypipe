@@ -281,6 +281,9 @@ class VoiceEngine:
             pp = dict((ap.get("performance_params") or {}).get(perf) or {})
             pp.update((ap.get("delivery_params") or {}).get(style) or {})
             params.update({"performance": perf, "delivery": {"style": style, "intensity": delivery.get("intensity", 0.7)}, "provider_params": pp})
+        take = int(line.get("take") or 0)
+        if take and prov0.capabilities().get("takes"):  # (0.4) retakes: only providers that declare takes see the index
+            params["take"] = take
         key, wav, meta, ident, reason, prov = self._synth_cached(text, voice, params)
         a, _ = read_mono(wav)
         t, s0, s1 = trim_silence(a, self.sr)
@@ -296,7 +299,7 @@ class VoiceEngine:
         out = out_dir / f"{line['id']}.wav"
         write_pcm16(out, t, self.sr)
         rec = {"line_id": line["id"], "role": line["speaker"], "text": line["text"], "spoken_text": text, "language": lang_primary(lang) if lang else lang,
-               "text_sha256": sha_bytes(text.encode()), "performance": perf, "provider": voice["provider"],
+               "text_sha256": sha_bytes(text.encode()), "performance": perf, "provider": voice["provider"], "take": int(line.get("take") or 0),
                "provider_origin": getattr(prov, "origin", None), "voice_id": voice["voice_id"], "voice_version": voice["version"],
                "voice": voice.get("provider_voice"), "lang": ident.get("lang"), "speed": round(speed, 4),
                "model": meta.get("model"), "model_version": ident.get("model_version"), "package": ident.get("package"),
