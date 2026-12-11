@@ -316,8 +316,26 @@ class Production:
 
         from .compose import screen_body_boxes
 
-        def on_target_share(d, es, cam, target):
-            """(0.5) share of the changed pixels that lie inside the target's on-screen body box (+15% margin)."""
+        def solo_mask(es, st, cam, target):
+            """(0.5.1) pixels the target actor itself covers in this frame state (posed: raised arms, pointing hands,
+            reaches), rendered alone on black at check resolution and dilated by 2 px for outlines/anti-aliasing.
+            Other actors, props and the background are not part of it, so their changes still count as off target."""
+            solo = dict(es, actors=[a for a in es["actors"] if a["instance_id"] == target], props=[], background=None)
+            if not solo["actors"]:
+                return None
+            svg = compose_svg(solo, st, cam, self.project, self.library, None)
+            png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
+            m = np.asarray(Image.open(io.BytesIO(png)).convert("L")) > 0
+            for _ in range(2):
+                g = m.copy()
+                g[1:, :] |= m[:-1, :]; g[:-1, :] |= m[1:, :]; g[:, 1:] |= m[:, :-1]; g[:, :-1] |= m[:, 1:]
+                m = g
+            return m
+
+        def on_target_share(d, es, cam, target, posed=()):
+            """(0.5) share of the changed pixels that lie inside the target's on-screen body box (+15% margin).
+            (0.5.1) plus the pixels the target's posed figure covers in either compared state (posed = [(es, st, cam)]):
+            the static rest-pose box missed visible hands/arms outside it and reported them off target."""
             box = screen_body_boxes(es, cam, self.library, W, H).get(target)
             m = d > 12
             n = int(m.sum())
@@ -327,7 +345,13 @@ class Production:
             bw, bh = box[2] - box[0], box[3] - box[1]
             x0, x1 = int(max(0, (box[0] - 0.15 * bw) * kx)), int(min(216, (box[2] + 0.15 * bw) * kx + 1))
             y0, y1 = int(max(0, (box[1] - 0.15 * bh) * ky)), int(min(384, (box[3] + 0.15 * bh) * ky + 1))
-            return float(m[y0:y1, x0:x1].sum()) / n
+            region = np.zeros(m.shape, dtype=bool)
+            region[y0:y1, x0:x1] = True
+            for es_, st_, cam_ in posed:
+                sm = solo_mask(es_, st_, cam_, target)
+                if sm is not None:
+                    region |= sm
+            return float((m & region).sum()) / n
 
         from .compose import screen_head_boxes
 
@@ -395,12 +419,13 @@ class Production:
                 img1 = raster(sh, st)
                 es1, cam1 = last["es"], last["cam"]
                 d = np.abs(img1 - raster(sh0, st0))
+                es0, cam0 = last["es"], last["cam"]
                 ratio = float(np.mean(d > 12))
                 tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
                 if ratio > best["changed_ratio"]:
                     best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
                     if tgt and e["channel"] != "prop":
-                        sh_ = on_target_share(d, es1, cam1, tgt)
+                        sh_ = on_target_share(d, es1, cam1, tgt, posed=((es1, st, cam1), (es0, st0, cam0)))
                         if sh_ is not None:
                             best["on_target_share"] = round(sh_, 3)
                             best["on_target"] = sh_ >= ON_TARGET_MIN

@@ -486,6 +486,9 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
             w = ps["tween"]["w"]
             return fx + (x - fx) * w, fy + (y - fy) * w, fs + (sc - fs) * w, fr + (rot - fr) * w
         return x, y, sc, rot
+    if "from" not in ps:  # (0.5.1) e.g. 'hidden': a clear error instead of KeyError 'from'
+        raise StoryPipeError("PROP_STATE", f"{shot['shot_id']}: prop {p.get('prop_id') or p.get('requested')} has no placement in state "
+                             f"{mode!r} (a hidden prop must be shown or held again first)", stage="compose")
     fx, fy, fs, fr = prop_place(p, ps["from"], shot, project, library, posed, by_id, layout_m, depth + 1)
     if mode == "free":
         return fx, fy, fs, fr

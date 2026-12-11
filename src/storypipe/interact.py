@@ -66,7 +66,11 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
                 if verb == "hold":
                     st = {"mode": "held", "actor": v["actor"], "anchor": v["anchor"]}
                     if F - t0 < tween:
-                        st["tween"] = {"from": origin(), "w": round((F - t0 + 1) / (tween + 1), 4)}
+                        o = origin()
+                        # (0.5.1) a hidden prop has no on-screen origin: re-holding it makes it appear in the hand (no
+                        # flight from an invisible spot); before, the tween origin {"mode": "hidden"} crashed prop_place
+                        if o.get("mode") != "hidden":
+                            st["tween"] = {"from": o, "w": round((F - t0 + 1) / (tween + 1), 4)}
                 elif verb == "release":
                     st = {"mode": "free", "from": origin()}
                 elif verb in ("throw", "drop", "place"):

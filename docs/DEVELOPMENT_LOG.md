@@ -105,3 +105,10 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 66 | Manifest patch may re-point eyes / mouths of a view | Six human rigs share one face geometry; one expression library instead of six copies |
 | 67 | Tests: 108 total (10 new) | Regression coverage |
 
+## 0.5.1 (patch release; bugs found in the r4 delivery, fixed during the OpenToonz backend evaluation, isolated from it)
+
+| # | Step | Why |
+|---|---|---|
+| 68 | Re-hold of a hidden prop: no tween from the hidden state; clear PROP_STATE error for origin-less states | r4: KeyError 'from' when a hidden prop was held again at an insert cut (EP001 needed a plan workaround) |
+| 69 | correct_target region = static body box + the target's posed pixels in both compared states | r4 Benchmark F: three hand events reported realized_off_target although the hand changes were visible on the target |
+| 70 | Tests: 110 total (2 new, both red on 0.5.0) | Regression coverage |

@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.5.1] - 2026-12-12
+
+Patch release. Fixes the two engine bugs documented in the 0.5.0 / KATULU r4 delivery. No contract change (3.5), no new
+animation features, no check weakened.
+
+### Fixed
+- **Re-holding a hidden prop** (prop `hide` then `hold:<actor>:<anchor>`) crashed with `KeyError: 'from'` when the hold
+  started a prop tween from the hidden state; it surfaced at insert cuts because the live prop focus solves the insert camera
+  on exactly that frame (also in normal compose inside the tween window). A hidden prop has no on-screen origin, so a
+  re-hold now makes it appear in the hand (no tween). Any other placement request for a state without an origin raises a
+  clear `PROP_STATE` error instead of a KeyError.
+- **False realized_off_target for visible hands/arms outside the static body box**: correct_target compared the changed
+  pixels with the actor's rest-pose body box (+15%), so a raised/pointing arm that leaves that box counted as "wrong
+  character". The target region is now that box plus the pixels the target actor's posed figure actually covers in either
+  compared state (actor rendered alone on black, 2 px dilation). Other actors, props and the background are not part of
+  the region, so changes there still count as off target; the threshold (0.5) is unchanged.
+
+### Tests
+- tests/test_v051.py (2): hide -> hold at an insert cut renders and appears in the hand without a tween; a pointing arm
+  outside a deliberately tight body box is realized_visible with on_target = true (both failed on 0.5.0). 110 total.
+
 ## [0.5.0] - 2026-12-11
 
 Minor release from the KATULU "Character Quality, Acting & Cinematography" milestone (hands, perspective, coverage honesty).
