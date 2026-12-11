@@ -65,6 +65,21 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
   word timing (Whisper with language L), visemes (Rhubarb phonetic recogniser for non-English), captions and timeline.
 - Canon for L comes from project `canon.localized.L`; if it is absent you get a warning.
 
+## Contract 3.2 additions (optional, backwards compatible)
+```
+"blocks": [ { ..., "actions"?: [ { "id", "text", "kind"?: gesture|pose|expression|look|movement|prop|camera|effect|static|other,
+                                    "required"?: true, "status"?: static|not_implemented, "reason"? } ],
+              "lines": [ { ..., "action"?: "<action id realised by line.pose>", "delivery"?: { "style": normal|soft|whisper|loud|shout, "intensity"? } } ],
+              "shots": [ { "events": [ { ..., "channel": ...|body|hand, "intensity"?, "action"?: "<action id>" } ] } ] } ]
+```
+- Every visually relevant direction item should be an action. An action is covered when an event (or line pose) with its id
+  resolves without substitution AND the counterfactual render shows a pixel change; `static` / `not_implemented` need a reason.
+  A block with direction text but no actions fails the `action_coverage` QA check (it is a review failure, not a render blocker).
+- `pose` values are rig pose names (rig `poses`); `body` values are motion names (`contract capabilities`); `hand` is
+  `left|right|both:<shape>` with `character/<rig>/hand/<shape>` in the library.
+- Rig data (series library manifest): `skeleton`, `poses`, `hands`, `body_box`, `attachments`
+  ({name: {art, replaces[], views{angle: {parent, anchor{part, path|at, point, offset}, z, hidden}}}}). Change them with `assets manifest-patch`.
+
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,
   mouth_set, voices{lang: voice_id}, approval{status, by, at}, samples, qa, changes[]`. Older versions in `<id>/history/vN.json`.

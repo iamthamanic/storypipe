@@ -65,6 +65,11 @@ event marked as agent-supplied.
 3. Add `canon.localized.<lang>` to the project.
 4. Run `preflight --lang <lang>`, then `produce --lang <lang>`.
 
+## Acting (0.3)
+- Put every visually relevant direction item in `blocks[].actions` and link events with `action`. Neutral/substituted never counts.
+- Check `review/action_coverage.json` after a run: realized_not_visible means the event changed nothing on screen.
+- Poses/hands/attachments are series data (`assets manifest-patch`), never engine code.
+
 ## Run directory `runs/<episode>/<run_id>/`
 - `trace.jsonl`: a span tree (run, stage, step, then subprocess/asset/qa events). Each event's `source` is engine or agent.
 - Reports and records: `production_report.md`, `production_log.md`, `environment.json`, `inputs/` (the exact structured inputs), `preflight.json`.
