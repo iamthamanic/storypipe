@@ -32,7 +32,8 @@ def _vis(v) -> str:
         return ""
     if v.get("check") == "audibility":
         return f" peak {v.get('peak_dbfs')} dBFS, SNR {v.get('snr_vs_dialogue_db')} dB"
-    return f" Δ{v.get('changed_ratio')}"
+    head = f" head Δ{v['head_changed_ratio']}" if v.get("head_changed_ratio") is not None else ""
+    return f" Δ{v.get('changed_ratio')}{head}"
 
 
 def load_run(run: Path) -> dict:

@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.3] - 2026-12-11
+
+Patch found in production (EP041 r2 / benchmarks). Contract unchanged (3.4).
+
+### Fixed
+- **Face-level events reported as invisible**: the counterfactual visibility check compared whole frames at 216x384 px, where
+  eye and brow changes of a character in a wide or two-shot are below one pixel. Expression and look events are now also
+  measured inside the target actor's on-screen head box at half resolution (threshold 0.4 % of the head box); the event is
+  visible if either check passes. The report evidence prints both ratios.
+- Events that restate the state the frame already has (e.g. an expression equal to the line's performance) still measure 0
+  and are still reported as not visible - by design.
+
+### Tests
+- tests/test_v043.py: a small eye change in a full-frame shot is invisible to the frame check but visible in the head box; 88 total.
+
 ## [0.4.2] - 2026-12-11
 
 Patch found in production (EP041 r2 B06). Contract unchanged (3.4).
