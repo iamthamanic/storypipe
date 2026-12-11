@@ -380,6 +380,9 @@ def required_asset_ids(plan: dict, library) -> list[str]:
                 ids.add(f"{pre}/eyes/{a['expression']}")
                 for v in library.rig(a["rig"])["angles"][a["angle"]]["mouths"]:
                     ids.add(f"{pre}/mouth/{v}")
+                for mset, vs in (library.rig(a["rig"])["angles"][a["angle"]].get("mouth_sets") or {}).items():  # (0.4.5)
+                    for v in vs:
+                        ids.add(f"{pre}/mouthset/{mset}/{v}")
                 if library.has(f"{pre}/eyes/blink"):
                     ids.add(f"{pre}/eyes/blink")
         for p in s["props"]:

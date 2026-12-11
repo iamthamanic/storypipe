@@ -93,6 +93,7 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 - `blocks[].props[].at / scale / z / allow_cover`: per-block overrides of the project prop_layout.
 - `blocks[].props[].held_by {actor, anchor}`, `instance`: a prop starts in a hand or anchor. Channel `prop` (target = block
   prop id, value = verb) with verbs hold:<actor>:<anchor>, release, throw[:dx,dy], drop, place:x,y, hide, show.
+- (0.4.5) Rig data `mouth_sets` per view (`angles.<view>.mouth_sets.<set>.<viseme>`) and `mouth_set_for {expression: set}`: the current expression of the actor selects the mouth set; visemes and lip-sync timing are unchanged. Library ids `character/<rig>/<view>/mouthset/<set>/<viseme>`.
 - Channels `clip` (rig clip name), `sfx` (library sfx id; `intensity` scales the gain), `look`. Action kind `sound`.
 - `blocks[].shots[].cuts [{id?, at, camera, focus?, action?}]`: extra camera cuts inside one line; `at` uses the event anchors.
 - `lines[].take` (int): retake index. Providers that declare the `takes` capability (seeded models) make a new take of the same text and direction; others ignore it. Recorded per utterance.

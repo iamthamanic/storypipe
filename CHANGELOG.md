@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.5] - 2026-12-11
+
+Patch from the r3 requirements audit (milestone section 5: "a manic mouth must not have the same emotional effect as a bored
+mouth"). Contract unchanged (3.4); library manifest gains two optional rig keys (backwards compatible).
+
+### Added
+- **Emotional mouth sets**: rig angles.<view>.mouth_sets.<set>.<viseme> plus rig mouth_set_for {expression: set}. The
+  actor's current expression (line performance or expression event; a blink does not change it) picks the set; lip-sync
+  keeps the viseme. Falls back to the default visemes when the rig has no set for that expression or view. Generic, data
+  driven, no character names in code.
+- Library indexes set art as character/<rig>/<view>/mouthset/<set>/<viseme> (kind mouth). Validation: every set covers all
+  default visemes of its view, fang rules apply to set art, back views have no sets, mouth_set_for targets must exist.
+- Manifest patch accepts rigs.<rig>.mouth_set_for and rigs.<rig>.angles.<view>.mouth_sets (art must be imported first).
+- Frame state rows carry mood (the current expression); contract capabilities list mouth_sets.
+
+### Tests
+- tests/test_v045.py (6 tests): indexing/validation, three invalid cases, selection with fallback, end-to-end render where
+  the mouth set follows the expression while lip-sync runs; 95 total.
+
 ## [0.4.4] - 2026-12-11
 
 Patch found in production (EP041 r2 / benchmark D). Contract unchanged (3.4).

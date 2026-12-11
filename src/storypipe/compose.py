@@ -375,9 +375,10 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
         if used is not None:
             used.add(f"{pre_id}/eyes/{eyes}")
         mg = ET.SubElement(ovl, tag("g"))
-        append_parts(mg, library.resolve(f"{pre_id}/mouth/{sa['viseme']}")[1], f"{pre}m")
+        mouth_id = mouth_asset_id(rig, pre_id, sa.get("mood") or a["expression"], sa["viseme"], library)
+        append_parts(mg, library.resolve(mouth_id)[1], f"{pre}m")
         if used is not None:
-            used.add(f"{pre_id}/mouth/{sa['viseme']}")
+            used.add(mouth_id)
         if gz and (gz["dx"] or gz["dy"]):  # (0.4) gaze: pupils move inside the eyes; path-only eye art shifts as a whole
             fx, fy = gcfg["face_px"]
             pups = rm.gaze_pupils(eg, float(gcfg["pupil_max_r"])) if eyes != "blink" else []
@@ -508,3 +509,14 @@ def frame_camera(sh: dict, st: dict, project, library, cache: dict):
     if st.get("zoom", 1.0) != 1.0:
         cam = zoom_camera(cam, st["zoom"], project.fmt["width"], project.fmt["height"])
     return es, cam
+
+def mouth_asset_id(rig: dict, pre_id: str, mood: str, viseme: str, library) -> str:
+    """(0.4.5) emotional mouth sets: rig 'mouth_set_for' maps the actor's current expression to a mouth set drawn for that
+    emotion (angles.<view>.mouth_sets.<set>.<viseme>); lip-sync keeps the viseme, the set changes its emotional shape.
+    Falls back to the default visemes when the rig has no set for this expression/view."""
+    mset = (rig.get("mouth_set_for") or {}).get(mood)
+    if mset:
+        aid = f"{pre_id}/mouthset/{mset}/{viseme}"
+        if library.has(aid):
+            return aid
+    return f"{pre_id}/mouth/{viseme}"

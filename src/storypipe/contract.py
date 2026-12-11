@@ -78,6 +78,7 @@ def capabilities(project=None, library=None) -> dict:
         "prop_attach": ["speaker", "focus", "<actor id>", "screen"],
         "prop_interaction": {"start_held": "blocks[].props[].held_by {actor, anchor}", "anchors": "skeleton hand ids (wrist + grip_px) or rig 'anchors' {name: {part, at{angle}}}",
                              "verbs": ["hold", "release", "throw", "drop", "place", "hide", "show"], "tween_frames": "director.prop_tween_frames (default 3)"},
+        "mouth_sets": "(0.4.5) emotional mouth sets: rig angles.<view>.mouth_sets.<set>.<viseme> + rig mouth_set_for {expression: set}; lip-sync keeps the viseme, the actor's current expression picks the set (fallback: default mouths)",
         "outfits": "(0.4) one base rig per character; clothing = rig 'outfits' (part swaps, added layers, hidden parts) chosen by cast.outfit, actor.outfit or shot.outfits",
         "drawing_changes": "(0.4) pose 'parts' {part: variant} and rig 'cycles' (walk) swap part drawings (rig 'parts')",
         "multi_shot_lines": "(0.4) shot.cuts: further camera set-ups inside one line at measured word anchors (match cuts, inserts, reverse shots)",

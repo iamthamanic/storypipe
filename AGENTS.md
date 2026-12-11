@@ -77,6 +77,7 @@ event marked as agent-supplied.
 - Several shots in one line: `shot.cuts`. Pose sequences: rig `clips` + `clip` channel. Sitting/walking: pose `parts`, body `walk`.
 - `contract capabilities --json` lists what is supported and what is not.
 - Visibility gate (0.4.4): actor events (expression, look, clip, hand, pose, body, prop hold) are measured as changed pixels relative to the target head size; an event that restates the default (line performance, shot emotion, actor look_at) changes nothing and fails - do not author it.
+- Emotional mouths (0.4.5): give a rig angles.<view>.mouth_sets.<set>.<viseme> and mouth_set_for {expression: set}; the current expression picks the set, lip-sync keeps the viseme. Sets must cover every viseme of the view.
 - Crowds (0.4.1, contract 3.4): staging never pushes a body out of frame; loosen overlap for one block with `blocks[].staging` (e.g. max_overlap 0.6).
 
 ## Run directory `runs/<episode>/<run_id>/`
