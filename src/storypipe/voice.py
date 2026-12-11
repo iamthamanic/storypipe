@@ -19,7 +19,7 @@ import unicodedata
 from importlib import metadata
 from pathlib import Path
 
-from .audio import peak_normalize, read_mono, to_canonical, trim_silence, write_pcm16
+from .audio import DELIVERY_FX, apply_delivery, peak_normalize, read_mono, to_canonical, trim_silence, write_pcm16
 from .errors import StoryPipeError
 from .registry import Registry, lang_match, lang_primary
 from .util import load_json, save_json, sha_bytes, sha_file, sha_json
@@ -273,13 +273,26 @@ class VoiceEngine:
         text = norm_text(line.get("tts_text") or line["text"])
         if lang_match(voice["language"], lang):
             lang = voice["language"]  # the voice's own regional tag (en -> en-GB) drives the phonemizer
-        key, wav, meta, ident, reason, prov = self._synth_cached(text, voice, {"speed": speed, "lang": lang, "line_id": line["id"]}
-                                                                 if voice["provider"] == "import" else {"speed": speed, "lang": lang})
+        delivery = line.get("delivery") or {}
+        style = delivery.get("style", "normal")
+        params = {"speed": speed, "lang": lang, "line_id": line["id"]} if voice["provider"] == "import" else {"speed": speed, "lang": lang}
+        prov0 = self.provider(voice["provider"])
+        if prov0.capabilities().get("expressive"):  # (0.3) only expressive adapters see performance data (Kokoro identity unchanged)
+            pp = dict((ap.get("performance_params") or {}).get(perf) or {})
+            pp.update((ap.get("delivery_params") or {}).get(style) or {})
+            params.update({"performance": perf, "delivery": {"style": style, "intensity": delivery.get("intensity", 0.7)}, "provider_params": pp})
+        key, wav, meta, ident, reason, prov = self._synth_cached(text, voice, params)
         a, _ = read_mono(wav)
         t, s0, s1 = trim_silence(a, self.sr)
         if len(t) == 0:
             raise StoryPipeError("SILENT_AUDIO", f"{line['id']}: silent take", stage="voice")
         t = peak_normalize(t)
+        fx = None
+        if delivery:
+            fx_cfg = ap.get("delivery_fx", {})
+            if fx_cfg is not False:
+                fx = {**DELIVERY_FX.get(style, {}), **((fx_cfg or {}).get(style) or {})}
+                t = apply_delivery(t, self.sr, fx, float(delivery.get("intensity", 0.7)), seed=int(sha_bytes(line["id"].encode())[:8], 16))
         out = out_dir / f"{line['id']}.wav"
         write_pcm16(out, t, self.sr)
         rec = {"line_id": line["id"], "role": line["speaker"], "text": line["text"], "spoken_text": text, "language": lang_primary(lang) if lang else lang,
@@ -291,6 +304,10 @@ class VoiceEngine:
                "cache_key": key, "cache_wav": str(wav), "trim": [s0, s1], "samples": int(len(t)), "sample_rate": self.sr,
                "duration_ms": round(len(t) * 1000 / self.sr, 1), "wav": str(out), "wav_sha256": sha_file(out),
                "cost": meta.get("cost") or {"amount": 0.0, "currency": "USD", "basis": "local"}}
+        if delivery:
+            rec["delivery"] = {"style": style, "intensity": delivery.get("intensity", 0.7), "fx": fx}
+        if "provider_params" in params:
+            rec["provider_params"] = params["provider_params"]
         return rec, reason
 
     def render_sample(self, voice: dict, text: str, out: Path, lang: str | None = None) -> dict:

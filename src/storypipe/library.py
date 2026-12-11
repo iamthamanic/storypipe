@@ -62,6 +62,14 @@ class Library:
                 for k, rel in a.get("mouths", {}).items():
                     add(f"{pre}/mouth/{k}", rel, "mouth", f"{rig} viseme {k} at {angle}", layer=30, viseme=k,
                         compatible_base=pre + "/base", **common)
+            for k, att in (r.get("attachments") or {}).items():  # (0.3) anchored attachment art (origin = hang point)
+                if att.get("art"):
+                    add(f"character/{rig}/attachment/{k}", att["art"], "attachment", f"{rig} attachment '{k}'", layer=12, rig=rig,
+                        viewBox=[-30, -30, 60, 60], status=att.get("status", r.get("status", "draft")),
+                        source=att.get("source", r.get("source", m.get("default_source", "unspecified"))))
+            for k, rel in (r.get("hands") or {}).items():  # (0.3) hand glyphs in hand-local coordinates
+                add(f"character/{rig}/hand/{k}", rel, "hand", f"{rig} hand shape '{k}'", layer=15, rig=rig, hand_shape=k,
+                    viewBox=[-30, -30, 60, 60], status=r.get("status", "draft"), source=r.get("source", m.get("default_source", "unspecified")))
         for pid, pr in m.get("props", {}).items():
             for view, v in pr["views"].items():
                 add(f"prop/{pid}/{view}", v["path"], "prop", pr.get("description", pid), angle=view, viewBox=v["viewBox"],
@@ -199,7 +207,12 @@ class Library:
                 errors.append(f"hash mismatch {k}: file changed after indexing")
         fr = fang_rules or {}
         visible = set(fr.get("fang_visible_visemes", "BCDEGH"))
+        from . import rigmotion
         for rig, r in self.manifest.get("rigs", {}).items():
+            errors += [f"{rig}: {e}" for e in rigmotion.validate_rig(r)]
+            if r.get("attachments"):
+                roots = {ang: read_svg(self.file(av["base"])) for ang, av in r["angles"].items()}
+                errors += [f"{rig}: {e}" for e in rigmotion.validate_attachments(r, roots)]
             want = r.get("fang_count", 0)
             if r.get("species") in fr.get("species_fangs", {}) and fr["species_fangs"][r["species"]] != want:
                 errors.append(f"{rig}: fang_count {want} contradicts species rule for {r['species']}")
@@ -232,6 +245,38 @@ class Library:
                "sha256": h, "staged_utc": utc_now(), "status": "staged", "approval": None}
         save_json(sd / "stage.json", req)
         return {"staged": str(sd), **req}
+
+    PATCHABLE = ("skeleton", "poses", "body_box", "attachments")
+
+    def patch_manifest(self, at: list[str], value, note: str = "") -> dict:
+        """(0.3) data-only manifest patch (rig skeleton / pose specs / body box); SVG art still goes through stage/import.
+        Validated, never overwrites silently (previous value recorded), appended to library/manifest_patches.jsonl."""
+        from . import rigmotion
+        if len(at) < 3 or at[0] != "rigs" or at[1] not in self.manifest.get("rigs", {}) or at[2] not in self.PATCHABLE:
+            raise StoryPipeError("PATCH_PATH", f"patchable: rigs.<existing rig>.{{{','.join(self.PATCHABLE)}}}[...], got {'.'.join(at)}")
+        m = json.loads(json.dumps(self.manifest))
+        node = m
+        for key in at[:-1]:
+            node = node.setdefault(key, {})
+        prev = node.get(at[-1])
+        node[at[-1]] = value
+        errs = rigmotion.validate_rig(m["rigs"][at[1]])
+        rr = m["rigs"][at[1]]
+        if rr.get("attachments"):
+            errs += rigmotion.validate_attachments(rr, {ang: read_svg(self.file(av["base"])) for ang, av in rr["angles"].items()})
+            for k, att in rr["attachments"].items():
+                if att.get("art") and not self.file(att["art"]).is_file():
+                    errs.append(f"attachment {k}: art {att['art']} not imported (stage + import the SVG first)")
+        if errs:
+            raise StoryPipeError("PATCH_INVALID", "; ".join(errs))
+        save_json(self.manifest_path, m)
+        self.manifest = m
+        rec = {"utc": utc_now(), "at": at, "previous_sha256": sha_bytes(json.dumps(prev, sort_keys=True).encode()) if prev is not None else None,
+               "value_sha256": sha_bytes(json.dumps(value, sort_keys=True).encode()), "note": note}
+        with open(self.root / "manifest_patches.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, sort_keys=True) + "\n")
+        self.write_index()
+        return rec
 
     def import_staged(self, stage_dir: Path) -> dict:
         req = load_json(Path(stage_dir) / "stage.json")

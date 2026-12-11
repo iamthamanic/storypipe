@@ -14,7 +14,7 @@ from . import proc
 from .errors import StoryPipeError
 from .util import sha_bytes, sha_file, sha_json
 
-RENDERER_VERSION = "frame-r1"
+RENDERER_VERSION = "frame-r2"
 
 
 def renderer_identity(project) -> dict:
@@ -36,6 +36,38 @@ def _font(path, size, variation):
         except Exception:
             pass
     return f
+
+
+def busyness(svg: bytes, post, boxes, W: int, H: int, heads: list, ink_light: bool = True, lowres: int = 270) -> list[dict]:
+    """(0.3) score candidate caption boxes on a low-res render of the frame (no caption): edge density, brightness
+    (light caption text needs a dark backdrop), overlap with head boxes. Lower is better. Deterministic."""
+    import cairosvg
+    import numpy as np
+    from PIL import Image
+    k = lowres / W
+    w, h = lowres, max(1, int(round(H * k)))
+    img = apply_post(Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg, output_width=w, output_height=h))).convert("RGB"), post)
+    g = np.asarray(img.convert("L"), dtype=np.float32) / 255.0
+    gx = np.abs(np.diff(g, axis=1))[:-1, :]
+    gy = np.abs(np.diff(g, axis=0))[:, :-1]
+    edge = gx + gy
+    out = []
+    for b in boxes:
+        x0, y0, x1, y1 = [int(round(v * k)) for v in b]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w - 1, x1), min(h - 1, y1)
+        reg_e = edge[y0:y1, x0:x1]
+        reg_l = g[y0:y1, x0:x1]
+        busy = float(np.mean(reg_e > 0.08)) if reg_e.size else 1.0
+        lum = float(np.mean(reg_l)) if reg_l.size else 0.0
+        face = 0.0
+        for hb in heads:
+            ix = max(0.0, min(b[2], hb[2]) - max(b[0], hb[0]))
+            iy = max(0.0, min(b[3], hb[3]) - max(b[1], hb[1]))
+            face = max(face, ix * iy / max(1.0, (hb[2] - hb[0]) * (hb[3] - hb[1])))
+        bright = max(0.0, lum - 0.55) * 2 if ink_light else max(0.0, 0.45 - lum) * 2
+        out.append({"box": list(b), "busy": round(busy, 4), "lum": round(lum, 4), "face": round(face, 4),
+                    "score": round(busy + bright + 10 * face, 4)})
+    return out
 
 
 def layout_caption(cap_state: dict, cap_cfg: dict, box, scale: float = 1.0) -> dict:
@@ -71,9 +103,33 @@ def layout_caption(cap_state: dict, cap_cfg: dict, box, scale: float = 1.0) -> d
             "stroke_fill": cap_cfg["stroke"], "bbox": [round(v / scale, 1) for v in bb], "size": size}
 
 
+def apply_post(img, post: dict | None):
+    """(0.3) raster post-ops: perspective warp for low/high cameras (output->input sampling, no out-of-frame pixels)."""
+    if not post or not post.get("warp"):
+        return img
+    from PIL import Image
+    from .compose import warp_coeffs
+    W, H = img.size
+    co = warp_coeffs({"vertical": post["warp"]}, W, H)
+    return img.transform((W, H), Image.Transform.PERSPECTIVE, co, resample=Image.Resampling.BICUBIC)
+
+
+def draw_plate(img, plate: dict | None):
+    if not plate:
+        return img
+    from PIL import Image, ImageDraw
+    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    col = plate.get("color", "#000000").lstrip("#")
+    rgb = tuple(int(col[i:i + 2], 16) for i in (0, 2, 4))
+    ImageDraw.Draw(ov).rounded_rectangle([int(v) for v in plate["box"]], radius=int(plate.get("radius", 24)),
+                                         fill=rgb + (int(255 * float(plate.get("opacity", 0.55))),))
+    return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
+
+
 def _render_job(job):
     out, svg, cap, width, height = job[:5]
-    force = len(job) > 5 and job[5]
+    post = job[5] if len(job) > 5 else None
+    force = len(job) > 6 and job[6]
     if Path(out).is_file() and not force:
         return out
     import cairosvg
@@ -82,8 +138,9 @@ def _render_job(job):
         img = Image.new("RGB", (width, height), "black")
     else:
         png = cairosvg.svg2png(bytestring=svg, output_width=width, output_height=height)
-        img = Image.open(io.BytesIO(png)).convert("RGB")
+        img = apply_post(Image.open(io.BytesIO(png)).convert("RGB"), post)
     if cap:
+        img = draw_plate(img, cap.get("plate"))
         d = ImageDraw.Draw(img)
         f = _font(*cap["font"])
         for op in cap["ops"]:
@@ -97,7 +154,7 @@ def _render_job(job):
 
 def render_frames(jobs: list, workers: int = 0, force: bool = False) -> int:
     """Render missing frames (content-addressed). force=True re-renders every job (same key -> same bytes expected)."""
-    todo = [tuple(j[:5]) + (True,) for j in jobs] if force else [j for j in jobs if not Path(j[0]).is_file()]
+    todo = [tuple(j[:5]) + ((j[5] if len(j) > 5 else None), True) for j in jobs] if force else [j for j in jobs if not Path(j[0]).is_file()]
     if todo:
         ctx = mp.get_context("fork")
         with ctx.Pool(workers or max(1, min(8, mp.cpu_count()))) as pool:

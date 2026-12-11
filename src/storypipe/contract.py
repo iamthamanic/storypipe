@@ -9,7 +9,7 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.1", "the one production input (authored episode/director plan + localization layer)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.2", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
     "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
     "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
@@ -21,11 +21,13 @@ EVENT_CHANNELS = {
     "expression": "swap eye/brow overlay of target actor (value = expression id available for rig+view)",
     "effect": "screen-space effect asset shown in the window (value = effect id)",
     "camera_zoom": "multiply shot camera zoom about screen centre (value 0.5-3.0), step easing",
-    "pose": "requested body pose; v0.1 rigs support 'neutral' only -> needs an explicit substitution",
+    "pose": "body pose from the rig's pose specs (0.3: joint deltas on skeleton rigs; tweened); missing -> explicit substitution",
+    "body": "(3.2) procedural body motion of target actor (value = lean_in|lean_back|recoil|shake|tremble|bounce|jump|nod|head_tilt|laugh|puff_up|slump; optional intensity)",
+    "hand": "(3.2) hand shape override 'left|right|both:<shape>' from the rig's hand glyphs",
     "cut_to_black": "black frames from the anchor (last shot: ends picture)",
 }
 COMMANDS = ["version", "doctor", "contract schema|capabilities|validate", "import", "preflight [--lang]",
-            "assets index|search|show|preview|contact-sheet|validate|stage|import",
+            "assets index|search|show|preview|contact-sheet|validate|stage|import|manifest-patch",
             "validate", "plan", "align", "compile", "preview", "render", "produce [--lang] [--allow-remote]",
             "inspect <run>", "diagnose <run>", "replay <run>", "compare <runA> <runB>", "rerender <run> --shot X | --stage Y",
             "trace annotate --run|--plan", "registry migrate-voices",

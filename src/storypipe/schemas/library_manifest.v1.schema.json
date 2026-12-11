@@ -1,87 +1,111 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Asset library manifest",
-  "type": "object",
-  "required": [
-    "schema_version",
-    "rigs"
-  ],
-  "properties": {
-    "schema_version": {
-      "type": "string",
-      "pattern": "^1\\.[0-9]+$"
-    },
-    "library_id": {
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Asset library manifest",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "rigs"
+ ],
+ "properties": {
+  "schema_version": {
+   "type": "string",
+   "pattern": "^1\\.[0-9]+$"
+  },
+  "library_id": {
+   "type": "string"
+  },
+  "rigs": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "species",
+     "fang_count",
+     "angles"
+    ],
+    "properties": {
+     "species": {
       "type": "string"
-    },
-    "rigs": {
+     },
+     "fang_count": {
+      "type": "integer"
+     },
+     "ground": {
+      "type": "array"
+     },
+     "canvas": {
+      "type": "array"
+     },
+     "costumes": {
+      "type": "array"
+     },
+     "poses": {
+      "type": [
+       "array",
+       "object"
+      ],
+      "description": "list of pose names (v0.2) or (0.3) {name: pose spec} joint deltas: limbs{<arm>:{shoulder,elbow}}, torso, head, root, hands{<hand>:<shape>}, front[], angles{<angle>: override}"
+     },
+     "status": {
+      "type": "string"
+     },
+     "angles": {
       "type": "object",
       "additionalProperties": {
-        "type": "object",
-        "required": [
-          "species",
-          "fang_count",
-          "angles"
-        ],
-        "properties": {
-          "species": {
-            "type": "string"
-          },
-          "fang_count": {
-            "type": "integer"
-          },
-          "ground": {
-            "type": "array"
-          },
-          "canvas": {
-            "type": "array"
-          },
-          "costumes": {
-            "type": "array"
-          },
-          "poses": {
-            "type": "array"
-          },
-          "status": {
-            "type": "string"
-          },
-          "angles": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "required": [
-                "base"
-              ],
-              "properties": {
-                "base": {
-                  "type": "string"
-                },
-                "eyes": {
-                  "type": "object"
-                },
-                "mouths": {
-                  "type": "object"
-                },
-                "head_box": {
-                  "type": "array"
-                }
-              }
-            }
-          }
+       "type": "object",
+       "required": [
+        "base"
+       ],
+       "properties": {
+        "base": {
+         "type": "string"
+        },
+        "eyes": {
+         "type": "object"
+        },
+        "mouths": {
+         "type": "object"
+        },
+        "head_box": {
+         "type": "array"
         }
+       }
       }
-    },
-    "props": {
-      "type": "object"
-    },
-    "backgrounds": {
-      "type": "object"
-    },
-    "effects": {
-      "type": "object"
-    },
-    "overlays": {
-      "type": "object"
+     },
+     "skeleton": {
+      "type": "object",
+      "description": "(0.3) part-rig convention: hip, neck pivots, head part id, upper_body part ids, limbs{<arm group>:{hand:<hand group>}}, aliases{<angle>:{logical:actual}}, hand_mirror[], facing{<angle>:-1|0|1}"
+     },
+     "hands": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "(0.3) hand glyph SVGs in hand-local coordinates {shape: path}"
+     },
+     "body_box": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "(0.3) body extent in rig px for staging/cut-off checks"
+     }
     }
+   }
+  },
+  "props": {
+   "type": "object"
+  },
+  "backgrounds": {
+   "type": "object"
+  },
+  "effects": {
+   "type": "object"
+  },
+  "overlays": {
+   "type": "object"
   }
+ }
 }

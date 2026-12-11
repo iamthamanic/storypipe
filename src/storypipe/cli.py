@@ -113,6 +113,9 @@ def cmd_assets(args):
     if a == "stage":
         entry = json.loads(args.entry) if args.entry else {}
         return emit(args, {"status": "ok", **lib.stage(p.path("staging"), Path(args.svg), args.kind, args.target, entry)})
+    if a == "manifest-patch":
+        value = json.loads(Path(args.value_file).read_text(encoding="utf-8")) if args.value_file else json.loads(args.value)
+        return emit(args, {"status": "ok", **lib.patch_manifest(args.at.split("."), value, args.note or "")})
     if a == "import":
         r = lib.import_staged(Path(args.staged))
         lib.write_index()
@@ -491,6 +494,9 @@ def build_parser():
     s = asub.add_parser("stage", parents=[nested]); s.add_argument("svg"); s.add_argument("--kind", required=True)
     s.add_argument("--target", required=True, help="library-relative destination path"); s.add_argument("--entry", help="JSON manifest patch {at:[...], value:{...}}")
     s = asub.add_parser("import", parents=[nested]); s.add_argument("staged")
+    s = asub.add_parser("manifest-patch", parents=[nested], help="(0.3) data-only rig patch: skeleton / poses / body_box")
+    s.add_argument("--at", required=True, help="dotted path, e.g. rigs.katulu.poses"); s.add_argument("--value"); s.add_argument("--value-file")
+    s.add_argument("--note")
     a.set_defaults(fn=cmd_assets)
     for name, until, hlp in (("validate", "validate", "validate episode + library"), ("plan", "plan", "director plan + coverage"),
                              ("align", "align", "word timing + mouth cues"),
