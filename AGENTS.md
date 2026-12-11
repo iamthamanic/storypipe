@@ -78,6 +78,8 @@ event marked as agent-supplied.
 - `contract capabilities --json` lists what is supported and what is not.
 - Visibility gate (0.4.4): actor events (expression, look, clip, hand, pose, body, prop hold) are measured as changed pixels relative to the target head size; an event that restates the default (line performance, shot emotion, actor look_at) changes nothing and fails - do not author it.
 - Emotional mouths (0.4.5): give a rig angles.<view>.mouth_sets.<set>.<viseme> and mouth_set_for {expression: set}; the current expression picks the set, lip-sync keeps the viseme. Sets must cover every viseme of the view.
+- Hands (0.5): hand glyph elements with id "over" are drawn in front of the prop that hand holds (fingers around the object). Pointing into the lens: pose limbs.<arm>.reach / upper / hand_scale foreshorten the arm.
+- Coverage (0.5, contract 3.5): items carry stages; executed/visible/target/kind/components are automatic, recognizable/staged/artistic/final come only from the plan's visual_review (a human). Never write visual_review entries for your own work without a human look; pending_human is the honest default.
 - Inserts (0.4.6): camera mode prop frames the first world prop where it is at the set-up start (held props included). A prop that must sit on the background foreground layer (counter, desk front) gets z foreground.
 - Crowds (0.4.1, contract 3.4): staging never pushes a body out of frame; loosen overlap for one block with `blocks[].staging` (e.g. max_overlap 0.6).
 

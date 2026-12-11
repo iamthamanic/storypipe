@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0-3.4 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.5 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -669,6 +669,27 @@
         },
         "reason": {
          "type": "string"
+        },
+        "components": {
+         "type": "array",
+         "minItems": 1,
+         "uniqueItems": true,
+         "items": {
+          "enum": [
+           "body",
+           "camera",
+           "effect",
+           "expression",
+           "gesture",
+           "hand",
+           "look",
+           "movement",
+           "pose",
+           "prop",
+           "sound"
+          ]
+         },
+         "description": "(3.5) parts an action consists of (e.g. ['expression', 'hand']); coverage checks each is realised by its own visible event"
         }
        },
        "allOf": [
@@ -809,6 +830,50 @@
   "localized_from": {
    "type": "object",
    "description": "(3.1, engine-written) set on a derived localized plan: {language, base_language, plan_sha256}"
+  },
+  "visual_review": {
+   "type": "object",
+   "description": "(3.5) human visual review per action id: the four human coverage stages. Missing entries stay pending_human (final-approval blockers).",
+   "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "recognizable": {
+      "enum": [
+       "pass",
+       "fail",
+       "pending_human"
+      ]
+     },
+     "staged_correctly": {
+      "enum": [
+       "pass",
+       "fail",
+       "pending_human"
+      ]
+     },
+     "artistic_review": {
+      "enum": [
+       "pass",
+       "fail",
+       "pending_human"
+      ]
+     },
+     "final_approval": {
+      "enum": [
+       "pass",
+       "fail",
+       "pending_human"
+      ]
+     },
+     "by": {
+      "type": "string"
+     },
+     "note": {
+      "type": "string"
+     }
+    }
+   }
   }
  }
 }

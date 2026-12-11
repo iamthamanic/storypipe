@@ -163,6 +163,9 @@ def blend(a: dict, b: dict, w: float) -> dict:
     for lid in set(a.get("limbs", {})) | set(b.get("limbs", {})):
         la, lb = a.get("limbs", {}).get(lid, {}), b.get("limbs", {}).get(lid, {})
         limbs[lid] = {j: _lerp(float(la.get(j, 0)), float(lb.get(j, 0)), w) for j in ("shoulder", "elbow")}
+        for j in LIMB_SCALES:  # (0.5) foreshortening factors lerp from 1.0
+            if j in la or j in lb:
+                limbs[lid][j] = _lerp(float(la.get(j, 1.0)), float(lb.get(j, 1.0)), w)
     out["limbs"] = limbs
     src = b if w >= 0.5 else a
     out["hands"], out["front"] = src.get("hands", {}), src.get("front", [])
@@ -292,8 +295,12 @@ def _wrap(el, parents, m):
     return g
 
 
-def _rewrite_limb(el, shoulder, elbow):
-    """Rotate a 3-point polyline limb at its first (shoulder) and middle (elbow) joints. Returns (old_wrist, new_wrist, angle)."""
+LIMB_SCALES = ("upper", "reach", "hand_scale")  # (0.5) per-limb foreshortening: upper-arm / forearm length, hand size
+
+
+def _rewrite_limb(el, shoulder, elbow, upper=1.0, reach=1.0):
+    """Rotate a 3-point polyline limb at its first (shoulder) and middle (elbow) joints. Returns (old_wrist, new_wrist, angle).
+    (0.5) upper / reach scale the upper-arm / forearm segment (a limb pointing at or away from the camera is foreshortened)."""
     res = None
     for p in el.iter(tag("path")):
         m = LIMB_RE.match(p.get("d", ""))
@@ -305,11 +312,12 @@ def _rewrite_limb(el, shoulder, elbow):
         Sx, Sy = pts[0]
         rs = R(shoulder, Sx, Sy)
         e2 = apply(rs, *pts[1])
+        e2 = (Sx + (e2[0] - Sx) * upper, Sy + (e2[1] - Sy) * upper)
         new = [pts[0], e2]
         if len(pts) >= 3:
             ex, ey = pts[1]
             w = apply(R(shoulder + elbow, ex, ey), *pts[2])
-            new.append((w[0] - ex + e2[0], w[1] - ey + e2[1]))
+            new.append(((w[0] - ex) * reach + e2[0], (w[1] - ey) * reach + e2[1]))
             new += pts[3:]
         p.set("d", "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in new))
         res = (pts[-1], new[-1], shoulder + (elbow if len(pts) >= 3 else 0))
@@ -361,7 +369,8 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if el is None:
             continue
         js = (spec.get("limbs") or {}).get(lid, {})
-        res = _rewrite_limb(el, float(js.get("shoulder", 0)), float(js.get("elbow", 0))) if js else None
+        res = _rewrite_limb(el, float(js.get("shoulder", 0)), float(js.get("elbow", 0)),
+                            float(js.get("upper", 1.0)), float(js.get("reach", 1.0))) if js else None
         _wrap(el, parents, upper)
         hid = ld.get("hand")
         hel = by_id.get(pid(hid)) if hid else None
@@ -372,6 +381,9 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if res:
             (ox, oy), (nx, ny), ang = res
             hm = mul(upper, mul(T(nx - ox, ny - oy), R(ang, ox, oy)))
+            k = float(js.get("hand_scale", 1.0))
+            if k != 1.0:  # (0.5) hand nearer to / farther from the camera
+                hm = mul(hm, S(k, k, ox, oy))
             wrists[hid] = (ox, oy)
         else:
             wrists[hid] = _wrist_of(el)
@@ -387,7 +399,11 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
                 if hid in (sk.get("hand_mirror") or []):
                     tgt = ET.SubElement(inner, tag("g"), {"transform": "scale(-1 1)"})
                 for c in src:
-                    tgt.append(copy.deepcopy(c))
+                    cc = copy.deepcopy(c)
+                    for d in cc.iter():  # (0.5) hand over-layer: finger art drawn in front of a held prop
+                        if d.get("id") == "over":
+                            d.set("id", f"{prefix}_{hid}_over")
+                    tgt.append(cc)
         _wrap(hel, parents, hm)
     for part in sk.get("upper_body", ["torso", "neck"]):
         el = by_id.get(pid(part))
@@ -462,8 +478,11 @@ def validate_rig(rig: dict) -> list[str]:
                     if lid not in limbs:
                         errs.append(f"pose {name}: limb {lid} not in skeleton.limbs")
                     for jn, v in (j or {}).items():
-                        if jn not in ("shoulder", "elbow") or not isinstance(v, (int, float)) or abs(v) > 360:
-                            errs.append(f"pose {name}: {lid}.{jn} must be shoulder/elbow degrees")
+                        if jn in LIMB_SCALES:
+                            if not isinstance(v, (int, float)) or not 0.2 <= v <= 2.0:
+                                errs.append(f"pose {name}: {lid}.{jn} must be a factor in [0.2, 2.0]")
+                        elif jn not in ("shoulder", "elbow") or not isinstance(v, (int, float)) or abs(v) > 360:
+                            errs.append(f"pose {name}: {lid}.{jn} must be shoulder/elbow degrees or one of {LIMB_SCALES}")
                 for hid, shape in (part.get("hands") or {}).items():
                     if shape not in hands:
                         errs.append(f"pose {name}: hand shape {shape} not in rig hands")

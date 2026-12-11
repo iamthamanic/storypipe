@@ -262,10 +262,14 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
         sa = next(x for x in state["actors"] if x["instance_id"] == a["instance_id"])
         posed[a["instance_id"]] = pose_actor(world, a, sa, f"a{n}", project, library, used, talk_cfg)
+        lifted = False
         for i in held_by.get(a["instance_id"], []):  # (0.4) props in hand ride with the holder (drawn in front of it)
             p = props[i][0]
             if p["layout"].get("z", "front") != "behind_holder":
                 draw_prop(world, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+                if not lifted:
+                    lift_hand_over(world, posed[a["instance_id"]]["group"])
+                    lifted = True
             else:
                 ins = posed[a["instance_id"]]["group"]
                 parent = world
@@ -431,6 +435,25 @@ def anchor_world(info: dict, name: str):
     wx, wy = rm.apply(full, x, y)
     ang = rm.matrix_angle(rm.mul(info["W"], rm.mul(m, rm.inv(info["W"])))) if info["W"][0] >= 0 else -rm.matrix_angle(m)
     return wx * s + tx, wy * s + ty, ang
+
+
+def lift_hand_over(world: ET.Element, actor_group: ET.Element) -> int:
+    """(0.5) hand over-layer: hand-glyph elements with id '<prefix>_<hand>_over' (the fingers wrapping a held prop) are moved
+    from the actor to the top of the world group with their composed transform, so they are drawn in front of the held prop
+    that was just drawn. Returns the number of lifted elements."""
+    parents = {c: q for q in world.iter() for c in q}
+    over = [e for e in actor_group.iter() if (e.get("id") or "").endswith("_over")]
+    for el in over:
+        m = rm.parse_transform(el.get("transform"))
+        node = parents[el]
+        while node is not world and node is not None:
+            m = rm.mul(rm.parse_transform(node.get("transform")), m)
+            node = parents.get(node)
+        parents[el].remove(el)
+        el.attrib.pop("transform", None)
+        g = ET.SubElement(world, tag("g"), {"transform": rm.svg(m)} if not rm.is_identity(m) else {})
+        g.append(el)
+    return len(over)
 
 
 def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m, depth=0):

@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.5.0] - 2026-12-11
+
+Minor release from the KATULU "Character Quality, Acting & Cinematography" milestone (hands, perspective, coverage honesty).
+Contract 3.4 -> 3.5 (additive, optional fields; 3.0-3.4 plans stay valid). Generic: no series or character names in code.
+
+### Added
+- **Hand over-layer**: elements of a hand glyph with id "over" (the finger art of a grip) are drawn in front of the prop
+  that hand holds, so fingers wrap around a bottle / phone / document instead of the prop covering the whole hand.
+  Without a held prop the over-layer stays inside the hand (no change in look).
+- **Limb foreshortening**: pose limbs.<arm>.upper / reach / hand_scale (factors 0.2-2.0) shorten the upper arm / forearm
+  and scale the hand for limbs pointing at or away from the camera (e.g. pointing into the lens). Blends lerp from 1.0;
+  validate_rig rejects out-of-range factors.
+- **Coverage stages** (milestone section 13): every coverage item carries stages {executed, visible_change, correct_target,
+  kind_match, components} (automatic) and {recognizable, staged_correctly, artistic_review, final_approval} (human).
+  correct_target = share of the changed pixels inside the target actor's on-screen body box (>= 0.5); kind_match = the
+  event channels can realise the action kind (a jump does not realise an expression, a zoom does not realise a pose);
+  components = each declared action component realised by its own visible event. New states realized_wrong_kind and
+  realized_off_target fail coverage. Human stages come from the plan's visual_review; missing = pending_human and listed
+  as final-approval blockers (the report no longer implies "visible change = action reads").
+- **Contract 3.5**: optional episode visual_review {action_id: {recognizable, staged_correctly, artistic_review,
+  final_approval: pass|fail|pending_human, by, note}} and blocks[].actions[].components.
+- **Face art patch**: Library.patch_manifest may re-point rigs.<rig>.angles.<view>.eyes / mouths (art must be imported),
+  so one shared expression library can serve several rigs.
+
+### Tests
+- tests/test_v050.py (3), tests/test_v050_coverage.py (6), tests/test_v050_patch.py (1): fingers in front of a held prop,
+  over-layer without a prop, foreshortening + blend + validation, coverage stages (wrong kind, components, off target,
+  human sign-off), contract 3.5 schema, face art patch; 108 total.
+
 ## [0.4.6] - 2026-12-11
 
 Patch found in EP001 r3 production (price-list insert). Contract unchanged (3.4); one documented value added to the

@@ -9,7 +9,7 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.4", "the one production input (authored episode/director plan + localization layer)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.5", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
     "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
     "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
@@ -78,6 +78,10 @@ def capabilities(project=None, library=None) -> dict:
         "prop_attach": ["speaker", "focus", "<actor id>", "screen"],
         "prop_interaction": {"start_held": "blocks[].props[].held_by {actor, anchor}", "anchors": "skeleton hand ids (wrist + grip_px) or rig 'anchors' {name: {part, at{angle}}}",
                              "verbs": ["hold", "release", "throw", "drop", "place", "hide", "show"], "tween_frames": "director.prop_tween_frames (default 3)"},
+        "hand_over_layer": "(0.5) hand glyph elements with id 'over' (finger art) are drawn in front of the prop that hand holds; without a held prop they stay in the hand",
+        "limb_foreshortening": "(0.5) pose limbs.<arm>.upper / reach / hand_scale (0.2-2.0): upper-arm / forearm length and hand size for limbs pointing at or away from the camera; blends lerp from 1.0",
+        "coverage_stages": "(0.5) every coverage item has stages {executed, visible_change, correct_target, kind_match, components} (automatic) + {recognizable, staged_correctly, artistic_review, final_approval} (human, from episode visual_review; default pending_human = final-approval blocker); states realized_wrong_kind / realized_off_target",
+        "face_art_patch": "(0.5) manifest patch may re-point rigs.<rig>.angles.<view>.eyes / mouths (imported art only), e.g. one shared expression library for several rigs",
         "inserts": "(0.4.6) camera mode prop frames the first world prop where it is at the set-up start (held, thrown, placed); prop z foreground draws over the background foreground layer",
         "mouth_sets": "(0.4.5) emotional mouth sets: rig angles.<view>.mouth_sets.<set>.<viseme> + rig mouth_set_for {expression: set}; lip-sync keeps the viseme, the actor's current expression picks the set (fallback: default mouths)",
         "outfits": "(0.4) one base rig per character; clothing = rig 'outfits' (part swaps, added layers, hidden parts) chosen by cast.outfit, actor.outfit or shot.outfits",

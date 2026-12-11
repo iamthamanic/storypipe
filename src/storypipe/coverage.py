@@ -10,6 +10,15 @@ Planned states (before render):
   missing         - required, no events, no declaration
 After render, realized events are checked by a counterfactual render (frame with vs. without the event):
   realized_visible / realized_not_visible.
+(0.5) Coverage stages: a visible pixel change is not proof that the intended action reads. Every item carries
+  stages = {executed, visible_change, correct_target, kind_match, components, recognizable, staged_correctly,
+            artistic_review, final_approval}
+The first five are automatic (objective): the events ran; they changed pixels; the change lies on the intended character
+(actor events: share of changed pixels inside the target's on-screen body box); the event channels fit the action kind
+(a jump does not realise an expression, a camera warp does not realise a pose); every declared component
+(action.components, e.g. ["expression", "hand"]) is realised by its own visible event. The last four are human review
+stages, read from the episode's optional visual_review {action_id: {recognizable, staged_correctly, artistic_review,
+final_approval, by, note}}; without an entry they stay "pending_human" and are listed as final-approval blockers.
 """
 from __future__ import annotations
 
@@ -19,6 +28,13 @@ VISUAL_CHANNELS = {"pose", "body", "hand", "expression", "camera_zoom", "effect"
 AUDIO_CHANNELS = {"sfx"}  # (0.4) verified by an audibility check instead of a pixel diff
 CHECKED_CHANNELS = VISUAL_CHANNELS | AUDIO_CHANNELS
 CUT_INDEX_BASE = 1000  # (0.4) cuts inside a line are checked like events with index 1000 + cut number
+# (0.5) which event channels can realise an action kind / component
+KIND_CHANNELS = {"expression": {"expression"}, "gesture": {"pose", "hand", "clip", "body"}, "pose": {"pose", "clip", "body"},
+                 "look": {"look"}, "movement": {"body", "pose", "clip", "prop"}, "prop": {"prop", "hand", "pose", "clip"},
+                 "camera": {"camera_zoom", "cut"}, "effect": {"effect"}, "sound": {"sfx"}, "hand": {"hand", "pose", "clip"},
+                 "body": {"body", "pose", "clip"}}
+HUMAN_STAGES = ("recognizable", "staged_correctly", "artistic_review", "final_approval")
+ON_TARGET_MIN = 0.5
 
 
 def planned_coverage(ep: dict, plan: dict) -> dict:
@@ -59,7 +75,7 @@ def planned_coverage(ep: dict, plan: dict) -> dict:
             else:
                 st = "missing"
             items.append({"block": b["id"], "id": a["id"], "text": a.get("text", ""), "kind": a.get("kind", "other"), "required": req,
-                          "state": st, "reason": a.get("reason"), "events": evs})
+                          "state": st, "reason": a.get("reason"), "events": evs, "components": a.get("components") or []})
     known = {a["id"] for b in ep["blocks"] for a in (b.get("actions") or [])}
     dangling = sorted(k for k in by_action if k not in known)
     fails = [i for i in items if i["required"] and i["state"] in ("missing", "substituted")]
@@ -75,22 +91,75 @@ def _counts(items):
     return c
 
 
-def apply_visibility(cov: dict, vis: dict) -> dict:
-    """vis: {(shot_id, index): {"visible": bool, "diff": float, ...}} from the counterfactual render check."""
+def _stages(it: dict, vis: dict, review: dict) -> dict:
+    """(0.5) separated coverage stages for one item (see module doc)."""
+    evs = it["events"]
+    st = {"executed": it["state"] in ("realized", "realized_visible", "realized_not_visible") and bool(evs) or None}
+    if it["state"] in DECLARED:
+        st["executed"] = None
+    checked = [(e, vis.get((e["shot_id"], e["index"]))) for e in evs if e["channel"] in CHECKED_CHANNELS]
+    checked = [(e, r) for e, r in checked if r is not None]
+    st["visible_change"] = (all(r["visible"] for _, r in checked) if checked else None)
+    tg = [r.get("on_target") for _, r in checked if r.get("on_target") is not None]
+    st["correct_target"] = (all(tg) if tg else None)
+    kind = it.get("kind", "other")
+    ok_ch = KIND_CHANNELS.get(kind)
+    if ok_ch is None or not evs:
+        st["kind_match"] = None
+    else:
+        fit = [(e, r) for e, r in checked if e["channel"] in ok_ch]
+        st["kind_match"] = bool(fit) and all(r["visible"] for _, r in fit)
+    comps = it.get("components") or []
+    if comps:
+        cres = {}
+        for c in comps:
+            fit = [(e, r) for e, r in checked if e["channel"] in KIND_CHANNELS.get(c, {c})]
+            cres[c] = bool(fit) and all(r["visible"] for _, r in fit)
+        st["components"] = cres
+    else:
+        st["components"] = None
+    rv = review.get(it["id"]) or {}
+    for h in HUMAN_STAGES:
+        v = rv.get(h)
+        st[h] = "pending_human" if v is None else bool(v)
+    return st
+
+
+def apply_visibility(cov: dict, vis: dict, review: dict | None = None) -> dict:
+    """vis: {(shot_id, index): {"visible": bool, "diff": float, "on_target"?: bool, ...}} from the counterfactual render check.
+    review: the episode's optional visual_review (human stages)."""
+    review = review or {}
     for it in cov["items"]:
-        if it["state"] != "realized":
-            continue
-        res = [vis.get((e["shot_id"], e["index"])) for e in it["events"] if e["channel"] in CHECKED_CHANNELS]
-        res = [r for r in res if r is not None]
-        for e in it["events"]:
-            r = vis.get((e["shot_id"], e["index"]))
-            if r:
-                e["visibility"] = r
-        it["state"] = "realized_visible" if res and all(r["visible"] for r in res) else "realized_not_visible"
+        if it["state"] == "realized":
+            res = [vis.get((e["shot_id"], e["index"])) for e in it["events"] if e["channel"] in CHECKED_CHANNELS]
+            res = [r for r in res if r is not None]
+            for e in it["events"]:
+                r = vis.get((e["shot_id"], e["index"]))
+                if r:
+                    e["visibility"] = r
+            it["state"] = "realized_visible" if res and all(r["visible"] for r in res) else "realized_not_visible"
+        it["stages"] = _stages(it, vis, review)
+        if it["state"] == "realized_visible":
+            s_ = it["stages"]
+            if s_["kind_match"] is False or (s_["components"] and not all(s_["components"].values())):
+                it["state"] = "realized_wrong_kind"
+            elif s_["correct_target"] is False:
+                it["state"] = "realized_off_target"
     cov["counts"] = _counts(cov["items"])
-    fails = [i for i in cov["items"] if i["required"] and i["state"] in ("missing", "substituted", "realized_not_visible")]
+    fails = [i for i in cov["items"] if i["required"] and i["state"] in ("missing", "substituted", "realized_not_visible",
+                                                                          "realized_wrong_kind", "realized_off_target")]
     cov["blocking"] = [f"{i['block']}/{i['id']}: {i['state']}" for i in fails]
     cov["status"] = "fail" if fails or cov["uncovered_direction_text"] or cov["dangling_action_refs"] else "pass"
     cov["final_approval_blockers"] = cov["blocking"] + [f"{i['block']}/{i['id']}: not_implemented" for i in cov["items"]
                                                         if i["required"] and i["state"] == "not_implemented"]
+    pend = [f"{i['block']}/{i['id']}" for i in cov["items"] if any(i["stages"].get(h) != True for h in HUMAN_STAGES)]
+    cov["human_review_pending"] = pend
+    cov["stage_counts"] = {k: {"true": sum(i["stages"].get(k) is True for i in cov["items"]),
+                               "false": sum(i["stages"].get(k) is False for i in cov["items"]),
+                               "n/a": sum(i["stages"].get(k) is None for i in cov["items"]),
+                               "pending_human": sum(i["stages"].get(k) == "pending_human" for i in cov["items"])}
+                           for k in ("executed", "visible_change", "correct_target", "kind_match") + HUMAN_STAGES}
+    cov["final_approval_blockers"] += [f"{x}: human review pending" for x in pend]
+    cov["note"] = ("Automatic stages prove that events ran, changed pixels on the intended character and fit the action kind. "
+                   "They do not prove that the action reads or is well staged: that is the human visual review.")
     return cov
