@@ -57,4 +57,4 @@ No speculative new rendering architecture — only optional `posed_out` / `posed
 
 - Base: `a02ed70ea76fec99ae585b7274380d124e2ce483`
 - Reviewed HEAD (CHANGES_REQUESTED): `d7024ab8b1eb4bdb157beca40496995838eeca5f`
-- Tip: (see `git log -1` after closeout commit)
+- Tip: `0f8cdeeab7715828c6037141f233ce027d4c319f` — Complete AQF review corrections

@@ -1,6 +1,6 @@
 # Composition Gate — animation-quality-foundation
 
-- HEAD_SHA: WORKTREE (pre-commit; updated after closeout commit)
+- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f`
 - Date: 2026-12-12
 - Verdict: CLEAR
 
