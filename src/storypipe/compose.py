@@ -205,8 +205,38 @@ def screen_head_boxes(shot, cam, library, W, H):
     return out
 
 
-def screen_body_boxes(shot, cam, library, W, H):
-    return {a["instance_id"]: box_to_screen(cam, W, H, body_box(a, library.rig(a["rig"]), W, H)) for a in shot["actors"]}
+def posed_body_box(a: dict, sa: dict | None, library, W: int, H: int, project=None):
+    """World-space body extent expanded by posed hand/wrist anchors when skeleton + frame state are available.
+
+    Static body_box alone misses outstretched hands (coverage false negatives). Missing pose/skeleton falls back to body_box.
+    """
+    rig = library.rig(a["rig"])
+    base = body_box(a, rig, W, H)
+    if not sa or not rm.has_skeleton(rig) or project is None:
+        return base
+    try:
+        info = pose_actor(ET.Element(tag("g")), a, sa, "ext", project, library, None)
+    except Exception:
+        return base
+    xs, ys = [base[0], base[2]], [base[1], base[3]]
+    pad = 36.0 * float(a.get("scale") or 1.0)
+    for name in list((info.get("res") or {}).get("hands") or {}) or list((info.get("res") or {}).get("wrists") or {}):
+        aw = anchor_world(info, name)
+        if aw is None:
+            continue
+        xs.extend([aw[0] - pad, aw[0] + pad])
+        ys.extend([aw[1] - pad, aw[1] + pad])
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def screen_body_boxes(shot, cam, library, W, H, state=None, project=None):
+    """On-screen body boxes. When state+project are given, uses posed extents (hands/wrists) per actor."""
+    by_st = {x["instance_id"]: x for x in (state or {}).get("actors", [])}
+    out = {}
+    for a in shot["actors"]:
+        bb = posed_body_box(a, by_st.get(a["instance_id"]), library, W, H, project) if state and project else body_box(a, library.rig(a["rig"]), W, H)
+        out[a["instance_id"]] = box_to_screen(cam, W, H, bb)
+    return out
 
 
 def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set | None = None) -> bytes:
@@ -246,11 +276,12 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
     talk_cfg = project.data["director"].get("talk_motion")
     posed = {}
     pstates = state.get("props") or {}
+    # (0.5.1) group held props by (actor, anchor) so each hand's over-layer is lifted after that hand's props
     held_by = {}
     for i, (p, m) in enumerate(props):
         ps = pstates.get(p.get("prop_id") or p["requested"])
         if ps and ps.get("mode") == "held" and not ps.get("tween"):
-            held_by.setdefault(ps["actor"], []).append(i)
+            held_by.setdefault(ps["actor"], {}).setdefault(ps.get("anchor") or "right_hand", []).append(i)
     managed = {i for i, (p, m) in enumerate(props) if (p.get("prop_id") or p["requested"]) in pstates}
     for n, a in enumerate(shot["actors"]):
         rig = library.rig(a["rig"])
@@ -262,20 +293,20 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
         sa = next(x for x in state["actors"] if x["instance_id"] == a["instance_id"])
         posed[a["instance_id"]] = pose_actor(world, a, sa, f"a{n}", project, library, used, talk_cfg)
-        lifted = False
-        for i in held_by.get(a["instance_id"], []):  # (0.4) props in hand ride with the holder (drawn in front of it)
-            p = props[i][0]
-            if p["layout"].get("z", "front") != "behind_holder":
-                draw_prop(world, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
-                if not lifted:
-                    lift_hand_over(world, posed[a["instance_id"]]["group"])
-                    lifted = True
-            else:
-                ins = posed[a["instance_id"]]["group"]
-                parent = world
-                gtmp = ET.Element(tag("g"))
-                draw_prop(gtmp, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
-                parent.insert(list(parent).index(ins), gtmp)
+        for anchor, indices in held_by.get(a["instance_id"], {}).items():
+            # (0.4) props in hand ride with the holder (drawn in front of it); lift that hand's over after its props
+            for i in indices:
+                p = props[i][0]
+                if p["layout"].get("z", "front") != "behind_holder":
+                    draw_prop(world, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+                else:
+                    ins = posed[a["instance_id"]]["group"]
+                    parent = world
+                    gtmp = ET.Element(tag("g"))
+                    draw_prop(gtmp, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+                    parent.insert(list(parent).index(ins), gtmp)
+            if any(props[i][0]["layout"].get("z", "front") != "behind_holder" for i in indices):
+                lift_hand_over(world, posed[a["instance_id"]]["group"], hand=anchor)
         for i, (p, m) in enumerate(props):
             if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back", "foreground"):
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
@@ -437,12 +468,16 @@ def anchor_world(info: dict, name: str):
     return wx * s + tx, wy * s + ty, ang
 
 
-def lift_hand_over(world: ET.Element, actor_group: ET.Element) -> int:
+def lift_hand_over(world: ET.Element, actor_group: ET.Element, hand: str | None = None) -> int:
     """(0.5) hand over-layer: hand-glyph elements with id '<prefix>_<hand>_over' (the fingers wrapping a held prop) are moved
     from the actor to the top of the world group with their composed transform, so they are drawn in front of the held prop
-    that was just drawn. Returns the number of lifted elements."""
+    that was just drawn. (0.5.1) optional hand= restricts to that anchor (e.g. right_hand) so a second held prop cannot
+    cover an already-lifted over-layer. Returns the number of lifted elements."""
     parents = {c: q for q in world.iter() for c in q}
     over = [e for e in actor_group.iter() if (e.get("id") or "").endswith("_over")]
+    if hand:
+        suffix = f"{hand}_over"
+        over = [e for e in over if (e.get("id") or "").endswith(suffix)]
     for el in over:
         m = rm.parse_transform(el.get("transform"))
         node = parents[el]
@@ -458,14 +493,22 @@ def lift_hand_over(world: ET.Element, actor_group: ET.Element) -> int:
 
 def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m, depth=0):
     """World placement (x, y, scale, rotation) of a prop's grip point for a prop state (recursive for transition origins)."""
-    W_, H_ = project.fmt["width"], project.fmt["height"]
     lay = p["layout"]
+    mode = ps.get("mode", "layout")
+    # (0.5.1) hidden has no on-screen placement of its own; tween origins from hide→hold use the layout spot
+    # so prop_place never falls through to a missing ps["from"] (KeyError). Layout/hidden need no library/project.
+    if mode in ("layout", "hidden") or depth > 12:
+        _, sc, tx, ty = layout_m
+        piv = (lay.get("grip") if isinstance(lay.get("grip"), list) else None) or [0, 0]
+        if library is not None:
+            try:
+                piv = library.get(p["asset_id"]).get("pivot") or piv
+            except Exception:
+                pass
+        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
+    W_, H_ = project.fmt["width"], project.fmt["height"]
     e = library.get(p["asset_id"])
     piv = e.get("pivot") or [0, 0]
-    mode = ps.get("mode", "layout")
-    if mode == "layout" or depth > 12:
-        _, sc, tx, ty = layout_m
-        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
     if mode == "held":
         iid = ps["actor"]
         info = posed.get(iid) if "row" not in ps else None
@@ -486,12 +529,17 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
             w = ps["tween"]["w"]
             return fx + (x - fx) * w, fy + (y - fy) * w, fs + (sc - fs) * w, fr + (rot - fr) * w
         return x, y, sc, rot
-    fx, fy, fs, fr = prop_place(p, ps["from"], shot, project, library, posed, by_id, layout_m, depth + 1)
+    origin = ps.get("from")
+    if origin is None:
+        # defensive: incomplete transition state (e.g. optional fields missing) → layout, never KeyError
+        _, sc, tx, ty = layout_m
+        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
+    fx, fy, fs, fr = prop_place(p, origin, shot, project, library, posed, by_id, layout_m, depth + 1)
     if mode == "free":
         return fx, fy, fs, fr
     u = min(1.0, (ps["t"] + 1) / ps["dur"])
     if mode == "throw":
-        holder = ps["from"].get("actor")
+        holder = origin.get("actor")
         a = by_id.get(holder) if holder else None
         face = 1.0
         if a is not None:
@@ -499,7 +547,7 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
         dx, dy = ps.get("x", 520.0 * face), ps.get("y", 260.0)
         return fx + dx * u, fy + dy * u - 420.0 * u * (1 - u), fs, fr + 540.0 * u * (1 if dx >= 0 else -1)
     if mode == "drop":
-        holder = ps["from"].get("actor")
+        holder = origin.get("actor")
         a = by_id.get(holder) if holder else None
         gy = (a["ground_y"] * H_) if a is not None else fy + 200
         return fx, fy + (gy - fy) * u * u, fs, fr + 30.0 * u

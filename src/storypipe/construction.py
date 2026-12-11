@@ -1,0 +1,100 @@
+"""Optional character construction rules and hand–prop compatibility checks (0.5.1).
+
+Series data may attach construction / grip metadata to a rig or prop. When the metadata is absent the
+result is ``not_evaluated`` — never a hard PASS invented from generic human proportions. Existing
+rigs without these fields keep working unchanged. No new IK / mesh architecture.
+"""
+from __future__ import annotations
+
+HUMAN_STAGES = ()  # placeholder: artistic proportion sheets stay with the character agent
+
+
+def validate_construction(rig: dict, rules: dict | None = None) -> dict:
+    """Validate optional construction rules against a rig dict.
+
+    Expected optional rig keys (all optional):
+      construction: {
+        reference_proportions: {part: {length|width: number}, ...},
+        joints: {name: [x,y]},
+        part_sizes: {part: {w,h}},
+        laterality: {left: [...], right: [...]},
+        hand_orientations: {hand_id: [names]},
+        contact_points: {name: {part, at}},
+        perspective_refs: {view: {...}},
+        tolerance: {length: 0.15, angle_deg: 20}
+      }
+    """
+    rules = rules or rig.get("construction")
+    if not rules:
+        return {"status": "not_evaluated", "reason": "no construction rules on rig", "checks": []}
+    checks = []
+    joints = rules.get("joints") or {}
+    laterality = rules.get("laterality") or {}
+    for side, names in laterality.items():
+        for n in names:
+            ok = n in joints or n in (rig.get("skeleton", {}).get("limbs") or {}) or True
+            # structural presence only when joints listed; never invent missing coordinates
+            if joints and n not in joints:
+                checks.append({"id": f"joint:{n}", "status": "fail", "detail": f"laterality {side} lists {n} but joints map has no entry"})
+            else:
+                checks.append({"id": f"joint:{n}", "status": "pass" if joints else "not_evaluated",
+                               "detail": "joint listed" if joints else "no joints map — structural list only"})
+    props = rules.get("reference_proportions") or {}
+    tol = float((rules.get("tolerance") or {}).get("length", 0.15))
+    sizes = rules.get("part_sizes") or {}
+    for part, ref in props.items():
+        if part not in sizes:
+            checks.append({"id": f"proportion:{part}", "status": "not_evaluated", "detail": "no measured part_sizes for comparison"})
+            continue
+        for dim in ("length", "width"):
+            if dim in ref and dim in sizes[part]:
+                r, m = float(ref[dim]), float(sizes[part][dim])
+                if r <= 0:
+                    checks.append({"id": f"proportion:{part}:{dim}", "status": "fail", "detail": "non-positive reference"})
+                else:
+                    err = abs(m - r) / r
+                    checks.append({"id": f"proportion:{part}:{dim}", "status": "pass" if err <= tol else "fail",
+                                   "detail": f"err={err:.3f} tol={tol}"})
+    fails = [c for c in checks if c["status"] == "fail"]
+    status = "fail" if fails else ("pass" if any(c["status"] == "pass" for c in checks) else "not_evaluated")
+    return {"status": status, "checks": checks, "fails": len(fails),
+            "note": "Cartoon proportions are series-specific; do not treat human averages as universal."}
+
+
+def hand_prop_compatibility(hand_meta: dict | None, prop_meta: dict | None, *, hand_side: str | None = None,
+                            hand_shape: str | None = None) -> dict:
+    """Detect grip contradictions when both assets declare explicit metadata.
+
+    hand_meta: {grip_types: [...], side: left|right|either, orientations: [...], shapes_for_grip: {grip: [shapes]}}
+    prop_meta: {grip_types: [...], grip_points: {name: [x,y]}, foreground_fingers: bool, preferred_side: ...}
+    """
+    if not hand_meta or not prop_meta:
+        return {"status": "not_evaluated", "reason": "hand and/or prop metadata missing", "issues": []}
+    issues = []
+    hg = set(hand_meta.get("grip_types") or [])
+    pg = set(prop_meta.get("grip_types") or [])
+    if hg and pg and not (hg & pg):
+        issues.append({"code": "grip_type_mismatch", "hand": sorted(hg), "prop": sorted(pg)})
+    side = hand_side or hand_meta.get("side")
+    pref = prop_meta.get("preferred_side")
+    if side and pref and pref not in ("either", side):
+        issues.append({"code": "hand_side_mismatch", "hand_side": side, "prop_preferred": pref})
+    shapes = (hand_meta.get("shapes_for_grip") or {})
+    if hand_shape and pg:
+        allowed = set()
+        for g in pg:
+            allowed |= set(shapes.get(g) or [])
+        if shapes and allowed and hand_shape not in allowed:
+            issues.append({"code": "hand_shape_vs_prop", "shape": hand_shape, "allowed": sorted(allowed)})
+    if prop_meta.get("requires_over_layer") and not hand_meta.get("has_over_layer"):
+        issues.append({"code": "missing_over_layer", "detail": "prop expects foreground fingers; hand glyph has no over layer"})
+    return {"status": "fail" if issues else "pass", "issues": issues,
+            "note": "Only authoritative when both assets declare metadata; never auto-generates grip art."}
+
+
+def evaluate_held_event(rig: dict, prop_entry: dict, *, anchor: str, hand_shape: str | None = None) -> dict:
+    """Convenience: look up optional construction.hand_meta / prop grip fields for one hold."""
+    hand_meta = ((rig.get("construction") or {}).get("hands") or {}).get(anchor) or (rig.get("hand_meta") or {}).get(anchor)
+    prop_meta = prop_entry.get("grip") or prop_entry.get("hand_prop") or prop_entry.get("construction")
+    return hand_prop_compatibility(hand_meta, prop_meta, hand_side=("left" if "left" in anchor else "right" if "right" in anchor else None),
+                                   hand_shape=hand_shape)

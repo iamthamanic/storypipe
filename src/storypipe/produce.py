@@ -316,18 +316,35 @@ class Production:
 
         from .compose import screen_body_boxes
 
-        def on_target_share(d, es, cam, target):
-            """(0.5) share of the changed pixels that lie inside the target's on-screen body box (+15% margin)."""
-            box = screen_body_boxes(es, cam, self.library, W, H).get(target)
-            m = d > 12
-            n = int(m.sum())
-            if not box or n == 0:
-                return None
+        def _box_share(m, box):
+            """Share of True mask pixels inside box (+15% margin), scaled to the 216x384 counterfactual raster."""
+            if not box:
+                return 0.0
             kx, ky = 216 / W, 384 / H
             bw, bh = box[2] - box[0], box[3] - box[1]
             x0, x1 = int(max(0, (box[0] - 0.15 * bw) * kx)), int(min(216, (box[2] + 0.15 * bw) * kx + 1))
             y0, y1 = int(max(0, (box[1] - 0.15 * bh) * ky)), int(min(384, (box[3] + 0.15 * bh) * ky + 1))
-            return float(m[y0:y1, x0:x1].sum()) / n
+            return float(m[y0:y1, x0:x1].sum())
+
+        def on_target_share(d, es, cam, target, state=None):
+            """(0.5 / 0.5.1) share of changed pixels inside the target's posed on-screen extent (+15% margin).
+
+            Uses animated body+hand/wrist extent when frame state is available (outstretched hands).
+            Returns None if there is no change or no target box. A change dominated by another actor's
+            posed box yields a share below ON_TARGET_MIN so the event fails correct_target (no false pass).
+            """
+            boxes = screen_body_boxes(es, cam, self.library, W, H, state=state, project=self.project)
+            box = boxes.get(target)
+            m = d > 12
+            n = int(m.sum())
+            if not box or n == 0:
+                return None
+            tgt_n = _box_share(m, box)
+            other_n = max((_box_share(m, b) for iid, b in boxes.items() if iid != target), default=0.0)
+            share = tgt_n / n
+            if other_n > tgt_n:
+                return min(share, ON_TARGET_MIN - 1e-6)
+            return share
 
         from .compose import screen_head_boxes
 
@@ -400,7 +417,7 @@ class Production:
                 if ratio > best["changed_ratio"]:
                     best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
                     if tgt and e["channel"] != "prop":
-                        sh_ = on_target_share(d, es1, cam1, tgt)
+                        sh_ = on_target_share(d, es1, cam1, tgt, state=st)
                         if sh_ is not None:
                             best["on_target_share"] = round(sh_, 3)
                             best["on_target"] = sh_ >= ON_TARGET_MIN
@@ -529,7 +546,8 @@ class Production:
             png.parent.mkdir(parents=True, exist_ok=True)
             jobs[f] = (str(png), svg, cap, self.W, self.H, post)
             meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap and cap["bbox"], "heads": heads, "camera": cam,
-                       "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"]),
+                       "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"],
+                                                   state=st, project=self.project),
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
                        "caption": st["caption"] and " ".join(st["caption"]["words"])}
             if choice:

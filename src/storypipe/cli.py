@@ -219,6 +219,24 @@ def cmd_review(args):
     return emit(args, {"status": "ok", **load_json(rp)})
 
 
+def cmd_animqa(args):
+    """(0.5.1) Animation Quality Suite — evidence only, never artistic approval."""
+    from .animqa import analyze_run, regression_compare
+    from .util import load_json
+    if args.compare:
+        other = _resolve_run(args, args.compare)
+        out = regression_compare(_resolve_run(args, args.run), other)
+        return emit(args, {"status": "ok", **out})
+    landmarks = load_json(args.landmarks) if args.landmarks else None
+    contacts = load_json(args.contacts) if args.contacts else None
+    rep = analyze_run(_resolve_run(args, args.run), landmarks=landmarks, contacts=contacts,
+                      out_dir=Path(args.out) if args.out else None, contact_sheet=args.contact_sheet)
+    return emit(args, {"status": "ok", "animqa": {k: rep[k] for k in ("schema_version", "run", "disclaimer", "outputs",
+                                                                        "frames", "onion", "motion", "contact", "staging")
+                                                   if k in rep}},
+                lambda p: f"animqa written: {rep['outputs'].get('json')} (+ {rep['outputs'].get('md')})")
+
+
 def cmd_log(args):
     from .produce import invocation_events
     from .trace import read_trace, render_markdown, summarize
@@ -576,6 +594,13 @@ def build_parser():
     chs.add_parser("list", parents=[nested])
     ch.set_defaults(fn=cmd_character)
     s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
+    s = sub.add_parser("animqa", parents=[common], help="(0.5.1) animation quality diagnostics (JSON+MD; never artistic approval)")
+    s.add_argument("run"); s.add_argument("--out", help="output directory (default: <run>/review)")
+    s.add_argument("--landmarks", help="optional landmarks JSON {frame:{name:[x,y]}}")
+    s.add_argument("--contacts", help="optional contact phases JSON")
+    s.add_argument("--compare", help="second run for regression comparison")
+    s.add_argument("--contact-sheet", action="store_true", help="also write a keyframe contact sheet when PNGs exist")
+    s.set_defaults(fn=cmd_animqa)
     s = sub.add_parser("log", parents=[common], help="execution log of a run"); s.add_argument("run")
     s.add_argument("--steps", action="store_true", help="include every step event"); s.add_argument("--stage")
     s.add_argument("--all", action="store_true", help="all invocations in the trace, not just the last")

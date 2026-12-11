@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.5.1] - 2026-12-12
+
+Patch on the `feat/animation-quality-foundation` branch (engine stabilization + animation diagnostics). Contract unchanged (3.5). No PyPI publish from this milestone. No OpenToonz / Three.js integration.
+
+### Fixed
+- **Prop hide → hold KeyError `'from'`** (EP001 r4 insert / `live_prop_focus`): tween origins from `hidden` (and other incomplete transition states) use layout placement instead of falling through to a missing `from` field.
+- **Target coverage false negatives on outstretched hands**: `correct_target` uses posed body extent (static `body_box` expanded by wrist/hand anchors). A change dominated by another actor’s posed box fails `correct_target` (no false pass).
+- **Multi-held prop hand over-layer**: each held hand’s `_over` fingers are lifted after that hand’s props, so a second prop cannot cover an already-raised over-layer.
+
+### Added
+- **`storypipe animqa`**: frame inspector, onion-skin plan, optional motion/contact/staging diagnostics, regression compare; writes `review/animqa.json` + `animqa.md` (evidence only, never artistic approval).
+- **Optional construction / hand–prop metadata checks** (`construction.py`): `not_evaluated` when metadata absent; no universal human proportions.
+- Docs: `docs/ANIMATION_QUALITY.md`, `docs/CAPABILITY_MATRIX.md`, `docs/TEST_ENVIRONMENT.md`.
+
+### Tests
+- `tests/test_v051.py` (9): hide→hold / regrip, posed extent, off-target, two-hand layering, animqa, construction; **117** total (Tier-1 fixtures).
+
 ## [0.5.0] - 2026-12-11
 
 Minor release from the KATULU "Character Quality, Acting & Cinematography" milestone (hands, perspective, coverage honesty).

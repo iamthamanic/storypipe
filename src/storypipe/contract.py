@@ -36,7 +36,7 @@ COMMANDS = ["version", "doctor", "contract schema|capabilities|validate", "impor
             "inspect <run>", "diagnose <run>", "replay <run>", "compare <runA> <runB>", "rerender <run> --shot X | --stage Y",
             "trace annotate --run|--plan", "registry migrate-voices",
             "voice list|show|register|audition|approve|synth", "character search|gaps|workorder|define|samples|check|register|show|list",
-            "review <run>", "log <run>"]
+            "review <run>", "animqa <run> [--landmarks] [--contacts] [--compare]", "log <run>"]
 ANCHOR_EDGES = ["start", "end", "after_pause", "word_start", "word_end"]
 STAGES = ["authored plan (episode_plan v3)", "resolved plan (runs/<ep>/<fp>/plan.json)", "compiled timeline (timeline.json)"]
 
@@ -78,9 +78,12 @@ def capabilities(project=None, library=None) -> dict:
         "prop_attach": ["speaker", "focus", "<actor id>", "screen"],
         "prop_interaction": {"start_held": "blocks[].props[].held_by {actor, anchor}", "anchors": "skeleton hand ids (wrist + grip_px) or rig 'anchors' {name: {part, at{angle}}}",
                              "verbs": ["hold", "release", "throw", "drop", "place", "hide", "show"], "tween_frames": "director.prop_tween_frames (default 3)"},
-        "hand_over_layer": "(0.5) hand glyph elements with id 'over' (finger art) are drawn in front of the prop that hand holds; without a held prop they stay in the hand",
+        "hand_over_layer": "(0.5/0.5.1) hand glyph elements with id 'over' are drawn in front of the prop that hand holds; with several held props each hand's over-layer is lifted after that hand's props",
         "limb_foreshortening": "(0.5) pose limbs.<arm>.upper / reach / hand_scale (0.2-2.0): upper-arm / forearm length and hand size for limbs pointing at or away from the camera; blends lerp from 1.0",
-        "coverage_stages": "(0.5) every coverage item has stages {executed, visible_change, correct_target, kind_match, components} (automatic) + {recognizable, staged_correctly, artistic_review, final_approval} (human, from episode visual_review; default pending_human = final-approval blocker); states realized_wrong_kind / realized_off_target",
+        "coverage_stages": "(0.5/0.5.1) stages {executed, visible_change, correct_target, kind_match, components} + human stages; correct_target uses posed body+hand extent; change dominated by another actor fails",
+        "prop_hide_hold": "(0.5.1) hide→hold / missing transition origins no longer KeyError; hidden tween origins use layout placement",
+        "animqa": "(0.5.1) storypipe animqa <run>: frame inspector, onion plan, motion/contact/staging diagnostics; JSON+MD evidence only (never artistic approval)",
+        "construction_rules": "(0.5.1) optional rig construction + hand–prop metadata; absent → not_evaluated; no universal human proportions",
         "face_art_patch": "(0.5) manifest patch may re-point rigs.<rig>.angles.<view>.eyes / mouths (imported art only), e.g. one shared expression library for several rigs",
         "inserts": "(0.4.6) camera mode prop frames the first world prop where it is at the set-up start (held, thrown, placed); prop z foreground draws over the background foreground layer",
         "mouth_sets": "(0.4.5) emotional mouth sets: rig angles.<view>.mouth_sets.<set>.<viseme> + rig mouth_set_for {expression: set}; lip-sync keeps the viseme, the actor's current expression picks the set (fallback: default mouths)",
