@@ -1,0 +1,90 @@
+"""(0.4) Prop interaction state: props held by a hand/anchor, released, thrown, dropped, placed, hidden.
+
+Contract 3.3: block props may start held ("held_by": {"actor", "anchor"}); events on channel "prop" (target = block prop id):
+  hold:<actor>:<anchor>   attach to an actor anchor (hand id such as right_hand, or a rig anchor such as face)
+  release                 let go: the prop stays exactly where it was at the release frame
+  throw[:dx,dy]           ballistic arc from the release position (world px, default 520*facing, 260) with spin
+  drop                    falls to the holder's ground line
+  place:<x>,<y>           moves to a normalised world position over the event window
+  hide | show
+Every transition starts from the prop's actual position at the transition frame (no jumps): the state records how to
+recompute that position (the holder's body state at that frame), and compose resolves it. Pure data; no character knowledge.
+"""
+from __future__ import annotations
+
+from .errors import StoryPipeError
+
+VERBS = ["hold", "release", "throw", "drop", "place", "hide", "show"]
+
+
+def parse_value(v: str) -> dict:
+    s = str(v)
+    verb, _, rest = s.partition(":")
+    if verb not in VERBS:
+        raise StoryPipeError("EVENT_VALUE", f"prop event value {v!r}: verb must be one of {', '.join(VERBS)}")
+    out = {"verb": verb}
+    if verb == "hold":
+        actor, _, anchor = rest.partition(":")
+        if not actor or not anchor:
+            raise StoryPipeError("EVENT_VALUE", f"prop hold needs hold:<actor>:<anchor>, got {v!r}")
+        out.update(actor=actor, anchor=anchor)
+    elif verb in ("throw", "place") and rest:
+        try:
+            x, y = (float(t) for t in rest.split(","))
+        except ValueError:
+            raise StoryPipeError("EVENT_VALUE", f"prop {verb} offset must be <x>,<y>, got {v!r}") from None
+        out.update(x=x, y=y)
+    elif verb == "place":
+        raise StoryPipeError("EVENT_VALUE", "prop place needs place:<x>,<y>")
+    return out
+
+
+def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
+    """State of every block prop of shot sh at frame f. actor_row(actor_id, frame) -> that actor's body row (for
+    recomputing a holder's hand position at a past transition frame)."""
+    tween = int((plan.get("director") or {}).get("prop_tween_frames", 3))
+    evs = sorted([e for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"] and e["channel"] == "prop"],
+                 key=lambda e: (e["start_frame"], e.get("index", 0)))
+    shot_start = next(s["start_frame"] for s in tl["shots"] if s["shot_id"] == sh["shot_id"])
+    out = {}
+    for p in sh.get("props", []):
+        pid = p.get("prop_id") or p["requested"]
+        mine = [e for e in evs if e["target"] == pid]
+
+        def state_at(F, upto, _p=p, _mine=mine):
+            """state at frame F considering events with start_frame <= upto (recursion for transition origins)."""
+            st = {"mode": "held", "actor": _p["held_by"]["actor"], "anchor": _p["held_by"]["anchor"]} if _p.get("held_by") else {"mode": "layout"}
+            for e in _mine:
+                if e["start_frame"] > min(F, upto):
+                    break
+                v = parse_value(e["value"])
+                t0 = e["start_frame"]
+                origin = lambda: freeze(state_at(t0, t0 - 1), t0)
+                verb = v["verb"]
+                if verb == "hold":
+                    st = {"mode": "held", "actor": v["actor"], "anchor": v["anchor"]}
+                    if F - t0 < tween:
+                        st["tween"] = {"from": origin(), "w": round((F - t0 + 1) / (tween + 1), 4)}
+                elif verb == "release":
+                    st = {"mode": "free", "from": origin()}
+                elif verb in ("throw", "drop", "place"):
+                    st = {"mode": verb, "from": origin(), "t": F - t0, "dur": max(1, e["end_frame"] - t0)}
+                    if "x" in v:
+                        st["x"], st["y"] = v["x"], v["y"]
+                elif verb == "hide":
+                    st = {"mode": "hidden"}
+                elif verb == "show":
+                    st = {"mode": "layout"}
+            return st
+
+        def freeze(st, F):
+            """attach the holder's body row at frame F so compose can recompute the exact position later."""
+            st = dict(st)
+            if st.get("mode") == "held":
+                st["row"] = actor_row(st["actor"], F)
+                st.pop("tween", None)
+            return st
+        st = state_at(f, f)
+        if st != {"mode": "layout"}:
+            out[pid] = st
+    return out

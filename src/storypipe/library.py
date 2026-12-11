@@ -41,7 +41,10 @@ class Library:
 
         def add(aid, rel, kind, description, **meta):
             p = self.file(rel)
-            read_svg(p)
+            if kind == "sfx":
+                _check_wav(p)
+            else:
+                read_svg(p)
             h = sha_file(p)
             status = meta.pop("status", "draft")
             entries[aid] = {"id": aid, "kind": kind, "description": description, "path": rel, "sha256": h,
@@ -67,6 +70,21 @@ class Library:
                     add(f"character/{rig}/attachment/{k}", att["art"], "attachment", f"{rig} attachment '{k}'", layer=12, rig=rig,
                         viewBox=[-30, -30, 60, 60], status=att.get("status", r.get("status", "draft")),
                         source=att.get("source", r.get("source", m.get("default_source", "unspecified"))))
+            for oname, o in (r.get("outfits") or {}).items():  # (0.4) wardrobe layers on the base rig
+                for angle, vs in (o.get("views") or {}).items():
+                    arts = dict(vs.get("swap") or {})
+                    arts.update({l["name"]: l["art"] for l in vs.get("add") or []})
+                    for nm, rel in sorted(arts.items()):
+                        add(f"character/{rig}/outfit/{oname}/{angle}/{nm}", rel, "outfit", f"{rig} outfit '{oname}' layer {nm} at {angle}",
+                            layer=11, rig=rig, angle=angle, outfit=oname, viewBox=r.get("canvas", [0, 0, 300, 460]),
+                            status=o.get("status", r.get("status", "draft")), source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
+            for part, variants in (r.get("parts") or {}).items():  # (0.4) drawing variants of a part (pose/cycle swaps)
+                for variant, by_angle in variants.items():
+                    for angle, rel in (by_angle.items() if isinstance(by_angle, dict) else [("*", by_angle)]):
+                        aid = f"character/{rig}/part/{part}/{variant}" if angle == "*" else f"character/{rig}/{angle}/part/{part}/{variant}"
+                        add(aid, rel, "part", f"{rig} part {part} variant {variant}" + ("" if angle == "*" else f" at {angle}"), layer=10,
+                            rig=rig, viewBox=r.get("canvas", [0, 0, 300, 460]), status=r.get("status", "draft"),
+                            source=r.get("source", m.get("default_source", "unspecified")))
             for k, rel in (r.get("hands") or {}).items():  # (0.3) hand glyphs in hand-local coordinates
                 add(f"character/{rig}/hand/{k}", rel, "hand", f"{rig} hand shape '{k}'", layer=15, rig=rig, hand_shape=k,
                     viewBox=[-30, -30, 60, 60], status=r.get("status", "draft"), source=r.get("source", m.get("default_source", "unspecified")))
@@ -83,6 +101,9 @@ class Library:
         for fid, fx in m.get("effects", {}).items():
             add(f"effect/{fid}", fx["path"], "effect", fx.get("description", fid), viewBox=fx.get("viewBox", [0, 0, 1080, 1920]),
                 status=fx.get("status", "draft"), source=fx.get("source", m.get("default_source", "unspecified")))
+        for sid, sx in m.get("sfx", {}).items():  # (0.4) sound effects (48 kHz WAV) for the sfx event channel
+            add(f"sfx/{sid}", sx["path"], "sfx", sx.get("description", sid), gain_db=float(sx.get("gain_db", -12.0)),
+                license=sx.get("license"), status=sx.get("status", "draft"), source=sx.get("source", m.get("default_source", "unspecified")))
         for oid, o in m.get("overlays", {}).items():
             add(f"overlay/{oid}", o["path"], "overlay", o.get("description", oid), viewBox=o.get("viewBox", [0, 0, 1080, 1920]),
                 qa_only=True, status=o.get("status", "draft"))
@@ -233,20 +254,29 @@ class Library:
 
     # --------------------------------------------------------------- staging
     def stage(self, staging_dir: Path, svg_path: Path, kind: str, target_rel: str, entry: dict) -> dict:
-        """Copy a candidate SVG into staging with a pending manifest patch; it is not usable until imported."""
-        raw = Path(svg_path).read_text(encoding="utf-8")
-        sanitize_text(raw, Path(svg_path).name)
+        """Copy a candidate SVG (or, for kind 'sfx', a PCM WAV) into staging with a pending manifest patch; it is not usable
+        until imported."""
         inside(self.root, target_rel, "target path")
-        h = sha_bytes(raw.encode())
-        sd = Path(staging_dir) / h[:16]
-        sd.mkdir(parents=True, exist_ok=True)
-        (sd / "asset.svg").write_text(raw, encoding="utf-8")
+        if kind == "sfx":  # (0.4)
+            _check_wav(Path(svg_path))
+            data = Path(svg_path).read_bytes()
+            h = sha_bytes(data)
+            sd = Path(staging_dir) / h[:16]
+            sd.mkdir(parents=True, exist_ok=True)
+            (sd / "asset.wav").write_bytes(data)
+        else:
+            raw = Path(svg_path).read_text(encoding="utf-8")
+            sanitize_text(raw, Path(svg_path).name)
+            h = sha_bytes(raw.encode())
+            sd = Path(staging_dir) / h[:16]
+            sd.mkdir(parents=True, exist_ok=True)
+            (sd / "asset.svg").write_text(raw, encoding="utf-8")
         req = {"schema_version": "1.0", "kind": kind, "target_path": target_rel, "manifest_patch": entry,
                "sha256": h, "staged_utc": utc_now(), "status": "staged", "approval": None}
         save_json(sd / "stage.json", req)
         return {"staged": str(sd), **req}
 
-    PATCHABLE = ("skeleton", "poses", "body_box", "attachments")
+    PATCHABLE = ("skeleton", "poses", "body_box", "attachments", "outfits", "parts", "cycles", "clips", "anchors", "gaze", "hands", "costumes", "status", "retired_by")
 
     def patch_manifest(self, at: list[str], value, note: str = "") -> dict:
         """(0.3) data-only manifest patch (rig skeleton / pose specs / body box); SVG art still goes through stage/import.
@@ -284,7 +314,8 @@ class Library:
         if dst.exists() and sha_file(dst) != req["sha256"]:
             raise StoryPipeError("WOULD_OVERWRITE", f"{req['target_path']} exists with different content; use a new revision path")
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path(stage_dir) / "asset.svg", dst)
+        src = Path(stage_dir) / ("asset.wav" if req.get("kind") == "sfx" else "asset.svg")
+        shutil.copyfile(src, dst)
         patch = req.get("manifest_patch") or {}
         m = self.manifest
         if patch.get("at"):  # (0.3.1) a staged file without a manifest entry (e.g. attachment art) is valid
@@ -298,3 +329,14 @@ class Library:
         save_json(Path(stage_dir) / "stage.json", req)
         self.write_index()
         return req
+
+
+def _check_wav(p: Path) -> None:
+    """(0.4) sfx assets must be readable PCM WAV files."""
+    import wave
+    try:
+        with wave.open(str(p), "rb") as w:
+            if w.getnframes() <= 0:
+                raise ValueError("empty")
+    except Exception as e:  # noqa: BLE001
+        raise StoryPipeError("BAD_SFX", f"{p.name}: not a readable PCM WAV ({e})") from None

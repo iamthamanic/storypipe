@@ -9,6 +9,8 @@ import re
 
 from .align import norm, tokens
 from .errors import StoryPipeError
+from .interact import prop_states
+from .rigmotion import ease
 from .util import sha_json
 
 
@@ -193,10 +195,21 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
                    "start_frame": a, "end_frame": b, "anchor": ev["at"]}
             if ev.get("intensity") is not None:
                 row["intensity"] = ev["intensity"]
-            for k in ("action", "index"):
+            for k in ("action", "index", "keys", "loop", "requested", "ease_frames"):
                 if ev.get(k) is not None:
                     row[k] = ev[k]
             events.append(row)
+    # (0.4) cuts: several camera set-ups inside one line's shot, anchored to measured words
+    cuts = []
+    for ln, sh, ts in zip(lines, shots_src, shots):
+        prev = ts["start_frame"]
+        for i, c in enumerate(sh.get("cuts") or []):
+            a = max(ts["start_frame"], min(resolve_anchor(c["at"], ln, sh, sr, step), ts["end_frame"] - 1))
+            if a < prev:
+                raise StoryPipeError("CUT_ORDER", f"{sh['shot_id']}: cut {i} starts before the previous set-up", stage="compile")
+            cuts.append({"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
+                         "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"})
+            prev = a
     for e in events:
         if e["channel"] == "cut_to_black" and e["shot_id"] == shots[-1]["shot_id"]:
             black_from = min(black_from, e["start_frame"])
@@ -218,7 +231,7 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
                 blinks[f"{sh['shot_id']}/{a['instance_id']}"] = fr
     tl = {"schema_version": "timeline-1.0", "episode_id": plan["episode_id"], "sample_rate": sr, "fps": fps,
           "samples_per_frame": step, "total_samples": total, "total_frames": total_frames, "speech_end_sample": speech_end,
-          "black_from_frame": black_from, "events": events, "lines": lines, "shots": shots, "captions": captions, "blinks": blinks,
+          "black_from_frame": black_from, "events": events, **({"cuts": cuts} if cuts else {}), "lines": lines, "shots": shots, "captions": captions, "blinks": blinks,
           "plan_sha256": plan["plan_sha256"]}
     tl["timeline_sha256"] = sha_json(tl)
     return tl
@@ -230,6 +243,7 @@ def _body_state(tl, plan, sh, a, f, center, active) -> dict:
     iid = a["instance_id"]
     d = plan.get("director") or {}
     tween = int(d.get("pose_tween_frames", 3))
+    ez = d.get("pose_ease", "linear")
     pev = sorted([e for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"] and e["channel"] == "pose" and e["target"] == iid
                   and e["start_frame"] <= f], key=lambda e: (e["start_frame"], e.get("end_frame", 0)))
     base = a.get("pose") or "neutral"
@@ -237,11 +251,34 @@ def _body_state(tl, plan, sh, a, f, center, active) -> dict:
     for e in pev:
         if f < e["end_frame"]:
             prev, cur = cur, e["value"] or base
-            w = min(1.0, (f - e["start_frame"] + 1) / (tween + 1)) if tween > 0 else 1.0
+            w = ease(min(1.0, (f - e["start_frame"] + 1) / (tween + 1)), ez) if tween > 0 else 1.0
         else:  # ended: blend back to the pose that was active before it
             if f - e["end_frame"] < tween and cur == base:
                 prev, cur = e["value"] or base, base
                 w = min(1.0, (f - e["end_frame"] + 1) / (tween + 1))
+    for e in active:  # (0.4) interaction clips: pose key sequences resolved by the director (rig 'clips')
+        if e["channel"] == "clip" and e.get("target") == iid and e.get("keys"):
+            keys, t = e["keys"], f - e["start_frame"]
+            total = sum(max(1, k["frames"]) for k in keys)
+            wrapped = bool(e.get("loop")) and t >= total
+            if e.get("loop"):
+                t %= total
+            acc, ki = 0, len(keys) - 1
+            for i, k in enumerate(keys):
+                if t < acc + max(1, k["frames"]):
+                    ki = i
+                    break
+                acc += max(1, k["frames"])
+            kt = t - acc if t < total else max(1, keys[-1]["frames"])
+            prev = keys[ki - 1]["pose"] if ki > 0 else (keys[-1]["pose"] if wrapped else cur)
+            cur = keys[ki]["pose"]
+            w = ease(min(1.0, (kt + 1) / (tween + 1)), ez) if tween > 0 else 1.0
+            pev = pev or [e]
+    for e in tl.get("events", []):  # a finished clip blends back to the resting pose
+        if (e["channel"] == "clip" and e.get("target") == iid and e.get("keys") and e["shot_id"] == sh["shot_id"]
+                and e["end_frame"] <= f < e["end_frame"] + tween and not any(x is e for x in active)):
+            prev, w = e["keys"][-1]["pose"], ease(min(1.0, (f - e["end_frame"] + 1) / (tween + 1)), ez)
+            pev = pev or [e]
     if pev or base != "neutral":
         out["pose"] = {"from": prev, "to": cur, "w": round(w, 4)}
     hands = {}
@@ -258,6 +295,9 @@ def _body_state(tl, plan, sh, a, f, center, active) -> dict:
                          "intensity": e.get("intensity", 1.0)})
     if hands:
         out["hands"] = hands
+    gz = gaze_of(sh, a, active)
+    if gz:
+        out["gaze"] = gz
     if body:
         out["body"] = body
     tm = d.get("talk_motion")
@@ -277,6 +317,30 @@ def _body_state(tl, plan, sh, a, f, center, active) -> dict:
     return out
 
 
+GAZE_DIRS = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down": (0.0, 1.0), "camera": (0.0, 0.0)}
+
+
+def gaze_of(sh: dict, a: dict, active: list) -> dict | None:
+    """(0.4) look/gaze: active 'look' event for the actor, else the actor's planned look_at. Direction in screen terms:
+    another actor id (towards that actor), camera, left/right/up/down, or 'away' (from the shot speaker)."""
+    tgt = a.get("look_at")
+    for e in active:
+        if e["channel"] == "look" and e.get("target") == a["instance_id"]:
+            tgt = e["value"]
+    if not tgt:
+        return None
+    if tgt in GAZE_DIRS:
+        dx, dy = GAZE_DIRS[tgt]
+    else:
+        other = sh["speaker"] if tgt == "away" else tgt
+        o = next((x for x in sh["actors"] if x["instance_id"] == other), None)
+        if o is None or o["instance_id"] == a["instance_id"]:
+            return None
+        dx = 1.0 if o["x"] > a["x"] else -1.0
+        dx, dy = (-dx, 0.0) if tgt == "away" else (dx, 0.0)
+    return {"target": tgt, "dx": dx, "dy": dy}
+
+
 def frame_state(tl: dict, plan: dict, f: int) -> dict:
     """Resolve the visual state of frame f (pure function of timeline+plan)."""
     if f >= tl["black_from_frame"]:
@@ -288,28 +352,47 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
     active = [e for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"] and e["start_frame"] <= f < e["end_frame"]]
     if any(e["channel"] == "cut_to_black" for e in active):
         return {"frame": f, "black": True}
-    actors = []
-    for a in sh["actors"]:
+    def active_at(F):
+        return [e for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"] and e["start_frame"] <= F < e["end_frame"]]
+
+    def actor_row(a, F, act):
+        c = F * step + step // 2
         vis = "X"
         for ln in tl["lines"]:
-            if ln["speaker"] == a["instance_id"] and ln["start_sample"] <= center < ln["end_sample"] and ln["shot_id"] == sh["shot_id"]:
-                for c in ln["mouth_cues"]:
-                    if c["start_sample"] <= center < c["end_sample"]:
-                        vis = c["viseme"]
+            if ln["speaker"] == a["instance_id"] and ln["start_sample"] <= c < ln["end_sample"] and ln["shot_id"] == sh["shot_id"]:
+                for cu in ln["mouth_cues"]:
+                    if cu["start_sample"] <= c < cu["end_sample"]:
+                        vis = cu["viseme"]
                         break
-        blink = f in set(tl["blinks"].get(f"{sh['shot_id']}/{a['instance_id']}", []))
+        blink = F in set(tl["blinks"].get(f"{sh['shot_id']}/{a['instance_id']}", []))
         eyes = a["expression"]
-        for e in active:
+        for e in act:
             if e["channel"] == "expression" and e["target"] == a["instance_id"]:
                 eyes = e["value"]
         row = {"instance_id": a["instance_id"], "viseme": vis, "eyes": "blink" if blink and eyes == a["expression"] else eyes}
-        row.update(_body_state(tl, plan, sh, a, f, center, active))
-        actors.append(row)
+        row.update(_body_state(tl, plan, sh, a, F, c, act))
+        return row
+    actors = [actor_row(a, f, active) for a in sh["actors"]]
     cap = next((c for c in tl["captions"] if c["start_frame"] <= f < c["end_frame"]), None)
     zoom = 1.0
     for e in active:
         if e["channel"] == "camera_zoom":
-            zoom = float(e["value"])
-    return {"frame": f, "black": False, "shot_index": si, "shot_id": sh["shot_id"], "shot_frame": f - ts["start_frame"],
-            "actors": actors, "caption": cap, "zoom": zoom,
-            "effects": [e["value"] for e in active if e["channel"] == "effect"]}
+            n = int(e.get("ease_frames") or 0)
+            k = ease(min(1.0, (f - e["start_frame"] + 1) / (n + 1))) if n else 1.0
+            k = k * k * (3 - 2 * k) if n else 1.0
+            zoom = zoom + (float(e["value"]) - zoom) * k
+    out = {"frame": f, "black": False, "shot_index": si, "shot_id": sh["shot_id"], "shot_frame": f - ts["start_frame"],
+           "actors": actors, "caption": cap, "zoom": zoom,
+           "effects": [e["value"] for e in active if e["channel"] == "effect"]}
+    cut = None
+    for c in tl.get("cuts", []):
+        if c["shot_id"] == sh["shot_id"] and c["start_frame"] <= f:
+            cut = c["index"]
+    if cut is not None:
+        out["cut"] = cut
+    if any(e["channel"] == "prop" for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"]) or any(p.get("held_by") for p in sh.get("props", [])):
+        by = {a["instance_id"]: a for a in sh["actors"]}
+        ps = prop_states(tl, plan, sh, f, lambda iid, F: actor_row(by[iid], F, active_at(F)))
+        if ps:
+            out["props"] = ps
+    return out

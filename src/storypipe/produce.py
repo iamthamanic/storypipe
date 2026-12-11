@@ -24,7 +24,7 @@ from . import __version__
 from .align import WHISPER_COMPUTE_TYPE, WHISPER_DECODING, WHISPER_THREADS, align_line, aligner_identity, transcribe
 from .audio import loudnorm, measure_loudness, read_mono, write_pcm16
 from .buildinfo import engine_identity
-from .compose import camera, compose_svg, post_ops, screen_body_boxes, screen_head_boxes, zoom_camera
+from .compose import camera, compose_svg, frame_camera, post_ops, screen_body_boxes, screen_head_boxes, zoom_camera
 from .director import load_substitutions, make_plan, required_asset_ids
 from .episode import load_episode
 from .errors import StoryPipeError
@@ -305,12 +305,8 @@ class Production:
         cams = self.state.setdefault("cams", {})
 
         def raster(sh, st):
-            if sh["shot_id"] not in cams:
-                cams[sh["shot_id"]] = camera(sh, self.project, self.library)
-            cam = cams[sh["shot_id"]]
-            if st.get("zoom", 1.0) != 1.0:
-                cam = zoom_camera(cam, st["zoom"], W, H)
-            svg = compose_svg(sh, st, cam, self.project, self.library, None)
+            es, cam = frame_camera(sh, st, self.project, self.library, cams)
+            svg = compose_svg(es, st, cam, self.project, self.library, None)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
 
@@ -325,6 +321,13 @@ class Production:
             if s.get("line_action"):
                 ts = tshots[s["shot_id"]]
                 jobs.append((s["shot_id"], -1, {"start_frame": ts["start_frame"], "end_frame": ts["end_frame"], "channel": "pose"}))
+        from .coverage import CUT_INDEX_BASE
+        tcuts = tl.get("cuts", [])
+        for c in tcuts:  # (0.4) cuts: frame with the cut's set-up vs. the shot's own camera
+            nxt = [x["start_frame"] for x in tcuts if x["shot_id"] == c["shot_id"] and x["start_frame"] > c["start_frame"]]
+            end = min(nxt + [tshots[c["shot_id"]]["end_frame"]])
+            jobs.append((c["shot_id"], CUT_INDEX_BASE + c["index"], {"start_frame": c["start_frame"], "end_frame": end, "channel": "cut",
+                                                                     "value": c["camera"]}))
         for sid, idx, e in jobs:
             sh = shots[sid]
             a, b = e["start_frame"], max(e["start_frame"] + 1, e["end_frame"])
@@ -334,7 +337,10 @@ class Production:
                 st = frame_state(tl, plan, f)
                 if st.get("black"):
                     continue
-                if idx >= 0:
+                if idx >= CUT_INDEX_BASE:
+                    tl0 = dict(tl, cuts=[x for x in tcuts if not (x["shot_id"] == sid and x["index"] == idx - CUT_INDEX_BASE)])
+                    sh0 = sh
+                elif idx >= 0:
                     tl0 = dict(tl, events=[x for x in tl["events"] if not (x["shot_id"] == sid and x.get("index") == idx)])
                     sh0 = sh
                 else:  # line-level pose: counterfactual = speaker in the rest pose
@@ -348,6 +354,48 @@ class Production:
             best["channel"] = e["channel"]
             best["value"] = e.get("value")
             out[(sid, idx)] = best
+        out.update(self._event_audibility())
+        return out
+
+    def _event_audibility(self, min_dbfs: float = -40.0, min_snr_db: float = -10.0) -> dict:
+        """(0.4) sfx events: the effect's own contribution (library WAV x gain at its start frame, before loudnorm) must reach
+        min_dbfs peak and must not be buried under dialogue (RMS ratio vs. the dialogue in the same window >= min_snr_db)."""
+        import numpy as np
+        tl = self.state["tl"]
+        out = {}
+        evs = [e for e in tl.get("events", []) if e["channel"] == "sfx" and e.get("index") is not None]
+        if not evs:
+            return out
+        dia = np.zeros(tl["total_samples"], dtype=np.float32)
+        for ln in tl["lines"]:
+            a, _ = read_mono(Path(self.state["utts"][ln["line_id"]]["wav"]))
+            s0 = ln["start_sample"]
+            dia[s0:s0 + len(a)] += a[: max(0, len(dia) - s0)]
+        for e in evs:
+            ent, pth = self.library.resolve(e["value"])
+            a, _ = read_mono(pth)
+            g = (10 ** (float(ent.get("gain_db", -12.0)) / 20.0)) * float(e.get("intensity", 1.0))
+            x = g * a
+            s0 = e["start_frame"] * tl["samples_per_frame"]
+            d = dia[s0:s0 + len(x)]
+            pk = float(np.max(np.abs(x))) if len(x) else 0.0
+            peak = 20 * np.log10(max(1e-9, pk))
+            act = np.abs(x) >= 0.1 * pk  # the effect's active part (ignores its silent tail)
+            act = act[: len(d)]
+            # masking-aware: compare power only in the frequency bands the effect occupies (its spectrum vs. the dialogue's)
+            if act.any():
+                idx = np.nonzero(act)[0]
+                xs, ds = x[idx[0]: idx[-1] + 1], d[idx[0]: idx[-1] + 1]
+                X, D = np.abs(np.fft.rfft(xs)) ** 2, np.abs(np.fft.rfft(ds, n=len(xs))) ** 2
+                band = X >= 0.01 * X.max()
+                px, pd = float(X[band].sum()), float(D[band].sum())
+            else:
+                px = pd = 0.0
+            snr = 99.0 if pd < 1e-12 else 10 * np.log10(max(1e-12, px) / pd)
+            ok = peak >= min_dbfs and snr >= min_snr_db
+            out[(e["shot_id"], e["index"])] = {"visible": bool(ok), "check": "audibility", "peak_dbfs": round(peak, 1),
+                                               "snr_vs_dialogue_db": round(snr, 1), "changed_ratio": None, "frame": e["start_frame"],
+                                               "channel": "sfx", "value": e["value"]}
         return out
 
     def _caption_choice(self, cap_state: dict, sh: dict) -> dict:
@@ -370,11 +418,7 @@ class Production:
         tl, plan = self.state["tl"], self.state["plan"]
         st0 = frame_state(tl, plan, cap_state["start_frame"])
         cams = self.state.setdefault("cams", {})
-        if sh["shot_id"] not in cams:
-            cams[sh["shot_id"]] = camera(sh, self.project, self.library)
-        cam = cams[sh["shot_id"]]
-        if st0.get("zoom", 1.0) != 1.0:
-            cam = zoom_camera(cam, st0["zoom"], W, H)
+        sh, cam = frame_camera(sh, st0, self.project, self.library, cams)
         svg0 = compose_svg(sh, st0, cam, self.project, self.library, None)
         heads = list(screen_head_boxes(sh, cam, self.library, W, H).values())
         sc = busyness(svg0, post_ops(cam, W, H), cands if place.get("mode", "auto") != "fixed" else cands[:1], W, H, heads,
@@ -406,16 +450,12 @@ class Production:
                 jobs[f] = (str(_frame_png(fcache, key)), None, None, self.W, self.H)
                 meta[f] = {"black": True}
                 continue
-            sh = plan["shots"][st["shot_index"]]
-            if sh["shot_id"] not in cams:
-                cams[sh["shot_id"]] = camera(sh, self.project, self.library)
-            cam = cams[sh["shot_id"]]
-            if st.get("zoom", 1.0) != 1.0:
-                cam = zoom_camera(cam, st["zoom"], self.project.fmt["width"], self.project.fmt["height"])
+            sh0 = plan["shots"][st["shot_index"]]
+            sh, cam = frame_camera(sh0, st, self.project, self.library, cams)
             svg = compose_svg(sh, st, cam, self.project, self.library, used)
             post = post_ops(cam, self.project.fmt["width"], self.project.fmt["height"])
             heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])
-            choice = self._caption_choice(st["caption"], sh) if st["caption"] else None
+            choice = self._caption_choice(st["caption"], sh0) if st["caption"] else None
             cap = layout_caption(st["caption"], caps, choice["box"], self.scale) if st["caption"] else None
             if cap and choice.get("plate"):
                 pl = choice["plate"]
@@ -470,14 +510,14 @@ class Production:
                     same = sum(1 for p, h in before.items() if sha_file(Path(p)) == h)
                     r["reason"], r["status"] = "forced", "ok"
                     r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": 0,
-                                   "identical_to_cached": same, "previously_cached": len(before), "camera": self.state["cams"][s["shot_id"]]}
+                                   "identical_to_cached": same, "previously_cached": len(before), "camera": self.state["cams"].get(s["shot_id"])}
                     if before and same != len(before):
                         r["warnings"] = [f"forced re-render differs from cache for {len(before) - same} image(s) (non-deterministic renderer?)"]
                 else:
                     r["reason"] = "cache_hit" if n == 0 else "cache_miss"
                     r["status"] = "cached" if n == 0 else "ok"
                     r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": len(uniq) - n,
-                                   "camera": self.state["cams"][s["shot_id"]]}
+                                   "camera": self.state["cams"].get(s["shot_id"])}
             all_jobs.update(jobs)
             all_meta.update(meta)
         tail = list(range(tl["black_from_frame"], tl["total_frames"]))
@@ -496,7 +536,10 @@ class Production:
 
     def s_mix(self):
         tl, fm, ld = self.state["tl"], self.project.fmt, self.project.data["loudness"]
-        inputs = {"timeline": tl["timeline_sha256"], "wavs": [u["wav_sha256"] for u in self.state["utts"].values()], "loud": ld}
+        sfx = [(e["value"], e["start_frame"], self.library.get(e["value"])["sha256"], float(e.get("intensity", 1.0)))
+               for e in tl.get("events", []) if e["channel"] == "sfx"]
+        inputs = {"timeline": tl["timeline_sha256"], "wavs": [u["wav_sha256"] for u in self.state["utts"].values()], "loud": ld,
+                  **({"sfx": sfx} if sfx else {})}
         key = sha_json(inputs)
         out = self.out("audio/mix.wav")
         cached = self.cache / "mix" / f"{key}.wav"
@@ -510,6 +553,19 @@ class Production:
                     a, sr = read_mono(Path(self.state["utts"][ln["line_id"]]["wav"]))
                     s = ln["start_sample"]
                     bus[s:s + len(a)] += a[: max(0, len(bus) - s)]
+                fxbus = np.zeros_like(bus)
+                for aid, f0, _h, k in sfx:  # (0.4) sfx bus, placed on the event's start frame
+                    e, pth = self.library.resolve(aid)
+                    a, sr = read_mono(pth)
+                    if sr != fm["sample_rate"]:
+                        raise StoryPipeError("BAD_SFX", f"{aid}: sample rate {sr} != {fm['sample_rate']}", stage="mix")
+                    g = (10 ** (float(e.get("gain_db", -12.0)) / 20.0)) * k
+                    s0 = f0 * tl["samples_per_frame"]
+                    n = max(0, min(len(a), len(fxbus) - s0))
+                    fxbus[s0:s0 + n] += g * a[:n]
+                if sfx:
+                    bus = bus + fxbus
+                    self.state["sfx_bus"] = fxbus
                 dry = self.out("audio/dialogue_dry.wav")
                 write_pcm16(dry, bus, fm["sample_rate"])
                 tmp = self.out("audio/mix_norm.wav")

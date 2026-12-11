@@ -31,7 +31,15 @@ MOTIONS = {
     "laugh": "shoulders bob, head back",
     "puff_up": "chest out, grows slightly (shout prep)",
     "slump": "sags down, head drops",
+    # (0.4)
+    "walk": "walks in the facing direction over the event window (intensity = distance factor); front view walks toward camera; leg drawing cycle from rig 'cycles.walk'",
+    "weight_shift": "shifts weight onto one hip and holds (hip sway, counter-tilt of the torso)",
+    "anticipate": "small opposite wind-up (crouch, lean back) before an action",
+    "squash": "squash (wider, shorter) with ease in/out",
+    "stretch": "stretch (narrower, taller) with ease in/out",
+    "smear": "two-frame smear: strong stretch along the facing direction on the first frames, then settles",
 }
+EASINGS = ["linear", "overshoot"]
 LIMB_RE = re.compile(r"^\s*M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)((?:\s*L\s*-?[\d.]+[ ,]+-?[\d.]+)+)\s*$")
 PT_RE = re.compile(r"L\s*(-?[\d.]+)[ ,]+(-?[\d.]+)")
 
@@ -142,7 +150,7 @@ def _lerp(a, b, w):
 
 def blend(a: dict, b: dict, w: float) -> dict:
     """Interpolate two pose specs (numbers lerp; hands/front switch at w>=0.5)."""
-    if w >= 1.0:
+    if w == 1.0:
         return b
     if w <= 0.0:
         return a
@@ -158,6 +166,8 @@ def blend(a: dict, b: dict, w: float) -> dict:
     out["limbs"] = limbs
     src = b if w >= 0.5 else a
     out["hands"], out["front"] = src.get("hands", {}), src.get("front", [])
+    if src.get("parts"):
+        out["parts"] = src["parts"]
     return out
 
 
@@ -174,7 +184,8 @@ def _env(t, dur, attack=3, release=3):
 def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | None = None) -> dict:
     """events: [{value, t, dur, intensity}] active body motions; returns local deltas."""
     dx = dy = torso = head = 0.0
-    sc = 1.0
+    sc = sx = sy = 1.0
+    walk_phase = None
     f = facing
     for e in events:
         v, t, dur, k = e["value"], e["t"], max(1, e["dur"]), float(e.get("intensity", 1.0))
@@ -211,10 +222,51 @@ def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | 
             sc *= 1 + 0.06 * en * k; torso -= (f or 0) * 3 * en * k; dy -= 4 * en * k
         elif v == "slump":
             dy += 6 * en * k; torso += (f or 0) * 5 * en * k; head += (f or 1) * 10 * en * k; sc *= 1 - 0.02 * en * k
+        elif v == "walk":  # (0.4)
+            prog = min(1.0, t / dur)
+            if f:
+                dx += f * 90 * k * prog
+            else:
+                sc *= 1 + 0.12 * k * prog
+            dy -= 3.0 * abs(math.sin(math.pi * t / 3.0))
+            torso += (f or 0) * 2.5
+            walk_phase = (t // 3) % 2
+        elif v == "weight_shift":
+            dx += (f or 1) * 5 * en * k; torso -= (f or 1) * 3 * en * k; head += (f or 1) * 2 * en * k
+        elif v == "anticipate":
+            dy += 6 * en * k; sy *= 1 - 0.05 * en * k; sx *= 1 + 0.03 * en * k; torso -= (f or 0) * 4 * en * k; head -= (f or 0) * 3 * en * k
+        elif v == "squash":
+            sy *= 1 - 0.12 * en * k; sx *= 1 + 0.08 * en * k
+        elif v == "stretch":
+            sy *= 1 + 0.10 * en * k; sx *= 1 - 0.06 * en * k
+        elif v == "smear":
+            a = 1.0 if t < 2 else max(0.0, 1 - (t - 1) / 3.0)
+            sx *= 1 + 0.30 * k * a; sy *= 1 - 0.08 * k * a; dx += (f or 1) * 14 * k * a; torso += (f or 0) * 6 * k * a
     if talk and talk_cfg:
         head += float(talk_cfg.get("head_deg", 0)) * talk * (f or 1)
         dy -= float(talk_cfg.get("bob_px", 0)) * talk
-    return {"dx": dx, "dy": dy, "torso": torso, "head": head, "scale": sc}
+    out = {"dx": dx, "dy": dy, "torso": torso, "head": head, "scale": sc}
+    if sx != 1.0 or sy != 1.0:
+        out["sx"], out["sy"] = sx, sy
+    if walk_phase is not None:
+        out["walk_phase"] = int(walk_phase)
+    return out
+
+
+def ease(u: float, kind: str = "linear") -> float:
+    """(0.4) pose tween easing; 'overshoot' passes the target (w > 1) and settles (snap with overshoot)."""
+    u = max(0.0, min(1.0, u))
+    if kind == "overshoot":
+        c1 = 1.70158
+        c3 = c1 + 1
+        return 1 + c3 * (u - 1) ** 3 + c1 * (u - 1) ** 2
+    return u
+
+
+def motion_matrix(mot: dict, gx: float, gy: float):
+    """root-space matrix of a motion result (translation, uniform + squash/stretch scale about the ground point)."""
+    s = mot.get("scale", 1.0)
+    return mul(T(mot["dx"], mot["dy"]), S(s * mot.get("sx", 1.0), s * mot.get("sy", 1.0), gx, gy))
 
 
 # ---------------------------------------------------------------- applying to an appended base
@@ -259,8 +311,16 @@ def _rewrite_limb(el, shoulder, elbow):
     return res
 
 
+def swap_part(el: ET.Element, art) -> None:
+    """(0.4) drawing change: replace the contents of a named part (keeps the part element, its id and transform)."""
+    for c in list(el):
+        el.remove(c)
+    for c in art:
+        el.append(copy.deepcopy(c))
+
+
 def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mot: dict, hand_override: dict,
-               hand_glyph) -> dict:
+               hand_glyph, part_art=None) -> dict:
     """Mutate the appended base parts in g (ids prefixed with prefix_). Returns {"root": M, "head": M, "W": W}
     local-coordinate matrices for the actor root and for head-attached overlays (eyes/mouth)."""
     sk = rig["skeleton"]
@@ -272,11 +332,25 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     neck = sk.get("neck", [150, 170])
     gx, gy = rig.get("ground", [150, 434])
     root_xy = spec.get("root", [0, 0])
-    root = mul(T(root_xy[0] + mot["dx"], root_xy[1] + mot["dy"]), S(mot["scale"], mot["scale"], gx, gy))
+    root = mul(T(root_xy[0], root_xy[1]), motion_matrix(mot, gx, gy))
+    # (0.4) drawing changes: pose 'parts' {part: variant} and the walk cycle (rig 'cycles.walk': {part, variants[]})
+    swaps = dict(spec.get("parts") or {})
+    cyc = (rig.get("cycles") or {}).get("walk")
+    if cyc and mot.get("walk_phase") is not None and cyc.get("variants"):
+        swaps[cyc.get("part", "legs")] = cyc["variants"][mot["walk_phase"] % len(cyc["variants"])]
+    swapped = {}
+    if swaps and part_art is not None:
+        for part, variant in sorted(swaps.items()):
+            el = by_id.get(pid(part))
+            art = part_art(part, variant) if el is not None else None
+            if art is not None:
+                swap_part(el, art)
+                swapped[part] = variant
     upper = R(float(spec.get("torso", 0)) + mot["torso"], hip[0], hip[1])
     head = mul(upper, R(float(spec.get("head", 0)) + mot["head"], neck[0], neck[1]))
     limbs = sk.get("limbs", {})
     hands_done = set()
+    hand_m, wrists = {}, {}
     for lid, ld in limbs.items():
         el = by_id.get(pid(lid))
         if el is None:
@@ -293,6 +367,10 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if res:
             (ox, oy), (nx, ny), ang = res
             hm = mul(upper, mul(T(nx - ox, ny - oy), R(ang, ox, oy)))
+            wrists[hid] = (ox, oy)
+        else:
+            wrists[hid] = _wrist_of(el)
+        hand_m[hid] = hm
         shape = (hand_override or {}).get(hid) or (spec.get("hands") or {}).get(hid)
         if shape and hand_glyph is not None:
             inner = next((c for c in hel if c.tag == tag("g")), None)
@@ -324,7 +402,17 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if top is not None:
             top.remove(node)
             top.append(node)
-    return {"root": root, "head": head}
+    return {"root": root, "head": head, "upper": upper, "hands": hand_m, "wrists": wrists, "swapped": swapped}
+
+
+def _wrist_of(el):
+    for p in el.iter(tag("path")):
+        m = LIMB_RE.match(p.get("d", ""))
+        if m:
+            pts = PT_RE.findall(m.group(3))
+            if pts:
+                return float(pts[-1][0]), float(pts[-1][1])
+    return None
 
 
 def facing_of(rig: dict, angle: str, W) -> int:
@@ -374,6 +462,42 @@ def validate_rig(rig: dict) -> list[str]:
                         errs.append(f"pose {name}: {k} must be degrees within +-90")
     elif not isinstance(poses, list):
         errs.append("poses must be a list or an object")
+    # (0.4) wardrobe / drawing changes / clips / anchors
+    angles = set(rig.get("angles") or {})
+    for name, o in (rig.get("outfits") or {}).items():
+        if not isinstance(o, dict) or not isinstance(o.get("views"), dict):
+            errs.append(f"outfit {name} needs views{{angle: ...}}")
+            continue
+        for ang, vs in o["views"].items():
+            if angles and ang not in angles:
+                errs.append(f"outfit {name}: unknown view {ang}")
+            for lay in (vs or {}).get("add") or []:
+                if not isinstance(lay, dict) or not lay.get("name") or not lay.get("art"):
+                    errs.append(f"outfit {name}/{ang}: add layers need name and art")
+    names = set(pose_names(rig))
+    for name, cl in (rig.get("clips") or {}).items():
+        keys = (cl or {}).get("keys")
+        if not keys:
+            errs.append(f"clip {name} has no keys")
+            continue
+        for k in keys:
+            if k.get("pose") not in names:
+                errs.append(f"clip {name}: pose {k.get('pose')} not in rig poses")
+            if not isinstance(k.get("frames", 4), int) or k.get("frames", 4) < 1:
+                errs.append(f"clip {name}: frames must be a positive integer")
+    parts = rig.get("parts") or {}
+    for cname, cyc in (rig.get("cycles") or {}).items():
+        for v in (cyc or {}).get("variants", []):
+            if v not in parts.get((cyc or {}).get("part", "legs"), {}):
+                errs.append(f"cycle {cname}: variant {v} not in parts.{(cyc or {}).get('part', 'legs')}")
+    if isinstance(poses, dict):
+        for name, spec in poses.items():
+            for part, v in ((spec or {}).get("parts") or {}).items():
+                if v not in parts.get(part, {}):
+                    errs.append(f"pose {name}: part variant {part}/{v} not in rig parts")
+    for an, spec in (rig.get("anchors") or {}).items():
+        if not isinstance((spec or {}).get("at"), dict):
+            errs.append(f"anchor {an} needs at{{angle: [x, y]}}")
     return errs
 
 
@@ -555,3 +679,107 @@ def validate_attachments(rig: dict, base_roots: dict) -> list[str]:
                 if not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
                     errs.append(f"attachment {name}/{angle}: anchor {p} is off its part {part}")
     return errs
+
+
+# ---------------------------------------------------------------- (0.4) wardrobe: outfit layers on one base rig
+def apply_outfit(g: ET.Element, prefix: str, rig: dict, angle: str, outfit: str | None, art_loader) -> list[dict]:
+    """Dress the appended base with an outfit from rig 'outfits' (series data, no character knowledge):
+    outfits.<name>.views.<angle> = {swap: {part: art}, add: [{name, art, parent, z}], hide: [part]}.
+    'swap' replaces a named part's drawing (the part keeps its id/transform, so poses still drive it); 'add' inserts a new
+    layer inside a parent part (it inherits every pose transform); 'hide' removes inline parts. Must run before apply_pose.
+    art_loader(name) -> list of SVG elements (ids already prefixed) or None."""
+    out = []
+    if not outfit:
+        return out
+    spec = (rig.get("outfits") or {}).get(outfit)
+    if spec is None:
+        return [{"outfit": outfit, "angle": angle, "error": "unknown outfit"}]
+    vs = (spec.get("views") or {}).get(angle)
+    if vs is None:
+        return [{"outfit": outfit, "angle": angle, "error": "outfit has no art for this view"}]
+    parents = _parents(g)
+    by_id = {e.get("id"): e for e in g.iter() if e.get("id")}
+    for part in sorted(vs.get("swap") or {}):
+        el = by_id.get(f"{prefix}_{part}")
+        art = art_loader(part) if el is not None else None
+        if art is None:
+            out.append({"outfit": outfit, "angle": angle, "swap": part, "error": "part or art missing"})
+            continue
+        swap_part(el, art)
+        out.append({"outfit": outfit, "angle": angle, "swap": part})
+    for lay in vs.get("add") or []:
+        parent = by_id.get(f"{prefix}_{lay.get('parent', 'torso')}")
+        art = art_loader(lay["name"]) if parent is not None else None
+        if art is None:
+            out.append({"outfit": outfit, "angle": angle, "add": lay["name"], "error": "parent or art missing"})
+            continue
+        lg = ET.Element(tag("g"), {"id": f"{prefix}_outfit_{lay['name']}"})
+        for c in art:
+            lg.append(copy.deepcopy(c))
+        z = lay.get("z", "front")
+        kids = list(parent)
+        if isinstance(z, dict) and z.get("before"):
+            tgt = by_id.get(f"{prefix}_{z['before']}")
+            parent.insert(kids.index(tgt) if tgt is not None and tgt in kids else 0, lg)
+        elif z == "back":
+            parent.insert(0, lg)
+        else:
+            parent.append(lg)
+        out.append({"outfit": outfit, "angle": angle, "add": lay["name"]})
+    for part in vs.get("hide") or []:
+        el = by_id.get(f"{prefix}_{part}")
+        if el is not None and parents.get(el) is not None:
+            parents[el].remove(el)
+            out.append({"outfit": outfit, "angle": angle, "hide": part})
+    return out
+
+
+def outfit_art_names(rig: dict, outfit: str, angle: str) -> list[str]:
+    vs = (((rig.get("outfits") or {}).get(outfit) or {}).get("views") or {}).get(angle) or {}
+    return sorted(vs.get("swap") or {}) + [l["name"] for l in vs.get("add") or []]
+
+
+# ---------------------------------------------------------------- (0.4) anchors (hands, face, ...) for props and gaze
+def matrix_angle(m) -> float:
+    return math.degrees(math.atan2(m[1], m[0]))
+
+
+def anchor_local(rig: dict, angle: str, res: dict, name: str):
+    """Local-art point + local matrix of an anchor after posing. Hands come from the skeleton (wrist + grip offset along
+    the forearm); other anchors from rig 'anchors' {name: {part: head|upper|root|<hand id>, at: {angle: [x, y]}}}.
+    Returns (matrix, (x, y)) or None."""
+    an = (rig.get("anchors") or {}).get(name) or {}
+    hands = res.get("hands") or {}
+    if name in hands and not an.get("at", {}).get(angle):
+        w = (res.get("wrists") or {}).get(name)
+        if w is None:
+            return None
+        grip = float((rig.get("skeleton") or {}).get("grip_px", 12))
+        return mul(res["root"], hands[name]), (w[0], w[1] + grip)
+    at = (an.get("at") or {}).get(angle)
+    if at is None:
+        return None
+    part = an.get("part", "root")
+    pm = hands.get(part) if part in hands else res.get("head") if part == "head" else res.get("upper") if part in ("upper", "torso") else I
+    return mul(res["root"], pm or I), (float(at[0]), float(at[1]))
+
+
+GAZE_DEFAULTS = {"pupil_px": [4.0, 2.5], "pupil_max_r": 6.0, "face_px": [3.0, 1.5]}
+
+
+def gaze_pupils(overlay: ET.Element, max_r: float) -> list:
+    """Small filled circles/ellipses of an eye overlay (pupils/irises). Empty for path-only art (then the whole eye
+    overlay shifts by face_px instead)."""
+    out = []
+    for e in overlay.iter():
+        t = e.tag.split("}")[-1]
+        if t not in ("circle", "ellipse"):
+            continue
+        try:
+            rx = float(e.get("r") or e.get("rx") or 0)
+            ry = float(e.get("r") or e.get("ry") or 0)
+        except ValueError:
+            continue
+        if 0 < max(rx, ry) <= max_r and (e.get("fill") or "") not in ("none", "", "#fff", "#ffffff"):
+            out.append(e)
+    return out

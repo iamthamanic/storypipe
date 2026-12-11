@@ -77,6 +77,10 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
       "description": "(3.1) character registry id; rig/species must match the registered character, voices per language come from it"
+     },
+     "outfit": {
+      "type": "string",
+      "description": "(3.3) default outfit (wardrobe layer of the base rig) for this role"
      }
     }
    }
@@ -181,7 +185,12 @@
          "default": "neutral"
         },
         "look_at": {
-         "type": "string"
+         "type": "string",
+         "description": "(3.3) default gaze: actor id | camera | left | right | up | down | away"
+        },
+        "outfit": {
+         "type": "string",
+         "description": "(3.3) outfit of the base rig for this block (overrides cast.outfit)"
         }
        }
       }
@@ -207,6 +216,27 @@
         "attach": {
          "type": "string",
          "description": "speaker | focus | <actor id> | screen; default from project prop_layout"
+        },
+        "held_by": {
+         "type": "object",
+         "required": [
+          "actor"
+         ],
+         "properties": {
+          "actor": {
+           "type": "string"
+          },
+          "anchor": {
+           "type": "string",
+           "default": "right_hand"
+          }
+         },
+         "additionalProperties": false,
+         "description": "(3.3) prop starts held by an actor anchor (hand id or rig anchor)"
+        },
+        "instance": {
+         "type": "string",
+         "description": "(3.3) prop instance id when a block uses the same prop twice (default: id)"
         }
        }
       }
@@ -442,18 +472,22 @@
            },
            "channel": {
             "enum": [
-             "expression",
-             "effect",
-             "camera_zoom",
-             "pose",
-             "cut_to_black",
              "body",
-             "hand"
+             "camera_zoom",
+             "clip",
+             "cut_to_black",
+             "effect",
+             "expression",
+             "hand",
+             "look",
+             "pose",
+             "prop",
+             "sfx"
             ]
            },
            "target": {
             "type": "string",
-            "description": "actor id (expression/pose/body/hand; default speaker)"
+            "description": "actor id (expression/pose/body/hand; default speaker) (3.3: prop events target a block prop id)"
            },
            "value": {
             "type": [
@@ -471,9 +505,85 @@
            "action": {
             "type": "string",
             "description": "(3.2) action id (block.actions) this event realises"
+           },
+           "ease_frames": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "(3.3) camera_zoom: ease from the previous zoom over n frames (default 0 = cut)"
            }
           }
          }
+        },
+        "cuts": {
+         "type": "array",
+         "description": "(3.3) further camera set-ups inside this line's shot (multiple shots per line), anchored to measured words",
+         "items": {
+          "type": "object",
+          "required": [
+           "at",
+           "camera"
+          ],
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "at": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "line_id",
+             "edge"
+            ],
+            "description": "Speech-bound timing anchor. Resolved from the generated recording's measured word timings; never absolute seconds.",
+            "properties": {
+             "line_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+              "description": "line the anchor refers to"
+             },
+             "edge": {
+              "enum": [
+               "start",
+               "end",
+               "after_pause",
+               "word_start",
+               "word_end"
+              ],
+              "description": "start/end = first/last measured word of the line; after_pause = end + after_pause_ms; word_* need word_index"
+             },
+             "word_index": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "0-based index into the line's script word tokens"
+             },
+             "offset_frames": {
+              "type": "integer",
+              "minimum": -48,
+              "maximum": 48,
+              "default": 0
+             }
+            }
+           },
+           "camera": {
+            "type": "string"
+           },
+           "focus": {
+            "type": "string",
+            "description": "role"
+           },
+           "action": {
+            "type": "string"
+           }
+          },
+          "additionalProperties": false
+         }
+        },
+        "outfits": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         },
+         "description": "(3.3) per-shot outfit override {role: outfit}"
         }
        }
       }
@@ -499,16 +609,17 @@
         },
         "kind": {
          "enum": [
-          "gesture",
-          "pose",
-          "expression",
-          "look",
-          "movement",
-          "prop",
           "camera",
           "effect",
-          "static",
-          "other"
+          "expression",
+          "gesture",
+          "look",
+          "movement",
+          "other",
+          "pose",
+          "prop",
+          "sound",
+          "static"
          ]
         },
         "required": {

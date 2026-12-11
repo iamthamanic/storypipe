@@ -103,8 +103,18 @@ def validate_plan_doc(ep: dict, project=None, library=None, registry=None, check
                         errs.append(f"{s['id']}: event anchor must reference the shot's own line in contract 3.0")
                     if an["edge"].startswith("word_") and not (0 <= an.get("word_index", -1) < n):
                         errs.append(f"{s['id']}: event anchor word_index out of range (line has {n} words)")
-                if ev["channel"] in ("expression", "pose") and ev.get("target") and ev["target"] not in ids:
+                if ev["channel"] in ("expression", "pose", "body", "hand", "clip", "look") and ev.get("target") and ev["target"] not in ids:
                     errs.append(f"{s['id']}: event target {ev['target']} not in block")
+                if ev["channel"] == "prop" and ev.get("target") not in {pr.get("instance") or pr["id"] for pr in b.get("props", [])}:
+                    errs.append(f"{s['id']}: prop event target {ev.get('target')} is not a prop of the block")
+            for c in s.get("cuts") or []:  # (3.3)
+                an = c["at"]
+                if an["line_id"] != s["line_id"]:
+                    errs.append(f"{s['id']}: cut anchor must reference the shot's own line")
+                if an["edge"].startswith("word_") and not (0 <= an.get("word_index", -1) < n):
+                    errs.append(f"{s['id']}: cut anchor word_index out of range (line has {n} words)")
+                if project is not None and c["camera"] not in project.data["director"]["cameras"]:
+                    warns.append(f"{s['id']}: cut camera {c['camera']} is not a project preset (needs a substitution)")
     if check_localizations and ep.get("localizations"):
         from .localize import localize
         for lang in ep["localizations"]:

@@ -209,7 +209,7 @@ def test_body_motions_are_deterministic_and_bounded():
         for f in (-1, 0, 1):
             seq = [motion([{"value": v, "t": t, "dur": 12}], f) for t in range(12)]
             assert seq == [motion([{"value": v, "t": t, "dur": 12}], f) for t in range(12)]
-            assert all(abs(m["dx"]) < 40 and abs(m["dy"]) < 80 and abs(m["torso"]) < 20 and abs(m["head"]) < 20 for m in seq)
+            assert all(abs(m["dx"]) < (100 if v == "walk" else 40) and abs(m["dy"]) < 80 and abs(m["torso"]) < 20 and abs(m["head"]) < 20 for m in seq)
             assert any(m != {"dx": 0.0, "dy": 0.0, "torso": 0.0, "head": 0.0, "scale": 1.0} for m in seq), v
 
 
