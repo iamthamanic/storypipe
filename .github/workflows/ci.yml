@@ -1,0 +1,22 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: System deps
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libcairo2 libsndfile1
+      - name: Tests
+        run: uv run --python ${{ matrix.python }} --locked pytest -q
+      - name: Build and check
+        run: |
+          uv build
+          uv run --locked twine check dist/*

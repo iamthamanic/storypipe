@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Explicit coverage substitutions",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "substitutions"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "substitutions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "requested",
+          "use",
+          "reason"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "background",
+              "prop",
+              "costume",
+              "pose",
+              "camera",
+              "expression",
+              "effect"
+            ]
+          },
+          "requested": {
+            "type": "string"
+          },
+          "use": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

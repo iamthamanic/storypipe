@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StoryPipe voices file",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "profiles"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "local_only": {
+      "type": "boolean"
+    },
+    "providers": {
+      "type": "object"
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "enum": [
+              "kokoro",
+              "import",
+              "openai"
+            ]
+          },
+          "voice": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "speed": {
+            "type": "number"
+          },
+          "performance_speed": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "approval": {
+            "type": "string"
+          },
+          "takes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

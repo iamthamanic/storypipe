@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Asset library manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "rigs"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "library_id": {
+      "type": "string"
+    },
+    "rigs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "species",
+          "fang_count",
+          "angles"
+        ],
+        "properties": {
+          "species": {
+            "type": "string"
+          },
+          "fang_count": {
+            "type": "integer"
+          },
+          "ground": {
+            "type": "array"
+          },
+          "canvas": {
+            "type": "array"
+          },
+          "costumes": {
+            "type": "array"
+          },
+          "poses": {
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "angles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "base"
+              ],
+              "properties": {
+                "base": {
+                  "type": "string"
+                },
+                "eyes": {
+                  "type": "object"
+                },
+                "mouths": {
+                  "type": "object"
+                },
+                "head_box": {
+                  "type": "array"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "props": {
+      "type": "object"
+    },
+    "backgrounds": {
+      "type": "object"
+    },
+    "effects": {
+      "type": "object"
+    },
+    "overlays": {
+      "type": "object"
+    }
+  }
+}

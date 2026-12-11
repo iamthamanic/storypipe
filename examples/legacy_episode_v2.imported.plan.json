@@ -1,0 +1,78 @@
+{
+  "blocks": [
+    {
+      "actors": [
+        {
+          "costume": "role_default",
+          "id": "a",
+          "pose": "neutral",
+          "position": [
+            0.5,
+            0.8
+          ],
+          "role": "HOST",
+          "scale": 1,
+          "view": "front",
+          "z": 10
+        }
+      ],
+      "background": {
+        "id": "room",
+        "view": "establishing"
+      },
+      "direction": "",
+      "id": "B1",
+      "lines": [
+        {
+          "after_pause_ms": 100,
+          "id": "L1",
+          "speaker": "HOST",
+          "text": "Hello there."
+        },
+        {
+          "id": "L2",
+          "speaker": "HOST",
+          "text": "Bye now."
+        }
+      ],
+      "props": [
+        {
+          "id": "cup"
+        }
+      ],
+      "shots": [
+        {
+          "camera": "wide",
+          "id": "S1",
+          "line_id": "L1"
+        },
+        {
+          "camera": "cu",
+          "id": "S2",
+          "line_id": "L2"
+        }
+      ]
+    }
+  ],
+  "cast": {
+    "HOST": {
+      "rig": "vlad",
+      "species": "vampire",
+      "voice_profile": "HOST"
+    }
+  },
+  "episode_id": "EXAMPLE_V2",
+  "kind": "storypipe.episode_plan",
+  "language": "en",
+  "schema_version": "3.0",
+  "source": {
+    "import_report": [
+      "S1: estimated times draft_start_s/draft_end_s dropped (timeline comes from generated audio)"
+    ],
+    "importer": "episode-v2",
+    "source_schema_version": "2.0-draft",
+    "source_sha256": "065c09b3415ed8a3ab120fac460c79903815aa765901b22364cdfe68a5196d98"
+  },
+  "status": "imported",
+  "title": "legacy v2 example"
+}

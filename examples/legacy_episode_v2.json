@@ -1,0 +1,53 @@
+{
+  "schema_version": "2.0-draft",
+  "episode_id": "EXAMPLE_V2",
+  "title": "legacy v2 example",
+  "blocks": [
+    {
+      "id": "B1",
+      "background": "room",
+      "props": [
+        "cup"
+      ],
+      "actors": [
+        {
+          "id": "a",
+          "role": "HOST",
+          "rig": "vlad",
+          "species": "vampire",
+          "angle": "front",
+          "x": 0.5,
+          "ground_y": 0.8,
+          "scale": 1
+        }
+      ],
+      "lines": [
+        {
+          "id": "L1",
+          "speaker": "HOST",
+          "text": "Hello there.",
+          "after_pause_ms": 100
+        },
+        {
+          "id": "L2",
+          "speaker": "HOST",
+          "text": "Bye now."
+        }
+      ],
+      "shots": [
+        {
+          "id": "S1",
+          "line_id": "L1",
+          "camera": "wide",
+          "draft_start_s": 0.0,
+          "draft_end_s": 1.0
+        },
+        {
+          "id": "S2",
+          "line_id": "L2",
+          "camera": "cu"
+        }
+      ]
+    }
+  ]
+}

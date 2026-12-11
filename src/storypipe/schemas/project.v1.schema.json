@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StoryPipe series project (storypipe.project.json)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "name",
+    "paths"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "paths": {
+      "type": "object",
+      "required": [
+        "library",
+        "runs",
+        "cache"
+      ],
+      "properties": {
+        "library": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        },
+        "voices": {
+          "type": "string"
+        },
+        "substitutions": {
+          "type": "string"
+        },
+        "staging": {
+          "type": "string"
+        }
+      }
+    },
+    "format": {
+      "type": "object"
+    },
+    "captions": {
+      "type": "object"
+    },
+    "timing": {
+      "type": "object"
+    },
+    "director": {
+      "type": "object",
+      "properties": {
+        "cameras": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "world",
+                  "head",
+                  "group",
+                  "prop"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "canon": {
+      "type": "object"
+    },
+    "safe_area": {
+      "type": "object"
+    },
+    "tools": {
+      "type": "object"
+    },
+    "review_checklist": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "schema_version": "3.0",
+  "kind": "storypipe.episode_plan",
+  "episode_id": "EXAMPLE_TWO_HANDER",
+  "title": "Example two-hander (generic, engine example)",
+  "cast": {
+    "HOST": {
+      "rig": "vlad",
+      "species": "vampire",
+      "voice_profile": "HOST"
+    },
+    "GUEST": {
+      "rig": "bob",
+      "species": "human",
+      "voice_profile": "GUEST"
+    }
+  },
+  "blocks": [
+    {
+      "id": "B1",
+      "background": {
+        "id": "room"
+      },
+      "props": [
+        {
+          "id": "cup"
+        }
+      ],
+      "actors": [
+        {
+          "id": "h",
+          "role": "HOST",
+          "view": "front",
+          "position": [
+            0.35,
+            0.85
+          ],
+          "scale": 1,
+          "z": 10
+        },
+        {
+          "id": "g",
+          "role": "GUEST",
+          "view": "front",
+          "position": [
+            0.7,
+            0.85
+          ],
+          "scale": 1,
+          "z": 11
+        }
+      ],
+      "lines": [
+        {
+          "id": "L1",
+          "speaker": "HOST",
+          "text": "Hello there.",
+          "performance": "happy",
+          "pose": "wave"
+        },
+        {
+          "id": "L2",
+          "speaker": "GUEST",
+          "text": "BOOM!",
+          "performance": "neutral"
+        },
+        {
+          "id": "L3",
+          "speaker": "HOST",
+          "text": "Bye now.",
+          "performance": "neutral"
+        }
+      ],
+      "shots": [
+        {
+          "id": "S1",
+          "line_id": "L1",
+          "camera": "two",
+          "events": [
+            {
+              "at": {
+                "line_id": "L1",
+                "edge": "word_start",
+                "word_index": 1
+              },
+              "channel": "expression",
+              "target": "h",
+              "value": "neutral"
+            }
+          ]
+        },
+        {
+          "id": "S2",
+          "line_id": "L2",
+          "camera": "cu",
+          "focus": "GUEST",
+          "transition": "punch_in",
+          "captions": [
+            {
+              "word_start": 0,
+              "word_end": 1,
+              "emphasis": "punch"
+            }
+          ],
+          "events": [
+            {
+              "at": {
+                "line_id": "L2",
+                "edge": "start"
+              },
+              "channel": "camera_zoom",
+              "value": 1.2,
+              "duration_frames": 2
+            }
+          ]
+        },
+        {
+          "id": "S3",
+          "line_id": "L3",
+          "camera": "wide",
+          "events": [
+            {
+              "at": {
+                "line_id": "L3",
+                "edge": "end",
+                "offset_frames": 1
+              },
+              "channel": "cut_to_black",
+              "value": "black"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "status": "example",
+  "notes": [
+    "Generic example for external agents. Shows cast, blocking, props, explicit caption ranges and speech-anchored events.",
+    "Times are never absolute: every event is anchored to a line edge or word index and resolved from the generated audio."
+  ]
+}

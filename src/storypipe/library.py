@@ -1,0 +1,243 @@
+"""Asset library: manifest -> immutable content-versioned index; search, show, preview, usage, validation, staging."""
+from __future__ import annotations
+
+import json
+import shutil
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from .errors import StoryPipeError
+from .svgsafe import NS, append_parts, read_svg, sanitize_text, svg_ids, tag
+from .util import check_id, inside, load_json, require_major, save_json, sha_bytes, sha_file, utc_now
+
+SUPPORTED_LIBRARY_MAJORS = {1}
+ANGLES = ("front", "three_quarter_left", "three_quarter_right", "profile_left", "profile_right", "back")
+VISEMES = "XABCDEFGH"
+
+
+class Library:
+    def __init__(self, root: Path, project=None):
+        self.root = Path(root).resolve()
+        self.project = project
+        self.manifest_path = self.root / "manifest.json"
+        self.index_path = self.root / "library_index.json"
+        self.manifest = load_json(self.manifest_path)
+        require_major(self.manifest, SUPPORTED_LIBRARY_MAJORS, "library manifest")
+        self._index = None
+
+    # ------------------------------------------------------------------ index
+    def file(self, rel: str) -> Path:
+        return inside(self.root, rel, "asset path")
+
+    def build_index(self) -> dict:
+        m, entries = self.manifest, {}
+
+        def add(aid, rel, kind, description, **meta):
+            p = self.file(rel)
+            read_svg(p)
+            h = sha_file(p)
+            status = meta.pop("status", "draft")
+            entries[aid] = {"id": aid, "kind": kind, "description": description, "path": rel, "sha256": h,
+                            "version": f"{meta.pop('revision', 'r1')}+{h[:12]}", "status": status,
+                            "approval": meta.pop("approval", None), "source": meta.pop("source", m.get("default_source", "unspecified")),
+                            **meta}
+
+        for rig, r in m.get("rigs", {}).items():
+            for angle, a in r["angles"].items():
+                pre = f"character/{rig}/{angle}"
+                common = {"rig": rig, "species": r.get("species"), "anatomical_fangs": r.get("fang_count"), "angle": angle,
+                          "viewBox": r.get("canvas", [0, 0, 300, 460]), "ground_anchor": r.get("ground"),
+                          "status": r.get("status", "draft"), "source": r.get("source", m.get("default_source", "unspecified"))}
+                add(pre + "/base", a["base"], "body", f"{rig} neutral body {angle}", layer=10, **common)
+                for k, rel in a.get("eyes", {}).items():
+                    add(f"{pre}/eyes/{k}", rel, "expression", f"{rig} eyes '{k}' at {angle}", layer=20, emotion=k,
+                        compatible_base=pre + "/base", **common)
+                for k, rel in a.get("mouths", {}).items():
+                    add(f"{pre}/mouth/{k}", rel, "mouth", f"{rig} viseme {k} at {angle}", layer=30, viseme=k,
+                        compatible_base=pre + "/base", **common)
+        for pid, pr in m.get("props", {}).items():
+            for view, v in pr["views"].items():
+                add(f"prop/{pid}/{view}", v["path"], "prop", pr.get("description", pid), angle=view, viewBox=v["viewBox"],
+                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")))
+        for bid, b in m.get("backgrounds", {}).items():
+            for view, layers in b["views"].items():
+                for layer, rel in layers.items():
+                    add(f"background/{bid}/{view}/{layer}", rel, "background", f"{b.get('description', bid)} {view} {layer}",
+                        angle=view, layer_name=layer, viewBox=b.get("viewBox", [0, 0, 1080, 1920]),
+                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")))
+        for fid, fx in m.get("effects", {}).items():
+            add(f"effect/{fid}", fx["path"], "effect", fx.get("description", fid), viewBox=fx.get("viewBox", [0, 0, 1080, 1920]),
+                status=fx.get("status", "draft"), source=fx.get("source", m.get("default_source", "unspecified")))
+        for oid, o in m.get("overlays", {}).items():
+            add(f"overlay/{oid}", o["path"], "overlay", o.get("description", oid), viewBox=o.get("viewBox", [0, 0, 1080, 1920]),
+                qa_only=True, status=o.get("status", "draft"))
+        return {"schema_version": "1.0", "library_id": m.get("library_id"), "built_utc": utc_now(),
+                "manifest_sha256": sha_file(self.manifest_path), "entries": dict(sorted(entries.items()))}
+
+    def write_index(self):
+        d = self.build_index()
+        save_json(self.index_path, d)
+        self._index = d["entries"]
+        return d
+
+    @property
+    def index(self) -> dict:
+        if self._index is None:
+            if self.index_path.is_file():
+                d = load_json(self.index_path)
+                require_major(d, {1}, "library index")
+                self._index = d["entries"]
+            else:
+                self._index = self.build_index()["entries"]
+        return self._index
+
+    def get(self, aid: str) -> dict:
+        e = self.index.get(aid)
+        if e is None:
+            raise StoryPipeError("UNKNOWN_ASSET", f"unknown asset id {aid}")
+        return e
+
+    def resolve(self, aid: str) -> tuple[dict, Path]:
+        """Return (entry, path) after verifying the on-disk hash equals the indexed version (immutability)."""
+        e = self.get(aid)
+        p = self.file(e["path"])
+        if sha_file(p) != e["sha256"]:
+            raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
+        return e, p
+
+    def has(self, aid: str) -> bool:
+        return aid in self.index
+
+    # --------------------------------------------------------------- queries
+    def search(self, kind=None, query="", rig=None, angle=None, status=None, limit=50):
+        q = (query or "").lower().split()
+        rows = []
+        for e in self.index.values():
+            if kind and e["kind"] != kind:
+                continue
+            if rig and e.get("rig") != rig:
+                continue
+            if angle and e.get("angle") != angle:
+                continue
+            if status and e["status"] != status:
+                continue
+            hay = (e["id"] + " " + e["description"]).lower()
+            if all(t in hay for t in q):
+                rows.append(e)
+        return {"total": len(rows), "items": rows[: max(0, min(1000, limit))]}
+
+    def rig(self, rig: str) -> dict:
+        r = self.manifest.get("rigs", {}).get(rig)
+        if r is None:
+            raise StoryPipeError("UNKNOWN_RIG", f"unknown rig {rig}")
+        return r
+
+    def preview(self, aid: str, out_dir: Path, width: int | None = None) -> dict:
+        import cairosvg
+        e, p = self.resolve(aid)
+        vb = e["viewBox"]
+        root = ET.Element(tag("svg"), {"viewBox": " ".join(map(str, vb)), "width": str(vb[2]), "height": str(vb[3])})
+        if e["kind"] in ("expression", "mouth"):
+            base = self.file(self.get(e["compatible_base"])["path"])
+            append_parts(root, base, "base")
+            append_parts(root, p, "overlay")
+        else:
+            append_parts(root, p, "asset")
+        svg = ET.tostring(root)
+        out = Path(out_dir) / f"{sha_bytes(svg)[:24]}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not out.is_file():
+            cairosvg.svg2png(bytestring=svg, write_to=str(out), output_width=width or int(vb[2]))
+        return {"asset_id": aid, "version": e["version"], "status": e["status"], "preview": str(out),
+                "note": "Draft preview for inspection; not a visual approval."}
+
+    def contact_sheet(self, ids: list[str], out: Path, cols=8, cell=180, title="") -> Path:
+        """Render several assets (with their base for overlays) into one labelled PNG for agent/human review."""
+        import io
+        import cairosvg
+        from PIL import Image, ImageDraw
+        tiles = []
+        for aid in ids:
+            info = self.preview(aid, out.parent / "_tiles", width=cell)
+            tiles.append((aid, Image.open(info["preview"]).convert("RGB")))
+        rows = (len(tiles) + cols - 1) // cols
+        th = max((t.height for _, t in tiles), default=cell) + 30
+        sheet = Image.new("RGB", (cols * cell, rows * th + 30), "#efe6d6")
+        d = ImageDraw.Draw(sheet)
+        d.text((8, 8), title, fill="#302c32")
+        for i, (aid, t) in enumerate(tiles):
+            x, y = (i % cols) * cell, 30 + (i // cols) * th
+            sheet.paste(t, (x, y + 24))
+            d.text((x + 3, y + 4), aid.split("/", 2)[-1][-28:], fill="#302c32")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        sheet.save(out)
+        return out
+
+    # ------------------------------------------------------------ validation
+    def validate(self, fang_rules: dict | None = None) -> dict:
+        errors, warnings = [], []
+        try:
+            fresh = self.build_index()["entries"]
+        except StoryPipeError as e:
+            return {"status": "fail", "errors": [e.message], "warnings": [], "asset_count": 0}
+        cur = self.index
+        if set(cur) != set(fresh):
+            errors.append(f"index out of date: {len(set(fresh) ^ set(cur))} ids differ (run 'assets index')")
+        for k, v in fresh.items():
+            if k in cur and cur[k]["sha256"] != v["sha256"]:
+                errors.append(f"hash mismatch {k}: file changed after indexing")
+        fr = fang_rules or {}
+        visible = set(fr.get("fang_visible_visemes", "BCDEGH"))
+        for rig, r in self.manifest.get("rigs", {}).items():
+            want = r.get("fang_count", 0)
+            if r.get("species") in fr.get("species_fangs", {}) and fr["species_fangs"][r["species"]] != want:
+                errors.append(f"{rig}: fang_count {want} contradicts species rule for {r['species']}")
+            for angle, a in r["angles"].items():
+                if angle == "back" and a.get("mouths"):
+                    errors.append(f"{rig}/back: back view must not have mouths")
+                for v, rel in a.get("mouths", {}).items():
+                    f = {i for i in svg_ids(self.file(rel)) if i.startswith("fang_")}
+                    if want == 0 and f:
+                        errors.append(f"{rig}/{angle}/{v}: non-fanged rig contains fang geometry {sorted(f)}")
+                    elif want and v in visible:
+                        expect = fr.get("profile_visible_fangs", 1) if angle.startswith("profile") else want
+                        if len(f) != expect:
+                            errors.append(f"{rig}/{angle}/{v}: expected {expect} visible fang ids, found {len(f)}")
+        return {"status": "pass" if not errors else "fail", "asset_count": len(fresh),
+                "approved_count": sum(e["status"] == "approved" for e in fresh.values()), "errors": errors,
+                "warnings": warnings, "note": "Technical validation only; not visual approval."}
+
+    # --------------------------------------------------------------- staging
+    def stage(self, staging_dir: Path, svg_path: Path, kind: str, target_rel: str, entry: dict) -> dict:
+        """Copy a candidate SVG into staging with a pending manifest patch; it is not usable until imported."""
+        raw = Path(svg_path).read_text(encoding="utf-8")
+        sanitize_text(raw, Path(svg_path).name)
+        inside(self.root, target_rel, "target path")
+        h = sha_bytes(raw.encode())
+        sd = Path(staging_dir) / h[:16]
+        sd.mkdir(parents=True, exist_ok=True)
+        (sd / "asset.svg").write_text(raw, encoding="utf-8")
+        req = {"schema_version": "1.0", "kind": kind, "target_path": target_rel, "manifest_patch": entry,
+               "sha256": h, "staged_utc": utc_now(), "status": "staged", "approval": None}
+        save_json(sd / "stage.json", req)
+        return {"staged": str(sd), **req}
+
+    def import_staged(self, stage_dir: Path) -> dict:
+        req = load_json(Path(stage_dir) / "stage.json")
+        dst = self.file(req["target_path"])
+        if dst.exists() and sha_file(dst) != req["sha256"]:
+            raise StoryPipeError("WOULD_OVERWRITE", f"{req['target_path']} exists with different content; use a new revision path")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(stage_dir) / "asset.svg", dst)
+        patch = req["manifest_patch"]
+        m = self.manifest
+        node = m
+        for key in patch["at"][:-1]:
+            node = node.setdefault(key, {})
+        node[patch["at"][-1]] = patch["value"]
+        save_json(self.manifest_path, m)
+        req["status"] = "imported"
+        req["imported_utc"] = utc_now()
+        save_json(Path(stage_dir) / "stage.json", req)
+        self.write_index()
+        return req

@@ -1,0 +1,434 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://storypipe.dev/schemas/episode_plan.v3.schema.json",
+  "title": "StoryPipe episode plan (the one production input format)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "episode_id",
+    "title",
+    "cast",
+    "blocks"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^3\\.[0-9]+$",
+      "description": "major 3; engines reject unknown majors"
+    },
+    "kind": {
+      "const": "storypipe.episode_plan"
+    },
+    "episode_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+      "description": "episode id"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "language": {
+      "type": "string",
+      "default": "en"
+    },
+    "status": {
+      "type": "string",
+      "description": "free editorial status, e.g. approved_for_production"
+    },
+    "source": {
+      "type": "object",
+      "description": "provenance of the plan (importer, original file hash); informational"
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cast": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "speaker role -> character/voice binding",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rig",
+          "species",
+          "voice_profile"
+        ],
+        "properties": {
+          "rig": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+            "description": "library rig id"
+          },
+          "species": {
+            "type": "string"
+          },
+          "voice_profile": {
+            "type": "string",
+            "description": "key in the project's voices file"
+          }
+        }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "background",
+          "actors",
+          "lines",
+          "shots"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+            "description": "block (scene) id"
+          },
+          "background": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                "description": "background asset family"
+              },
+              "view": {
+                "type": "string",
+                "default": "establishing"
+              }
+            }
+          },
+          "direction": {
+            "type": "string"
+          },
+          "actors": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "role",
+                "view",
+                "position",
+                "scale"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                  "description": "character instance id"
+                },
+                "role": {
+                  "type": "string",
+                  "description": "key in cast"
+                },
+                "view": {
+                  "enum": [
+                    "front",
+                    "three_quarter_left",
+                    "three_quarter_right",
+                    "profile_left",
+                    "profile_right",
+                    "back"
+                  ]
+                },
+                "position": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "[x, ground_y] as fractions of the 1080x1920 world"
+                },
+                "scale": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 4
+                },
+                "z": {
+                  "type": "integer",
+                  "default": 10
+                },
+                "costume": {
+                  "type": "string",
+                  "default": "role_default"
+                },
+                "pose": {
+                  "type": "string",
+                  "default": "neutral"
+                },
+                "look_at": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "props": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                  "description": "prop family id"
+                },
+                "view": {
+                  "type": "string",
+                  "default": "front"
+                },
+                "attach": {
+                  "type": "string",
+                  "description": "speaker | focus | <actor id> | screen; default from project prop_layout"
+                }
+              }
+            }
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "speaker",
+                "text"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                  "description": "line id (unique in episode)"
+                },
+                "speaker": {
+                  "type": "string",
+                  "description": "cast role"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "immutable approved dialogue; captions use it verbatim"
+                },
+                "performance": {
+                  "type": "string",
+                  "default": "neutral",
+                  "description": "emotion/expression + voice performance key"
+                },
+                "pose": {
+                  "type": "string"
+                },
+                "after_pause_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5000
+                }
+              }
+            }
+          },
+          "shots": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "line_id",
+                "camera"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                  "description": "shot id"
+                },
+                "line_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                  "description": "line spoken in this shot (one shot per line in 3.0)"
+                },
+                "camera": {
+                  "type": "string",
+                  "description": "camera preset / shot type defined in the project"
+                },
+                "focus": {
+                  "type": "string",
+                  "description": "cast role framed by the camera (default speaker)"
+                },
+                "transition": {
+                  "type": "string",
+                  "default": "hard_cut"
+                },
+                "emotion": {
+                  "type": "string"
+                },
+                "captions": {
+                  "type": "array",
+                  "description": "optional explicit caption chunks as word ranges [word_start, word_end) of the shot's line",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "word_start",
+                      "word_end"
+                    ],
+                    "properties": {
+                      "word_start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "word_end": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "emphasis": {
+                        "enum": [
+                          "normal",
+                          "punch"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "at",
+                      "channel",
+                      "value"
+                    ],
+                    "properties": {
+                      "at": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "line_id",
+                          "edge"
+                        ],
+                        "description": "Speech-bound timing anchor. Resolved from the generated recording's measured word timings; never absolute seconds.",
+                        "properties": {
+                          "line_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                            "description": "line the anchor refers to"
+                          },
+                          "edge": {
+                            "enum": [
+                              "start",
+                              "end",
+                              "after_pause",
+                              "word_start",
+                              "word_end"
+                            ],
+                            "description": "start/end = first/last measured word of the line; after_pause = end + after_pause_ms; word_* need word_index"
+                          },
+                          "word_index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "0-based index into the line's script word tokens"
+                          },
+                          "offset_frames": {
+                            "type": "integer",
+                            "minimum": -48,
+                            "maximum": 48,
+                            "default": 0
+                          }
+                        }
+                      },
+                      "until": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "line_id",
+                          "edge"
+                        ],
+                        "description": "Speech-bound timing anchor. Resolved from the generated recording's measured word timings; never absolute seconds.",
+                        "properties": {
+                          "line_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+                            "description": "line the anchor refers to"
+                          },
+                          "edge": {
+                            "enum": [
+                              "start",
+                              "end",
+                              "after_pause",
+                              "word_start",
+                              "word_end"
+                            ],
+                            "description": "start/end = first/last measured word of the line; after_pause = end + after_pause_ms; word_* need word_index"
+                          },
+                          "word_index": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "0-based index into the line's script word tokens"
+                          },
+                          "offset_frames": {
+                            "type": "integer",
+                            "minimum": -48,
+                            "maximum": 48,
+                            "default": 0
+                          }
+                        }
+                      },
+                      "duration_frames": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "channel": {
+                        "enum": [
+                          "expression",
+                          "effect",
+                          "camera_zoom",
+                          "pose",
+                          "cut_to_black"
+                        ]
+                      },
+                      "target": {
+                        "type": "string",
+                        "description": "actor id (expression/pose)"
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
