@@ -93,6 +93,33 @@ def render_report(run: Path, project=None) -> str:
         for sh in tl["shots"]:
             L.append(f"| {sh['shot_id']} | {sh['line_id']} | {sh['start_frame']}-{sh['end_frame'] - 1} | {sh['start_frame'] / fps:.2f}-{sh['end_frame'] / fps:.2f} |")
         L.append("")
+    if tl.get("events") is not None:
+        ch = {}
+        for e in tl.get("events", []):
+            ch[e["channel"]] = ch.get(e["channel"], 0) + 1
+        L += [f"- animation events by channel: {json.dumps(ch, sort_keys=True)}", ""]
+    acp = Path(run) / "review/action_coverage.json"
+    if not acp.is_file():
+        acp = Path(run) / "action_coverage_planned.json"
+    if acp.is_file():
+        ac = json.loads(acp.read_text())
+        L += ["## Action coverage (direction -> events -> visible effect)", "",
+              f"- source: {acp.name} · status **{ac['status']}** · counts {json.dumps(ac['counts'], sort_keys=True)}",
+              f"- direction text without action list: {[u['block'] for u in ac['uncovered_direction_text']] or 'none'}", "",
+              "| Block | Action | Kind | Required | State | Evidence |", "|---|---|---|---|---|---|"]
+        for it in ac["items"]:
+            evd = "; ".join(f"{e['shot_id']}#{e['index']} {e['channel']}={e.get('value')}"
+                            + (f" (requested {e['requested']})" if e.get("substituted") else "")
+                            + (f" Δ{e['visibility']['changed_ratio']}" if e.get("visibility") else "") for e in it["events"]) or (it.get("reason") or "-")
+            L.append(f"| {it['block']} | {it['id']}: {it['text'][:60]} | {it['kind']} | {it['required']} | {it['state']} | {evd[:160]} |")
+        L.append("")
+    gates = {"technically_validated": "pass" if st else "unknown",
+             "assets_resolved": "pass" if not (pf or {}).get("blocked_voices") and prov.get("assets_used") else "check",
+             "preview_renderable": "pass" if (end.get("status") in ("ok", "completed", "success")) else str(end.get("status")),
+             "visually_checked": "needs human review", "audio_checked": "automated WER only; needs listening review",
+             "final_approved": "no"}
+    L += ["## Quality gates", "", "| Gate | State |", "|---|---|"] + [f"| {k} | {v} |" for k, v in gates.items()] + [
+        "", "A completed render or an event in the timeline is not proof of acting quality; see action coverage and the review checklist.", ""]
     qa = [e for e in ev if e.get("kind") == "qa_check"]
     if qa:
         L += ["## QA checks", ""] + [f"- {e['check_id']}: **{e['status']}**" + (f" ({e.get('reason')})" if e.get("reason") else "")

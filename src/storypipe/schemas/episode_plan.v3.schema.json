@@ -278,6 +278,10 @@
            "default": 0.7
           }
          }
+        },
+        "action": {
+         "type": "string",
+         "description": "(3.2) action id realised by this line's pose"
         }
        }
       }
@@ -463,11 +467,78 @@
             "minimum": 0,
             "maximum": 3,
             "description": "(3.2) body motion amplitude multiplier (default 1)"
+           },
+           "action": {
+            "type": "string",
+            "description": "(3.2) action id (block.actions) this event realises"
            }
           }
          }
         }
        }
+      }
+     },
+     "actions": {
+      "type": "array",
+      "description": "(3.2) Action Coverage: visually relevant direction items; each must be realised by events (event.action / line.action) or declared static / not_implemented with a reason",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "id",
+        "text"
+       ],
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+        },
+        "text": {
+         "type": "string",
+         "minLength": 1
+        },
+        "kind": {
+         "enum": [
+          "gesture",
+          "pose",
+          "expression",
+          "look",
+          "movement",
+          "prop",
+          "camera",
+          "effect",
+          "static",
+          "other"
+         ]
+        },
+        "required": {
+         "type": "boolean",
+         "default": true
+        },
+        "status": {
+         "enum": [
+          "static",
+          "not_implemented"
+         ]
+        },
+        "reason": {
+         "type": "string"
+        }
+       },
+       "allOf": [
+        {
+         "if": {
+          "required": [
+           "status"
+          ]
+         },
+         "then": {
+          "required": [
+           "reason"
+          ]
+         }
+        }
+       ]
       }
      }
     }

@@ -347,3 +347,78 @@ def test_pose_tween_in_frame_state():
     assert ws == sorted(ws) and ws[0] < 1 and ws[-1] == 1.0
     after = _body_state(tl, plan, sh, a, 21, 0, [])["pose"]
     assert after["to"] == "neutral" and after["from"] == "point_up" and after["w"] < 1
+
+
+
+def test_path_points_handles_relative_commands():
+    from storypipe.rigmotion import path_points
+    assert path_points("M10,10c5,0 10,5 10,10l-5,5h3v2z")[-1] == (18.0, 27.0)
+    assert path_points("m5 5 l1 1 1 1")[-1] == (7.0, 7.0)
+
+
+def _coverage_episode(puppet, with_events=True, pose_action_value="point_up"):
+    ep = json.loads((puppet / "episodes/T01.json").read_text())
+    ep["schema_version"] = "3.2"
+    ep["cast"]["GUEST"]["rig"] = "puppet"
+    ep["cast"]["GUEST"].pop("character", None)
+    b = ep["blocks"][0]
+    b["direction"] = "Guest points up on BOOM and leans in; host stays still."
+    b["actions"] = [{"id": "A1", "text": "guest points up", "kind": "gesture"},
+                    {"id": "A2", "text": "host stays still", "kind": "static", "status": "static", "reason": "listener hold"},
+                    {"id": "A3", "text": "guest leans in", "kind": "movement"}]
+    b["lines"][0].pop("pose", None)
+    ev = b["shots"][1]["events"]
+    if with_events:
+        ev.append({"at": {"line_id": "L2", "edge": "start"}, "channel": "pose", "target": "g", "value": pose_action_value, "action": "A1"})
+        ev.append({"at": {"line_id": "L2", "edge": "start"}, "channel": "body", "target": "g", "value": "lean_in", "action": "A3", "duration_frames": 8})
+    (puppet / "episodes/T02.json").write_text(json.dumps(ep))
+    return puppet / "episodes/T02.json"
+
+
+def test_action_coverage_end_to_end_visible(puppet, no_ml):
+    from storypipe.produce import Production
+    res = Production(puppet, _coverage_episode(puppet), preview=True).run()
+    run = Path(res["run"])
+    ac = json.loads((run / "review/action_coverage.json").read_text())
+    st = {i["id"]: i["state"] for i in ac["items"]}
+    assert st == {"A1": "realized_visible", "A2": "static", "A3": "realized_visible"}, ac
+    vis = {(v["shot_id"], v["channel"]): v["visible"] for v in ac["event_visibility"]}
+    assert vis[("S2", "pose")] and vis[("S2", "body")]
+    assert vis[("S1", "expression")] is False  # fixture's no-op expression event (already neutral) is caught as not visible
+    rep = (run / "production_report.md").read_text()
+    assert "Action coverage" in rep and "Quality gates" in rep
+
+
+def test_action_coverage_flags_missing_and_substituted(puppet, no_ml):
+    from storypipe.coverage import planned_coverage
+    from storypipe.director import make_plan
+    p, lib = _ctx(puppet)
+    path = _coverage_episode(puppet, with_events=False)
+    ep = json.loads(path.read_text())
+    plan = make_plan(ep, p, lib)
+    ac = planned_coverage(ep, plan)
+    assert ac["status"] == "fail" and {i["id"]: i["state"] for i in ac["items"]}["A1"] == "missing"
+    # substituted pose ("wave" -> neutral via the fixture substitutions file) is not an implementation
+    path = _coverage_episode(puppet, with_events=True, pose_action_value="wave")
+    ep = json.loads(path.read_text())
+    ac = planned_coverage(ep, make_plan(ep, p, lib))
+    assert {i["id"]: i["state"] for i in ac["items"]}["A1"] == "substituted" and ac["status"] == "fail"
+    # direction text without actions is reported
+    ep["blocks"][0].pop("actions")
+    ac = planned_coverage(ep, make_plan(ep, p, lib))
+    assert ac["uncovered_direction_text"] and ac["status"] == "fail"
+
+
+def test_event_without_visible_effect_is_caught(puppet, no_ml):
+    """expression event to the expression the actor already has -> no pixels change -> realized_not_visible."""
+    from storypipe.produce import Production
+    path = _coverage_episode(puppet)
+    ep = json.loads(path.read_text())
+    b = ep["blocks"][0]
+    b["actions"].append({"id": "A4", "text": "guest keeps a neutral face (no-op event)", "kind": "expression"})
+    b["shots"][1]["events"].append({"at": {"line_id": "L2", "edge": "start"}, "channel": "expression", "target": "g", "value": "neutral", "action": "A4"})
+    path.write_text(json.dumps(ep))
+    res = Production(puppet, path, preview=True).run()
+    ac = json.loads((Path(res["run"]) / "review/action_coverage.json").read_text())
+    assert {i["id"]: i["state"] for i in ac["items"]}["A4"] == "realized_not_visible"
+    assert ac["status"] == "fail"

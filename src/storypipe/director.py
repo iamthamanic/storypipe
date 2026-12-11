@@ -190,6 +190,8 @@ def make_plan(ep: dict, project, library) -> dict:
                     e["value"] = _eyes(av, tgt["rig"], str(ev["value"]), cov, where)
                     if e["value"] is None:
                         continue
+                    e["requested"] = str(ev["value"])
+                    e["substituted"] = e["value"] != e["requested"]
                 elif ch == "effect":
                     use = cov.need("effect", str(ev["value"]), library.has(f"effect/{ev['value']}"), where)
                     if use is None:
@@ -200,6 +202,8 @@ def make_plan(ep: dict, project, library) -> dict:
                     rig = library.rig(tgt["rig"])
                     e["value"] = cov.need("pose", str(ev["value"]), ev["value"] in rm.pose_names(rig), where)
                     e["target"] = tgt["instance_id"]
+                    e["requested"] = str(ev["value"])
+                    e["substituted"] = e["value"] != e["requested"]
                 elif ch == "body":
                     tgt = by_id.get(ev.get("target") or speaker["id"])
                     if tgt is None:
@@ -220,6 +224,8 @@ def make_plan(ep: dict, project, library) -> dict:
                     if use is None:
                         continue
                     e["value"] = f"{side}:{use.split(':')[-1]}"
+                    e["requested"] = str(ev["value"])
+                    e["substituted"] = use.split(":")[-1] != shape
                     e["target"] = tgt["instance_id"]
                 elif ch == "camera_zoom":
                     if not (0.5 <= float(ev["value"]) <= 3.0):
@@ -229,7 +235,8 @@ def make_plan(ep: dict, project, library) -> dict:
                           "focus": focus["id"], "after_pause_ms": line.get("after_pause_ms"), "camera": cam, "camera_requested": cam_req,
                           "transition": tr, "background": {"id": bg, "requested": bg_req, "view": bg_view} if bg else None,
                           "actors": actors, "props": props, "effects": fx, "events": events, "captions": shot.get("captions"),
-                          "direction": b.get("direction", ""), "line_pose_requested": line.get("pose")})
+                          "direction": b.get("direction", ""), "line_pose_requested": line.get("pose"),
+                          **({"line_action": line["action"]} if line.get("action") else {})})
     plan = {"schema_version": "1.0", "kind": "storypipe.resolved_plan", "episode_id": ep["episode_id"], "title": ep["title"],
             "shots": shots, "coverage": {"missing": cov.missing, "substitutions_used": list(cov.used.values()), "warnings": cov.warnings},
             "status": "blocked_missing_assets" if cov.missing else "planned"}

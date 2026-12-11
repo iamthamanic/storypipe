@@ -158,6 +158,18 @@ class Production:
             for s_ in cov["substitutions_used"]:
                 self.tr.emit(kind="fallback", what=f"{s_['type']}:{s_['requested']}", used=s_.get("use"), reason=s_.get("reason"),
                              explicit=True, source_of_rule="series substitutions file")
+        with self.tr.step("plan", "action_coverage_planned", "storypipe.coverage.planned_coverage") as r:
+            from .coverage import planned_coverage
+            ac = planned_coverage(ep, plan)
+            p_ = self.out("action_coverage_planned.json")
+            save_json(p_, ac)
+            r["outputs"] = [p_]
+            r["result"] = {"counts": ac["counts"], "status": ac["status"], "uncovered_direction_blocks": len(ac["uncovered_direction_text"])}
+            r["warnings"] = ac["blocking"] + [f"direction text without actions: block {u['block']}" for u in ac["uncovered_direction_text"]]
+            self.state["action_coverage"] = ac
+            n_ev = sum(len(s.get("events", [])) for s in plan["shots"])
+            self.tr.emit(kind="action_coverage", stage="plan", status=ac["status"], counts=ac["counts"], events=n_ev,
+                         uncovered_direction_blocks=[u["block"] for u in ac["uncovered_direction_text"]])
         with self.tr.step("plan", "preflight", "storypipe.preflight.preflight") as r:
             from .preflight import preflight
             pf = preflight(ep, self.project, self.library, self.local_only, self.allow_remote)
@@ -279,6 +291,64 @@ class Production:
             if not lo <= secs <= hi:
                 r["warnings"] = [f"duration {secs:.2f}s outside target {lo}-{hi}s"]
         self.state["tl"] = tl
+
+    def _event_visibility(self, threshold: float = 0.004) -> dict:
+        """(0.3) For every visual event (and line-level pose) compare the composed frame with and without it at up to three
+        sample frames inside its window (low-res raster, no captions). visible = changed-pixel ratio above threshold."""
+        import io
+        import cairosvg
+        import numpy as np
+        from PIL import Image
+        from .coverage import VISUAL_CHANNELS
+        tl, plan = self.state["tl"], self.state["plan"]
+        W, H = self.project.fmt["width"], self.project.fmt["height"]
+        cams = self.state.setdefault("cams", {})
+
+        def raster(sh, st):
+            if sh["shot_id"] not in cams:
+                cams[sh["shot_id"]] = camera(sh, self.project, self.library)
+            cam = cams[sh["shot_id"]]
+            if st.get("zoom", 1.0) != 1.0:
+                cam = zoom_camera(cam, st["zoom"], W, H)
+            svg = compose_svg(sh, st, cam, self.project, self.library, None)
+            png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
+            return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
+
+        shots = {s["shot_id"]: s for s in plan["shots"]}
+        tshots = {s["shot_id"]: s for s in tl["shots"]}
+        out = {}
+        jobs = []
+        for e in tl.get("events", []):
+            if e["channel"] in VISUAL_CHANNELS and e.get("index") is not None:
+                jobs.append((e["shot_id"], e["index"], e))
+        for s in plan["shots"]:
+            if s.get("line_action"):
+                ts = tshots[s["shot_id"]]
+                jobs.append((s["shot_id"], -1, {"start_frame": ts["start_frame"], "end_frame": ts["end_frame"], "channel": "pose"}))
+        for sid, idx, e in jobs:
+            sh = shots[sid]
+            a, b = e["start_frame"], max(e["start_frame"] + 1, e["end_frame"])
+            frames = sorted({a, (a + b - 1) // 2, max(a, b - 2)})
+            best = {"visible": False, "changed_ratio": 0.0, "frame": None}
+            for f in frames:
+                st = frame_state(tl, plan, f)
+                if st.get("black"):
+                    continue
+                if idx >= 0:
+                    tl0 = dict(tl, events=[x for x in tl["events"] if not (x["shot_id"] == sid and x.get("index") == idx)])
+                    sh0 = sh
+                else:  # line-level pose: counterfactual = speaker in the rest pose
+                    tl0 = tl
+                    sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
+                st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
+                d = np.abs(raster(sh, st) - raster(sh0, st0))
+                ratio = float(np.mean(d > 12))
+                if ratio > best["changed_ratio"]:
+                    best = {"visible": ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
+            best["channel"] = e["channel"]
+            best["value"] = e.get("value")
+            out[(sid, idx)] = best
+        return out
 
     def _caption_choice(self, cap_state: dict, sh: dict) -> dict:
         """(0.3) caption box + backing plate, decided once per caption chunk on the chunk's first frame (so storyboard,
@@ -538,6 +608,23 @@ class Production:
             checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"])
             r["result"] = {c["id"]: c["status"] for c in checks}
             r["warnings"] = [f"{c['id']}: {c['status']}" for c in checks if c["status"] != "pass"]
+        with self.tr.step("review", "action_coverage_visible", "counterfactual render per event (with vs without)") as r:
+            from .coverage import apply_visibility, planned_coverage
+            ac = self.state.get("action_coverage") or planned_coverage(self.state["episode"], plan)
+            vis = self._event_visibility()
+            ac = apply_visibility(ac, vis)
+            ac["event_visibility"] = [{"shot_id": k[0], "index": k[1], **v} for k, v in sorted(vis.items())]
+            p_ = self.out("review/action_coverage.json")
+            save_json(p_, ac)
+            r["outputs"] = [p_]
+            r["result"] = {"counts": ac["counts"], "status": ac["status"], "events_checked": len(vis),
+                           "events_not_visible": sum(not v["visible"] for v in vis.values())}
+            r["warnings"] = ac["blocking"]
+            self.state["action_coverage"] = ac
+        checks.append({"id": "action_coverage", "status": ac["status"], "blocking": ac["blocking"][:20], "counts": ac["counts"],
+                       "uncovered_direction_blocks": [u["block"] for u in ac["uncovered_direction_text"]]})
+        checks.append({"id": "events_have_visible_effect", "status": "pass" if all(v["visible"] for v in vis.values()) else "fail",
+                       "not_visible": [f"{k[0]}#{k[1]}" for k, v in vis.items() if not v["visible"]][:20], "checked": len(vis)})
         wmodel = self.project.data["tools"].get("whisper_model", "small")
         lang = self.state["episode"].get("language") or "en"
         with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang, "decoding": dict(WHISPER_DECODING), "cpu_threads": WHISPER_THREADS, "compute_type": WHISPER_COMPUTE_TYPE,

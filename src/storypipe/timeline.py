@@ -193,6 +193,9 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
                    "start_frame": a, "end_frame": b, "anchor": ev["at"]}
             if ev.get("intensity") is not None:
                 row["intensity"] = ev["intensity"]
+            for k in ("action", "index"):
+                if ev.get(k) is not None:
+                    row[k] = ev[k]
             events.append(row)
     for e in events:
         if e["channel"] == "cut_to_black" and e["shot_id"] == shots[-1]["shot_id"]:

@@ -381,9 +381,52 @@ def validate_rig(rig: dict) -> list[str]:
 NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
 
 
+TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_ARITY = {"M": 2, "L": 2, "T": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "A": 7, "Z": 0}
+
+
 def path_points(d: str):
-    nums = [float(x) for x in NUM_RE.findall(d or "")]
-    return list(zip(nums[0::2], nums[1::2]))
+    """Absolute end/control points of an SVG path (all commands, absolute and relative; arcs contribute end points)."""
+    toks = TOKEN_RE.findall(d or "")
+    pts, i, cmd = [], 0, None
+    cx = cy = sx = sy = 0.0
+    while i < len(toks):
+        t = toks[i]
+        if t.isalpha():
+            cmd = t
+            i += 1
+            if cmd in "Zz":
+                cx, cy = sx, sy
+                continue
+        if cmd is None:
+            break
+        U, rel = cmd.upper(), cmd.islower()
+        n = _ARITY[U]
+        try:
+            v = [float(x) for x in toks[i:i + n]]
+        except ValueError:
+            break
+        if len(v) < n:
+            break
+        i += n
+        if U == "H":
+            cx = cx + v[0] if rel else v[0]
+            pts.append((cx, cy))
+        elif U == "V":
+            cy = cy + v[0] if rel else v[0]
+            pts.append((cx, cy))
+        elif U == "A":
+            cx, cy = (cx + v[5], cy + v[6]) if rel else (v[5], v[6])
+            pts.append((cx, cy))
+        else:
+            ox, oy = (cx, cy) if rel else (0.0, 0.0)
+            for k in range(0, n, 2):
+                pts.append((v[k] + ox, v[k + 1] + oy))
+            cx, cy = pts[-1]
+            if U == "M":
+                sx, sy = cx, cy
+                cmd = "l" if rel else "L"
+    return pts
 
 
 def anchor_point(part_el: ET.Element, spec: dict):
