@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.2] - 2026-12-11
+
+Patch found in production (EP041 r2 B06). Contract unchanged (3.4).
+
+### Fixed
+- **Prop state reset at every shot**: prop events were evaluated per shot, so a prop taken off the face in one shot was back on
+  the face in the next shot of the same block. Prop state now carries across all shots of a block; a new block still starts
+  from its own `held_by` / layout.
+
+### Tests
+- tests/test_v042.py: hold in shot 1 persists in shot 2, does not leak into the next block; 87 total.
+
 ## [0.4.1] - 2026-12-11
 
 Patch found in production (EP041 r2 crowd block). Contract 3.4 (one optional field, backwards compatible).
