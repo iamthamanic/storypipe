@@ -68,3 +68,11 @@ storypipe voice register --id katulu.es --provider kokoro --provider-voice em_al
 storypipe voice audition katulu.es --json        # WAVs + Whisper intelligibility (technical check, not approval)
 storypipe voice approve katulu.es --by "<name>"  # explicit human approval
 ```
+
+## Expressive providers (0.3)
+A provider whose `capabilities()` returns `"expressive": True` receives, per line, `performance` (emotion label),
+`delivery` ({style, intensity}) and `provider_params` (from the voice's acting_profile `performance_params` /
+`delivery_params`, e.g. an instruct text). Non-expressive providers get exactly the 0.2 call, so approved voices keep their
+identity. Post FX per delivery style can be disabled with acting_profile `delivery_fx: false`.
+Heavy local models (e.g. a separate venv) are best wrapped as a project adapter that talks to a worker subprocess; the adapter
+file lives in the series project or an adapter directory, never in core.

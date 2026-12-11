@@ -61,7 +61,8 @@ def geometric_checks(tl, plan, frame_meta, safe, cameras=None) -> list[dict]:
         cb = m.get("caption_bbox")
         if not cb:
             continue
-        if not _inside(cb, crit) or not _inside(cb, [cap_box[0] - 4, cap_box[1] - 4, cap_box[2] + 4, cap_box[3] + 4]):
+        box = m.get("caption_box") or cap_box
+        if not _inside(cb, crit) or not _inside(cb, [box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4]):
             out_box.append(f)
         for iid, hb in m.get("heads", {}).items():
             if _overlap(cb, hb):
@@ -76,6 +77,35 @@ def geometric_checks(tl, plan, frame_meta, safe, cameras=None) -> list[dict]:
             if not allow and m.get("focus_ids") and iid in m["focus_ids"] and (hb[0] < 0 or hb[2] > 1080 or hb[1] < 0):
                 crop.append(f"{f}:{iid}")
     res.append({"id": "focus_heads_fully_in_frame", "status": "pass" if not crop else "warn", "frames": crop[:20]})
+    # (0.3) bodies cut off by the frame edge (world/group shots), body overlap, busy captions without plate
+    cut, over, busy = [], [], []
+    for f, m in frame_meta.items():
+        mode = (m.get("camera") or {}).get("mode")
+        bodies = m.get("bodies") or {}
+        if mode in ("world", "group"):
+            for iid, b in bodies.items():
+                w = b[2] - b[0]
+                if w > 0 and (min(b[2], 1080) - max(b[0], 0)) / w < 0.9 and (min(b[2], 1080) - max(b[0], 0)) > 0:
+                    cut.append(f"{m['shot_id']}:{iid}")
+            ids = sorted(bodies)
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    a, b = bodies[ids[i]], bodies[ids[j]]
+                    ix = min(a[2], b[2]) - max(a[0], b[0])
+                    if ix > 0.35 * min(a[2] - a[0], b[2] - b[0]):
+                        over.append(f"{m['shot_id']}:{ids[i]}+{ids[j]}")
+        ch = m.get("caption_choice") or {}
+        if ch.get("scores"):
+            s = ch["scores"][ch.get("index", 0)]
+            if s["busy"] > 0.16 and not ch.get("plate_reason"):
+                busy.append(f"{m['shot_id']}")
+    uniq = lambda xs: sorted(set(xs))
+    res.append({"id": "bodies_inside_frame", "status": "pass" if not cut else "warn", "items": uniq(cut)[:20],
+                "method": "body box (rig body_box) >= 90% inside frame in world/group shots"})
+    res.append({"id": "actors_not_overlapping", "status": "pass" if not over else "warn", "items": uniq(over)[:20],
+                "method": "body boxes overlap <= 35% of the narrower body"})
+    res.append({"id": "captions_readable_backdrop", "status": "pass" if not busy else "warn", "items": uniq(busy)[:20],
+                "method": "edge density in the chosen caption box; plate applied above threshold"})
     # captions only while spoken
     step = tl["samples_per_frame"]
     bad = []

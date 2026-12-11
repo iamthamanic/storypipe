@@ -50,3 +50,16 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 31 | Group matching in map_words (1-3 script tokens vs 1-3 recognised words, variants include English contraction expansions), flagged per word | Generic fix for every episode, no script rewrites |
 | 32 | 0.2.0 EP001 full-res replay differed in L004/L006 word times. Measured: temperature fallback is a sampling source, and int8 CTranslate2 output depends on the input buffer layout (up to 4 distinct results in 8 calls). Fixed with temperature 0 and float32; recorded in identity/provenance/report | Replay byte identity |
 | 33 | diagnose tokenisation-mismatch rule; read-only validate; 7 new tests (compounds, contractions both ways, no invented matches, decoding params, diagnose wording, validate without run, replay byte identity through the real mapper) | Regression coverage |
+
+## 0.3.0 (engine release, acting milestone; made before any 0.3 episode production)
+
+| # | Step | Why |
+|---|---|---|
+| 34 | Root cause of EP041 "0 animation events": plan 3.0 had 0 events in all 8 blocks; acting lived only in free direction text; line poses lean_in/hands_up/open_palm were substituted to neutral (6 fallbacks); 0.2.1 frame_state/compose ignored pose events; no body/hand/prop channels existed | Spec section 15 priority 1 |
+| 35 | rigmotion.py part-rig posing with parent transforms, mirror handling, pose tween, procedural body motions, talk accents | Visible acting without one SVG per pose |
+| 36 | Anchored attachments (earring bug: inline earring art floated in 3/4 views). Generic per-view anchor inside the parent part; regression test checks attachment-to-ear distance in every view, under head tilt and jump | User report; generic fix, not series-specific |
+| 37 | Full SVG path parser: vtracer output uses relative commands; the first anchor code read only absolute numbers and found empty ear groups | Found while importing vectorised art |
+| 38 | Staging solver, camera tilt/low/high warp, caption busyness placement, review geometry checks | Spec camera/readability requirements |
+| 39 | Delivery + expressive provider capability; Kokoro receives exactly the 0.2 parameters (identity unchanged) | Expressive TTS without swapping approved voices |
+| 40 | Action Coverage: block.actions, event/line action, planned coverage at plan stage, counterfactual visibility in review, report table and quality gates. Test: a no-op expression event is caught as realized_not_visible | Spec: verify the visible effect, not only event existence |
+| 41 | Tests: 62 total (25 new in test_v03) | Regression coverage |

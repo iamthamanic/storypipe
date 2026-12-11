@@ -24,13 +24,13 @@ from . import __version__
 from .align import WHISPER_COMPUTE_TYPE, WHISPER_DECODING, WHISPER_THREADS, align_line, aligner_identity, transcribe
 from .audio import loudnorm, measure_loudness, read_mono, write_pcm16
 from .buildinfo import engine_identity
-from .compose import camera, compose_svg, screen_head_boxes, zoom_camera
+from .compose import camera, compose_svg, post_ops, screen_body_boxes, screen_head_boxes, zoom_camera
 from .director import load_substitutions, make_plan, required_asset_ids
 from .episode import load_episode
 from .errors import StoryPipeError
 from .library import Library
 from .project import PROJECT_FILE, Project
-from .render import encode, layout_caption, render_frames, renderer_identity, verify_mp4
+from .render import busyness, encode, layout_caption, render_frames, renderer_identity, verify_mp4
 from .review import geometric_checks, key_frames, storyboard, transcript_check
 from .timeline import compile_timeline, frame_state
 from .registry import Registry, resolve_role_voice
@@ -158,6 +158,18 @@ class Production:
             for s_ in cov["substitutions_used"]:
                 self.tr.emit(kind="fallback", what=f"{s_['type']}:{s_['requested']}", used=s_.get("use"), reason=s_.get("reason"),
                              explicit=True, source_of_rule="series substitutions file")
+        with self.tr.step("plan", "action_coverage_planned", "storypipe.coverage.planned_coverage") as r:
+            from .coverage import planned_coverage
+            ac = planned_coverage(ep, plan)
+            p_ = self.out("action_coverage_planned.json")
+            save_json(p_, ac)
+            r["outputs"] = [p_]
+            r["result"] = {"counts": ac["counts"], "status": ac["status"], "uncovered_direction_blocks": len(ac["uncovered_direction_text"])}
+            r["warnings"] = ac["blocking"] + [f"direction text without actions: block {u['block']}" for u in ac["uncovered_direction_text"]]
+            self.state["action_coverage"] = ac
+            n_ev = sum(len(s.get("events", [])) for s in plan["shots"])
+            self.tr.emit(kind="action_coverage", stage="plan", status=ac["status"], counts=ac["counts"], events=n_ev,
+                         uncovered_direction_blocks=[u["block"] for u in ac["uncovered_direction_text"]])
         with self.tr.step("plan", "preflight", "storypipe.preflight.preflight") as r:
             from .preflight import preflight
             pf = preflight(ep, self.project, self.library, self.local_only, self.allow_remote)
@@ -280,6 +292,106 @@ class Production:
                 r["warnings"] = [f"duration {secs:.2f}s outside target {lo}-{hi}s"]
         self.state["tl"] = tl
 
+    def _event_visibility(self, threshold: float = 0.004) -> dict:
+        """(0.3) For every visual event (and line-level pose) compare the composed frame with and without it at up to three
+        sample frames inside its window (low-res raster, no captions). visible = changed-pixel ratio above threshold."""
+        import io
+        import cairosvg
+        import numpy as np
+        from PIL import Image
+        from .coverage import VISUAL_CHANNELS
+        tl, plan = self.state["tl"], self.state["plan"]
+        W, H = self.project.fmt["width"], self.project.fmt["height"]
+        cams = self.state.setdefault("cams", {})
+
+        def raster(sh, st):
+            if sh["shot_id"] not in cams:
+                cams[sh["shot_id"]] = camera(sh, self.project, self.library)
+            cam = cams[sh["shot_id"]]
+            if st.get("zoom", 1.0) != 1.0:
+                cam = zoom_camera(cam, st["zoom"], W, H)
+            svg = compose_svg(sh, st, cam, self.project, self.library, None)
+            png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
+            return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
+
+        shots = {s["shot_id"]: s for s in plan["shots"]}
+        tshots = {s["shot_id"]: s for s in tl["shots"]}
+        out = {}
+        jobs = []
+        for e in tl.get("events", []):
+            if e["channel"] in VISUAL_CHANNELS and e.get("index") is not None:
+                jobs.append((e["shot_id"], e["index"], e))
+        for s in plan["shots"]:
+            if s.get("line_action"):
+                ts = tshots[s["shot_id"]]
+                jobs.append((s["shot_id"], -1, {"start_frame": ts["start_frame"], "end_frame": ts["end_frame"], "channel": "pose"}))
+        for sid, idx, e in jobs:
+            sh = shots[sid]
+            a, b = e["start_frame"], max(e["start_frame"] + 1, e["end_frame"])
+            frames = sorted({a, (a + b - 1) // 2, max(a, b - 2)})
+            best = {"visible": False, "changed_ratio": 0.0, "frame": None}
+            for f in frames:
+                st = frame_state(tl, plan, f)
+                if st.get("black"):
+                    continue
+                if idx >= 0:
+                    tl0 = dict(tl, events=[x for x in tl["events"] if not (x["shot_id"] == sid and x.get("index") == idx)])
+                    sh0 = sh
+                else:  # line-level pose: counterfactual = speaker in the rest pose
+                    tl0 = tl
+                    sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
+                st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
+                d = np.abs(raster(sh, st) - raster(sh0, st0))
+                ratio = float(np.mean(d > 12))
+                if ratio > best["changed_ratio"]:
+                    best = {"visible": ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
+            best["channel"] = e["channel"]
+            best["value"] = e.get("value")
+            out[(sid, idx)] = best
+        return out
+
+    def _caption_choice(self, cap_state: dict, sh: dict) -> dict:
+        """(0.3) caption box + backing plate, decided once per caption chunk on the chunk's first frame (so storyboard,
+        preview and full render agree). Candidates come from the project (safe_area.caption_boxes); default = caption_box."""
+        memo = self.state.setdefault("caption_choice", {})
+        ck = f"{sh['shot_id']}:{cap_state['start_frame']}"
+        if ck in memo:
+            return memo[ck]
+        safe = self.safe()
+        caps = self.project.data["captions"]
+        place = caps.get("placement") or {}
+        plate = {"mode": "auto", "threshold": 0.16, "color": "#000000", "opacity": 0.55, "radius": 26, "pad": 18, **(caps.get("plate") or {})}
+        cands = [list(b) for b in (place.get("candidates") or safe.get("caption_boxes") or [safe["caption_box"]])]
+        W, H = self.project.fmt["width"], self.project.fmt["height"]
+        res = {"box": cands[0], "index": 0}
+        if place.get("mode", "auto") == "fixed" and plate["mode"] == "never":
+            memo[ck] = res
+            return res
+        tl, plan = self.state["tl"], self.state["plan"]
+        st0 = frame_state(tl, plan, cap_state["start_frame"])
+        cams = self.state.setdefault("cams", {})
+        if sh["shot_id"] not in cams:
+            cams[sh["shot_id"]] = camera(sh, self.project, self.library)
+        cam = cams[sh["shot_id"]]
+        if st0.get("zoom", 1.0) != 1.0:
+            cam = zoom_camera(cam, st0["zoom"], W, H)
+        svg0 = compose_svg(sh, st0, cam, self.project, self.library, None)
+        heads = list(screen_head_boxes(sh, cam, self.library, W, H).values())
+        sc = busyness(svg0, post_ops(cam, W, H), cands if place.get("mode", "auto") != "fixed" else cands[:1], W, H, heads,
+                      ink_light=caps.get("ink", "light") == "light")
+        idx = 0
+        margin = float(place.get("prefer_margin", 0.12))
+        for i, s in enumerate(sc[1:], 1):
+            if s["score"] < sc[idx]["score"] - margin:
+                idx = i
+        res = {"box": sc[idx]["box"], "index": idx, "scores": sc}
+        chosen = sc[idx]
+        if plate["mode"] == "always" or (plate["mode"] == "auto" and (chosen["busy"] > plate["threshold"] or chosen["lum"] > 0.6)):
+            res["plate"] = plate
+            res["plate_reason"] = "always" if plate["mode"] == "always" else f"busy {chosen['busy']} lum {chosen['lum']}"
+        memo[ck] = res
+        return res
+
     def _jobs(self, frames: list[int]):
         tl, plan = self.state["tl"], self.state["plan"]
         fcache = self.cache / "frames"
@@ -301,16 +413,28 @@ class Production:
             if st.get("zoom", 1.0) != 1.0:
                 cam = zoom_camera(cam, st["zoom"], self.project.fmt["width"], self.project.fmt["height"])
             svg = compose_svg(sh, st, cam, self.project, self.library, used)
-            cap = layout_caption(st["caption"], caps, self.safe()["caption_box"], self.scale) if st["caption"] else None
-            key = sha_json({"svg": sha_bytes(svg), "cap": cap and {k: cap[k] for k in ("ops", "font", "stroke", "stroke_fill")},
-                            "w": self.W, "h": self.H, "r": rid})
+            post = post_ops(cam, self.project.fmt["width"], self.project.fmt["height"])
+            heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])
+            choice = self._caption_choice(st["caption"], sh) if st["caption"] else None
+            cap = layout_caption(st["caption"], caps, choice["box"], self.scale) if st["caption"] else None
+            if cap and choice.get("plate"):
+                pl = choice["plate"]
+                pad = float(pl.get("pad", 18))
+                cap["plate"] = {**{k: pl[k] for k in ("color", "opacity", "radius") if k in pl},
+                                "box": [round((cap["bbox"][0] - pad) * self.scale, 1), round((cap["bbox"][1] - pad) * self.scale, 1),
+                                        round((cap["bbox"][2] + pad) * self.scale, 1), round((cap["bbox"][3] + pad) * self.scale, 1)]}
+            key = sha_json({"svg": sha_bytes(svg), "cap": cap and {k: cap[k] for k in ("ops", "font", "stroke", "stroke_fill", "plate") if k in cap},
+                            "post": post, "w": self.W, "h": self.H, "r": rid})
             png = _frame_png(fcache, key)
             png.parent.mkdir(parents=True, exist_ok=True)
-            jobs[f] = (str(png), svg, cap, self.W, self.H)
-            heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])
+            jobs[f] = (str(png), svg, cap, self.W, self.H, post)
             meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap and cap["bbox"], "heads": heads, "camera": cam,
+                       "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"]),
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
                        "caption": st["caption"] and " ".join(st["caption"]["words"])}
+            if choice:
+                meta[f]["caption_box"] = choice["box"]
+                meta[f]["caption_choice"] = {k: choice[k] for k in ("index", "scores", "plate_reason") if k in choice}
         return jobs, meta
 
     def s_storyboard(self):
@@ -484,6 +608,23 @@ class Production:
             checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"])
             r["result"] = {c["id"]: c["status"] for c in checks}
             r["warnings"] = [f"{c['id']}: {c['status']}" for c in checks if c["status"] != "pass"]
+        with self.tr.step("review", "action_coverage_visible", "counterfactual render per event (with vs without)") as r:
+            from .coverage import apply_visibility, planned_coverage
+            ac = self.state.get("action_coverage") or planned_coverage(self.state["episode"], plan)
+            vis = self._event_visibility()
+            ac = apply_visibility(ac, vis)
+            ac["event_visibility"] = [{"shot_id": k[0], "index": k[1], **v} for k, v in sorted(vis.items())]
+            p_ = self.out("review/action_coverage.json")
+            save_json(p_, ac)
+            r["outputs"] = [p_]
+            r["result"] = {"counts": ac["counts"], "status": ac["status"], "events_checked": len(vis),
+                           "events_not_visible": sum(not v["visible"] for v in vis.values())}
+            r["warnings"] = ac["blocking"]
+            self.state["action_coverage"] = ac
+        checks.append({"id": "action_coverage", "status": ac["status"], "blocking": ac["blocking"][:20], "counts": ac["counts"],
+                       "uncovered_direction_blocks": [u["block"] for u in ac["uncovered_direction_text"]]})
+        checks.append({"id": "events_have_visible_effect", "status": "pass" if all(v["visible"] for v in vis.values()) else "fail",
+                       "not_visible": [f"{k[0]}#{k[1]}" for k, v in vis.items() if not v["visible"]][:20], "checked": len(vis)})
         wmodel = self.project.data["tools"].get("whisper_model", "small")
         lang = self.state["episode"].get("language") or "en"
         with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang, "decoding": dict(WHISPER_DECODING), "cpu_threads": WHISPER_THREADS, "compute_type": WHISPER_COMPUTE_TYPE,

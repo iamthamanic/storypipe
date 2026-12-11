@@ -189,8 +189,14 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
             else:
                 b = ts["end_frame"]
             a, b = max(a, ts["start_frame"]), min(max(b, a + 1), ts["end_frame"])
-            events.append({"shot_id": sh["shot_id"], "channel": ev["channel"], "target": ev.get("target"), "value": ev["value"],
-                           "start_frame": a, "end_frame": b, "anchor": ev["at"]})
+            row = {"shot_id": sh["shot_id"], "channel": ev["channel"], "target": ev.get("target"), "value": ev["value"],
+                   "start_frame": a, "end_frame": b, "anchor": ev["at"]}
+            if ev.get("intensity") is not None:
+                row["intensity"] = ev["intensity"]
+            for k in ("action", "index"):
+                if ev.get(k) is not None:
+                    row[k] = ev[k]
+            events.append(row)
     for e in events:
         if e["channel"] == "cut_to_black" and e["shot_id"] == shots[-1]["shot_id"]:
             black_from = min(black_from, e["start_frame"])
@@ -218,6 +224,59 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
     return tl
 
 
+def _body_state(tl, plan, sh, a, f, center, active) -> dict:
+    """(0.3) pose tween, hand overrides, body motions and talk accent for one actor; empty for v0.2 plans."""
+    out = {}
+    iid = a["instance_id"]
+    d = plan.get("director") or {}
+    tween = int(d.get("pose_tween_frames", 3))
+    pev = sorted([e for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"] and e["channel"] == "pose" and e["target"] == iid
+                  and e["start_frame"] <= f], key=lambda e: (e["start_frame"], e.get("end_frame", 0)))
+    base = a.get("pose") or "neutral"
+    cur, prev, w = base, base, 1.0
+    for e in pev:
+        if f < e["end_frame"]:
+            prev, cur = cur, e["value"] or base
+            w = min(1.0, (f - e["start_frame"] + 1) / (tween + 1)) if tween > 0 else 1.0
+        else:  # ended: blend back to the pose that was active before it
+            if f - e["end_frame"] < tween and cur == base:
+                prev, cur = e["value"] or base, base
+                w = min(1.0, (f - e["end_frame"] + 1) / (tween + 1))
+    if pev or base != "neutral":
+        out["pose"] = {"from": prev, "to": cur, "w": round(w, 4)}
+    hands = {}
+    body = []
+    for e in active:
+        if e.get("target") != iid:
+            continue
+        if e["channel"] == "hand":
+            side, _, shape = str(e["value"]).partition(":")
+            for h in (["left_hand", "right_hand"] if side == "both" else [side + "_hand" if not side.endswith("_hand") else side]):
+                hands[h] = shape
+        elif e["channel"] == "body":
+            body.append({"value": e["value"], "t": f - e["start_frame"], "dur": e["end_frame"] - e["start_frame"],
+                         "intensity": e.get("intensity", 1.0)})
+    if hands:
+        out["hands"] = hands
+    if body:
+        out["body"] = body
+    tm = d.get("talk_motion")
+    if tm and (tm.get("head_deg") or tm.get("bob_px")):
+        step = tl["samples_per_frame"]
+        for ln in tl["lines"]:
+            if ln["speaker"] != iid or ln["shot_id"] != sh["shot_id"] or not (ln["start_sample"] <= center < ln["end_sample"] + step * 6):
+                continue
+            best = 0.0
+            for wd in ln.get("words", []):
+                st = wd["start_sample"] // step
+                if st <= f < st + 6:
+                    k = float(tm.get("emphasis_gain", 2.0)) if (wd.get("text", "").endswith("!") or (wd.get("text", "").isupper() and len(wd.get("text", "")) > 1)) else 1.0
+                    best = max(best, k * (1.0 - (f - st) / 6.0))
+            if best:
+                out["talk"] = round(best, 4)
+    return out
+
+
 def frame_state(tl: dict, plan: dict, f: int) -> dict:
     """Resolve the visual state of frame f (pure function of timeline+plan)."""
     if f >= tl["black_from_frame"]:
@@ -243,7 +302,9 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
         for e in active:
             if e["channel"] == "expression" and e["target"] == a["instance_id"]:
                 eyes = e["value"]
-        actors.append({"instance_id": a["instance_id"], "viseme": vis, "eyes": "blink" if blink and eyes == a["expression"] else eyes})
+        row = {"instance_id": a["instance_id"], "viseme": vis, "eyes": "blink" if blink and eyes == a["expression"] else eyes}
+        row.update(_body_state(tl, plan, sh, a, f, center, active))
+        actors.append(row)
     cap = next((c for c in tl["captions"] if c["start_frame"] <= f < c["end_frame"]), None)
     zoom = 1.0
     for e in active:

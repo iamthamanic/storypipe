@@ -2,7 +2,43 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
-## [0.2.1] - 2026-12-11
+## [0.3.0] - 2026-12-11
+
+Acting release from the EP041 root cause ("569 frames, 0 animation events"): the 0.2.x plan carried acting only as free
+direction text, line poses were substituted with neutral, and frame state/compose ignored pose events. Contract 3.2.
+
+### Added
+- **Part-rig posing** (rigmotion.py): optional rig `skeleton` (pivots, limbs as 3-point polylines, hand groups, hip/neck),
+  named `poses` (limb angles, torso lean, head tilt, root offset, hand glyphs, z-front parts, per-angle overrides), procedural
+  `body` motions (lean_in, jump, bounce, recoil, shake, nod, ...), talk accents. Parent transforms (root -> torso -> head -> attachments)
+  apply to children. Mirror-wrapped views are handled (overlay = W·D·W⁻¹). Pose changes tween over `director.pose_tween_frames` (default 3).
+- **Anchored attachments**: rig `attachments` place an art file on a per-view anchor (part + path + point + offset) inside the parent part,
+  with z front/back/before:<id> or hidden per view; they follow head/body transforms and mirroring. Fixes free-floating earrings generically.
+- Channels `body` and `hand` (left|right|both:<shape>), event `intensity`.
+- **Action Coverage**: `blocks[].actions` (id, text, kind, required, status static|not_implemented + reason), `event.action` and `line.action`.
+  plan stage writes `action_coverage_planned.json`; review renders every visual event counterfactually (frame with vs without the event,
+  low-res raster) and writes `review/action_coverage.json` with states realized_visible / realized_not_visible / substituted / missing /
+  static / not_implemented. QA checks `action_coverage` and `events_have_visible_effect`. Direction text without an action list fails the check.
+  Substituted events (e.g. pose -> neutral) never count as implemented.
+- Report: animation events by channel, action-coverage table, separate quality gates (technically validated / assets resolved /
+  preview renderable / visually checked / audio checked / final approved).
+- Camera: `tilt_deg` (dutch), `vertical` low/high perspective warp with background parallax, group framing `fit: bodies`.
+- Staging solver (margins, overlap, scale-down; corrections recorded in `plan.staging_corrections`); props that cover a head/body go behind.
+- Captions: placement chosen per chunk by a busyness score over candidate boxes; optional backdrop plate (auto/always/never).
+- Delivery: `line.delivery` {style normal|soft|whisper|loud|shout, intensity}. Providers that declare `capabilities()["expressive"]`
+  receive performance/delivery/provider_params; others (Kokoro) are unchanged. Optional post FX (whisperize, drive, gain).
+- `assets manifest-patch --at rigs.<rig>.{skeleton,poses,body_box,attachments}` (validated, logged to library/manifest_patches.jsonl).
+- Review checks bodies_inside_frame, actors_not_overlapping, captions_readable_backdrop.
+- Full SVG path parser (relative commands) for anchors.
+
+### Changed
+- episode_plan contract 3.2 (3.0/3.1 plans remain valid). Library manifest schema: poses list|object, skeleton, hands, body_box, attachments.
+- RENDERER_VERSION frame-r2: frame cache keys change, frames re-render once. Earlier runs stay untouched.
+
+### Not in this release (open)
+- Prop attach/detach/throw channel with hand anchors, gaze/look channel, walk cycles, sit poses, smears/squash as rig features.
+
+
 
 Patch release from the EP041 production stop (see docs/DEVELOPMENT_LOG.md steps 30-33). No contract change (episode_plan stays 3.1).
 
