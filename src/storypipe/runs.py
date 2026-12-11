@@ -75,7 +75,7 @@ def render_report(run: Path, project=None) -> str:
                      f"{v['provider']} / {v.get('provider_voice')} | {v['language']} | {v['approval']} |")
         mv = {x.get("model_version") for x in prov.get("voices", []) if x.get("model_version")}
         L += ["", f"- Voice model versions: {', '.join(sorted(mv)) or '-'}",
-              f"- Aligner: {json.dumps({k: (prov.get('aligner') or {}).get(k) for k in ('word_timing', 'whisper_model_revision', 'visemes')})}",
+              f"- Aligner: {json.dumps({k: (prov.get('aligner') or {}).get(k) for k in ('word_timing', 'whisper_model_revision', 'whisper_cpu_threads', 'whisper_compute_type', 'whisper_decoding', 'word_mapper', 'visemes')})}",
               f"- Renderer: {json.dumps(prov.get('renderer'))}", ""]
     if pf:
         L += ["## Preflight", "", f"- counts {pf.get('counts')} · render_ready {pf.get('render_ready')} · final_ready {pf.get('final_ready')}"]
@@ -225,12 +225,34 @@ CAUSES = {
 }
 
 
+def _alignment_causes(err: dict, failed_steps: list[dict]) -> tuple[list[str], list[str]]:
+    """Tell 'recogniser did not hear the words' apart from 'heard, but tokenised differently' (0.2.0 misdiagnosis)."""
+    from .align import norm, tokens
+    det = err.get("details") or {}
+    for st in failed_steps:
+        det = det or ((st.get("error") or {}).get("details") or {})
+    heard = det.get("recognised") or ""
+    missing = det.get("interpolated") or det.get("unmatched") or []
+    flat = "".join(norm(t) for t in tokens(heard))
+    if missing and heard and all(norm(w) and norm(w) in flat for w in missing):
+        return ([f"tokenisation mismatch: the recogniser heard {missing} but split or joined them differently "
+                 f"(heard: '{heard}'); the audio is fine, the script-to-recognition word mapping failed"],
+                ["storypipe inspect <run> --json (align step result 'recognised')",
+                 "engine defect if the words are plainly present: file a versioned aligner fix (changelog + test); do not rewrite the script"])
+    base = CAUSES["ALIGNMENT_FAILED"]
+    if heard:
+        return ([base[0][0] + f" (heard: '{heard}')"], base[1])
+    return base
+
+
 def diagnose_run(run: Path, project=None) -> dict:
     R = load_run(run)
     ev, end = R["events"], R["end"]
     err = end.get("error") or {}
     code = err.get("code")
     causes, cmds = CAUSES.get(code, ([], []))
+    if code == "ALIGNMENT_FAILED":
+        causes, cmds = _alignment_causes(err, [e for e in R["events"] if e.get("kind") == "step" and e.get("status") == "failed"])
     failed_steps = [e for e in ev if e.get("kind") == "step" and e.get("status") == "failed"]
     subp_fail = [{"tool": e.get("tool"), "returncode": e.get("returncode"), "stderr_tail": e.get("stderr_tail")}
                  for e in ev if e.get("kind") == "subprocess" and e.get("returncode") not in (0, None)]

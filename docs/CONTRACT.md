@@ -40,6 +40,9 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
   `pose` (needs a pose-capable rig or an explicit substitution), `cut_to_black`.
 - **Word tokens** are runs of Unicode letters/digits with inner apostrophes or hyphens (`[^\W_](?:[^\W_]|['’-])*`), so
   "can't" is one token and "¿Quieres" gives "Quieres". For ASCII text this is identical to 0.1.
+  Since 0.2.1 the aligner matches one script token to several recognised words (and the reverse) when their normalised
+  spellings agree: "Wi-Fi" ~ "Wi -Fi", "terms-of-service" ~ "terms of service", "they're" ~ "they are" (English contractions).
+  Such words count as measured and are flagged "group match" in alignment.json. Write dialogue naturally; do not respell for the aligner.
 - **Cameras** are names of presets in the project (`director.cameras`). The modes are world, head, group and prop.
 - **Contract 3.0 limits**: one line per shot. Event anchors may only reference the shot's own line.
 
@@ -81,7 +84,7 @@ Voice rows also report unsupported performances (`compatible`: delivered as neut
 The same plan, project, library, voices and substitutions, with the same engine version+commit and the same model hashes, give the same
 outputs. The run fingerprint, asset hashes, model hashes (Kokoro onnx and voices), aligner identity, renderer versions and output hashes
 are recorded in `provenance.json`.
-Known limits: faster-whisper runs on CPU int8 and Kokoro on onnxruntime. Bit-identical results across different CPUs or library builds are not guaranteed.
+Since 0.2.1 faster-whisper runs on CPU float32 with one thread and temperature 0 (int8 output depended on buffer memory layout); Kokoro runs on onnxruntime. Known limits: Bit-identical results across different CPUs or library builds are not guaranteed.
 Cached takes and alignments are reused by content hash, so a replay on the same machine is exact.
 `storypipe replay <run>` checks this. It re-executes from the run's `inputs/` snapshot with a cold, isolated cache and compares
 the hashes of every take, alignment, the timeline, frame keys and pixels, the mix and the MP4.

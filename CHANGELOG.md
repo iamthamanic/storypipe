@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.2.1] - 2026-12-11
+
+Patch release from the EP041 production stop (see docs/DEVELOPMENT_LOG.md steps 30-33). No contract change (episode_plan stays 3.1).
+
+### Fixed
+- Aligner word mapping: script tokens are matched to groups of 1-3 recognised words (and the reverse) when their normalised
+  spellings agree. Hyphenated compounds ("Wi-Fi" ~ "Wi" "-Fi", "terms-of-service" ~ "terms of service") and English contractions
+  ("they're" ~ "they are", "can't" ~ "cannot", and back) now get measured timing. Matches are flagged per word ("group match with ...")
+  and listed in the line report as group_matched. Genuinely missing words still fail.
+- Deterministic Whisper decoding: temperature 0 only (no temperature fallback), beam 5, one CPU thread, and compute type float32.
+  int8 kernels were measured to return different words/probabilities for identical audio depending on buffer memory layout.
+  Decoding settings, thread count and compute type are recorded in the aligner identity, provenance, the review transcript step and the report.
+- diagnose: ALIGNMENT_FAILED distinguishes "tokenisation mismatch" (words present in the recognised text) from "recogniser did not hear".
+  The line report now lists unmatched words even when the min-ratio check fails.
+- validate is read-only and no longer creates a run directory.
+
+### Compatibility
+- Aligner identity changes (decoding, compute type, mapper version, cache v5): alignments are recomputed once. Earlier runs stay untouched.
+- Alignment is about 2x slower (float32).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

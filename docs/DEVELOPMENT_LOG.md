@@ -41,3 +41,12 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 27 | Dev smoke on a scratch copy of the series found: (a) EP001 failed with LANGUAGE_UNSUPPORTED because the plan says "en" -> the voice's own language tag is used when it matches the requested language, "en" maps to en-us; (b) compare flagged every voice as changed against 0.1 runs -> only fields both runs record are compared; (c) the Spanish whole-mix Whisper check stopped transcribing early (WER 0.567) -> the primary transcript check now runs per line window on the final mix (WER 0.033), the whole-mix WER is kept as info | Found before tagging, fixed in 0.2.0 |
 | 28 | Replay showed alignment/timeline hash differences: faster-whisper with automatic thread count is not deterministic (and once dropped words, the likely cause of the open 0.1 L005 risk). Whisper now runs with cpu_threads=1, recorded in the aligner identity, so 0.1 alignments are recomputed once. Replay is now byte-identical across all checked stages | Reproducibility over cache reuse |
 | 29 | Onboarding smoke: character search listed no expressions for rigs whose first angle is "back"; workorder printed a non-existent --at flag; contact sheets rendered transparency as black and mixed tile sizes. All fixed | Found by the onboarding dry run |
+
+## 0.2.1 (patch release, approved after the EP041 stop)
+
+| # | Step | Why |
+|---|---|---|
+| 30 | EP041 with 0.2.0 stopped in align: L007 "they're" heard as "they are", L015 "Wi-Fi"/"terms-of-service" heard split. Production stopped, no ad-hoc patch, defect reported | Engine bugs found in production become versioned changes |
+| 31 | Group matching in map_words (1-3 script tokens vs 1-3 recognised words, variants include English contraction expansions), flagged per word | Generic fix for every episode, no script rewrites |
+| 32 | 0.2.0 EP001 full-res replay differed in L004/L006 word times. Measured: temperature fallback is a sampling source, and int8 CTranslate2 output depends on the input buffer layout (up to 4 distinct results in 8 calls). Fixed with temperature 0 and float32; recorded in identity/provenance/report | Replay byte identity |
+| 33 | diagnose tokenisation-mismatch rule; read-only validate; 7 new tests (compounds, contractions both ways, no invented matches, decoding params, diagnose wording, validate without run, replay byte identity through the real mapper) | Regression coverage |

@@ -129,6 +129,21 @@ def _production(args, until=None, preview=False):
     return emit(args, res, lambda r: "\n".join(f"{k}: {v}" for k, v in r.items() if v is not None))
 
 
+def cmd_validate(args):
+    """Read-only check of library + plan (+ localization). Creates no run directory (0.2.1); 'produce' still validates first."""
+    from .episode import load_episode
+    p, lib = _library(args)
+    v = lib.validate(p.data["canon"])
+    if v["status"] != "pass":
+        raise StoryPipeError("LIBRARY_INVALID", "library validation failed", stage="validate", details=v["errors"][:50])
+    ep, warns = load_episode(Path(args.episode), p, lib, lang=getattr(args, "lang", None))
+    return emit(args, {"status": "ok", "episode": args.episode, "episode_id": ep["episode_id"], "language": ep.get("language") or "en",
+                       "localized": bool(ep.get("localized_from")), "blocks": len(ep["blocks"]),
+                       "lines": sum(len(b["lines"]) for b in ep["blocks"]), "library": {k: v[k] for k in ("status", "asset_count")},
+                       "warnings": warns + v.get("warnings", [])[:20], "run": None,
+                       "note": "read-only; no run directory is created (use produce/preview for traced runs)"})
+
+
 def cmd_stage(until):
     return lambda args: _production(args, until=until, preview=getattr(args, "preview", False))
 
@@ -487,7 +502,7 @@ def build_parser():
         s.add_argument("--preview", action="store_true", help="half-resolution render")
         s.add_argument("--lang", help="produce this language from the plan's localization layer (default: base language)")
         s.add_argument("--allow-remote", action="store_true", help="explicitly allow remote/paid providers (also needs project voice_policy.allow_remote)")
-        s.set_defaults(fn=cmd_stage(until))
+        s.set_defaults(fn=cmd_validate if name == "validate" else cmd_stage(until))
     c = sub.add_parser("contract", parents=[common], help="production data contract: schemas, capabilities, validation")
     csub = c.add_subparsers(dest="contract_cmd", required=True)
     x = csub.add_parser("schema", parents=[nested]); x.add_argument("name", nargs="?")

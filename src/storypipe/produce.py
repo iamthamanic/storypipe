@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
-from .align import align_line, aligner_identity, transcribe
+from .align import WHISPER_COMPUTE_TYPE, WHISPER_DECODING, WHISPER_THREADS, align_line, aligner_identity, transcribe
 from .audio import loudnorm, measure_loudness, read_mono, write_pcm16
 from .buildinfo import engine_identity
 from .compose import camera, compose_svg, screen_head_boxes, zoom_camera
@@ -486,7 +486,7 @@ class Production:
             r["warnings"] = [f"{c['id']}: {c['status']}" for c in checks if c["status"] != "pass"]
         wmodel = self.project.data["tools"].get("whisper_model", "small")
         lang = self.state["episode"].get("language") or "en"
-        with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang,
+        with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang, "decoding": dict(WHISPER_DECODING), "cpu_threads": WHISPER_THREADS, "compute_type": WHISPER_COMPUTE_TYPE,
                           "mode": "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
             import tempfile
             words = transcribe(self.state["mix"], wmodel, prompt=None, language=lang)

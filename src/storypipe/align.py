@@ -1,6 +1,7 @@
 """Forced word timing + mouth cues.
 
-Word timing: faster-whisper word timestamps on each isolated line WAV, mapped onto script tokens with difflib.
+Word timing: faster-whisper word timestamps on each isolated line WAV (deterministic decoding: temperature 0, one thread),
+mapped onto script tokens with difflib plus group matching for compounds and contractions (Wi-Fi ~ 'Wi' '-Fi', they're ~ 'they are').
 Script words the recogniser missed get boundaries interpolated strictly between neighbouring measured words and are
 flagged. If too few script words are measured the line fails closed (no guessed timing).
 Mouth cues: Rhubarb Lip Sync (phonetic recogniser + dialog text) -> A-H/X shapes. Never amplitude, never random.
@@ -47,6 +48,11 @@ def pcm16k(path: Path) -> np.ndarray:
 
 
 WHISPER_THREADS = 1
+WHISPER_COMPUTE_TYPE = "float32"
+# Deterministic decoding: temperature 0 only. faster-whisper's default temperature fallback (0.2 ... 1.0) samples when
+# compression/logprob thresholds trip, which changed word times between identical runs (0.2.0 EP001 full-res replay).
+WHISPER_DECODING = {"beam_size": 5, "temperature": 0.0, "condition_on_previous_text": False, "vad_filter": False}
+MAPPER_VERSION = "group-match-1"
 
 
 def whisper_model(name: str):
@@ -57,7 +63,9 @@ def whisper_model(name: str):
             raise StoryPipeError("ALIGNER_MISSING", f"faster-whisper not installed (pip install 'storypipe[align]'): {e}", stage="align")
         # cpu_threads=1: with automatic threading, ctranslate2 int8 decoding was measured to change word times and even
         # drop words between identical runs on the same machine (0.2 replay finding); one thread is reproducible.
-        _MODELS[name] = WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=WHISPER_THREADS)
+        # float32 (0.2.1): int8 kernels gave different words/probabilities for the same audio depending on the input buffer's
+        # memory layout (measured: up to 4 distinct outputs in 8 calls); float32 was identical in every trial (about 2x slower).
+        _MODELS[name] = WhisperModel(name, device="cpu", compute_type=WHISPER_COMPUTE_TYPE, cpu_threads=WHISPER_THREADS)
     return _MODELS[name]
 
 
@@ -70,6 +78,7 @@ def aligner_identity(cfg: dict) -> dict:
     name = cfg.get("whisper_model", "small")
     snaps = sorted((Path.home() / ".cache/huggingface/hub" / f"models--Systran--faster-whisper-{name}" / "snapshots").glob("*"))
     return {"word_timing": f"faster-whisper {v('faster-whisper')} model={name}", "whisper_cpu_threads": WHISPER_THREADS,
+            "whisper_decoding": dict(WHISPER_DECODING), "whisper_compute_type": WHISPER_COMPUTE_TYPE, "word_mapper": MAPPER_VERSION,
             "whisper_model_revision": snaps[-1].name if snaps else None, "ctranslate2": v("ctranslate2"),
             "visemes": f"rhubarb {cfg.get('rhubarb_version', '?')}", "rhubarb_path": cfg.get("rhubarb"),
             "rhubarb_sha256": sha_file(Path(cfg["rhubarb"])) if cfg.get("rhubarb") and Path(cfg["rhubarb"]).is_file() else None}
@@ -77,8 +86,8 @@ def aligner_identity(cfg: dict) -> dict:
 
 def transcribe(path: Path, model_name: str, prompt: str | None = None, language: str = "en") -> list[dict]:
     m = whisper_model(model_name)
-    segs, _ = m.transcribe(pcm16k(path), language=(language or "en").lower().split("-")[0], word_timestamps=True, beam_size=5, vad_filter=False,
-                           condition_on_previous_text=False, initial_prompt=prompt)
+    segs, _ = m.transcribe(pcm16k(path), language=(language or "en").lower().split("-")[0], word_timestamps=True,
+                           initial_prompt=prompt, **WHISPER_DECODING)
     out = []
     for s in segs:
         for w in s.words or []:
@@ -134,6 +143,66 @@ def normalize_recognised(recog: list[dict], lang: str = "en") -> list[dict]:
     return out
 
 
+_CONTRACTION_WHOLE = {"can't": "can not", "cannot": "can not", "won't": "will not", "shan't": "shall not", "ain't": "is not",
+                      "let's": "let us", "y'all": "you all", "gonna": "going to", "wanna": "want to", "gotta": "got to"}
+_CONTRACTION_SUFFIX = (("n't", [" not"]), ("'re", [" are"]), ("'ve", [" have"]), ("'ll", [" will"]), ("'m", [" am"]),
+                       ("'d", [" would", " had"]), ("'s", [" is", " has", "s"]))
+
+
+def token_variants(tok: str, lang: str = "en") -> set[str]:
+    """Normalised spellings a single token may stand for: itself (hyphens/apostrophes dropped by norm) and, for English,
+    its expanded contraction ("they're" -> "theyare", "can't" -> "cannot")."""
+    out = {norm(tok)}
+    if not is_english(lang):
+        return out
+    t = tok.lower().replace("’", "'")
+    if t in _CONTRACTION_WHOLE:
+        out.add(norm(_CONTRACTION_WHOLE[t]))
+    for suf, exps in _CONTRACTION_SUFFIX:
+        if t.endswith(suf) and len(t) > len(suf):
+            for e in exps:
+                out.add(norm(t[: -len(suf)] + e))
+    out.discard("")
+    return out
+
+
+def _group_variants(toks: list[str], lang: str) -> set[str]:
+    acc = {""}
+    for t in toks:
+        acc = {a + v for a in acc for v in token_variants(t, lang)}
+        if len(acc) > 64:
+            break
+    return acc
+
+
+def group_match(st: list[str], rw: list[str], lang: str = "en", max_group: int = 3) -> list[tuple[int, int, int, int]]:
+    """Best set of non-crossing matches between script tokens st and recognised words rw, where a group of 1..3 script
+    tokens matches a group of 1..3 recognised words when their concatenated normalised spellings agree
+    (compounds: 'terms-of-service' ~ 'terms' 'of' 'service'; contractions: "they're" ~ 'they' 'are' and back).
+    Returns [(i, a, j, b)] meaning st[i:i+a] ~ rw[j:j+b]; maximises matched script tokens, then prefers 1:1."""
+    from functools import lru_cache
+    n, m = len(st), len(rw)
+
+    @lru_cache(maxsize=None)
+    def best(i, j):
+        if i >= n or j >= m:
+            return (0, 0, ())
+        cands = [best(i + 1, j), best(i, j + 1)]
+        for a in range(1, max_group + 1):
+            if i + a > n:
+                break
+            sv = _group_variants(st[i:i + a], lang)
+            for b in range(1, max_group + 1):
+                if j + b > m:
+                    break
+                if sv & _group_variants(rw[j:j + b], lang):
+                    sc, ones, rest = best(i + a, j + b)
+                    cands.append((sc + a, ones + (a == b == 1), ((i, a, j, b),) + rest))
+        return max(cands, key=lambda c: (c[0], c[1]))
+
+    return list(best(0, 0)[2])
+
+
 def map_words(script_text: str, recog: list[dict], n_samples: int, sr: int, min_ratio: float,
               unmatched: str = "fail", lang: str = "en") -> tuple[list[dict], dict]:
     """unmatched='fail' (default): any script word without a measured time fails the line (no invented times).
@@ -151,17 +220,32 @@ def map_words(script_text: str, recog: list[dict], n_samples: int, sr: int, min_
             timed[blk.a + k] = (r["start"], r["end"])
             if r.get("from_numeral"):
                 split.add(blk.a + k)
+    # Group matching inside non-equal regions: compounds and contractions (Wi-Fi ~ 'Wi' '-Fi', they're ~ 'they are')
+    grouped = {}
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal" or i1 == i2 or j1 == j2:
+            continue
+        for gi, ga, gj, gb in group_match(st[i1:i2], [r["word"] for r in recog[j1:j2]], lang):
+            i0, j0 = i1 + gi, j1 + gj
+            s0, e0 = recog[j0]["start"], recog[j0 + gb - 1]["end"]
+            for k in range(ga):
+                if ga == gb:
+                    timed[i0 + k] = (recog[j0 + k]["start"], recog[j0 + k]["end"])
+                else:
+                    span = (e0 - s0) / ga
+                    timed[i0 + k] = (s0 + k * span, s0 + (k + 1) * span)
+                grouped[i0 + k] = " ".join(r["word"] for r in recog[j0:j0 + gb])
     # Fuzzy fill for replace-opcodes of equal size (e.g. 'fucking' vs 'f***ing')
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op == "replace" and (i2 - i1) == (j2 - j1):
             for k in range(i2 - i1):
-                if difflib.SequenceMatcher(a=a[i1 + k], b=b[j1 + k]).ratio() >= 0.5:
+                if timed[i1 + k] is None and difflib.SequenceMatcher(a=a[i1 + k], b=b[j1 + k]).ratio() >= 0.5:
                     r = recog[j1 + k]
                     timed[i1 + k] = (r["start"], r["end"])
     measured = sum(t is not None for t in timed)
     ratio = measured / max(1, len(st))
     report = {"script_words": len(st), "measured": measured, "ratio": round(ratio, 3),
-              "recognised": " ".join(r["word"] for r in recog)}
+              "recognised": " ".join(r["word"] for r in recog), "unmatched": [st[i] for i, t in enumerate(timed) if t is None]}
     if ratio < min_ratio or measured == 0:
         raise StoryPipeError("ALIGNMENT_FAILED", f"only {measured}/{len(st)} script words measured (min ratio {min_ratio})",
                              stage="align", details=report)
@@ -171,8 +255,9 @@ def map_words(script_text: str, recog: list[dict], n_samples: int, sr: int, min_
     while i < len(st):
         if timed[i] is not None:
             s, e = timed[i]
-            words.append({"text": st[i], "start": s, "end": e, "measured": True,
-                          **({"note": "span of recognised numeral split evenly"} if i in split else {})})
+            note = ({"note": "span of recognised numeral split evenly"} if i in split else
+                    {"note": f"group match with recognised '{grouped[i]}'"} if i in grouped else {})
+            words.append({"text": st[i], "start": s, "end": e, "measured": True, **note})
             i += 1
             continue
         j = i
@@ -196,6 +281,7 @@ def map_words(script_text: str, recog: list[dict], n_samples: int, sr: int, min_
         w["end_sample"] = max(w["start_sample"] + 1, int(round(w["end"] * sr)))
     report["interpolated"] = [w["text"] for w in words if not w["measured"]]
     report["numeral_split"] = [st[i] for i in sorted(split)]
+    report["group_matched"] = {st[i]: grouped[i] for i in sorted(grouped)}
     if report["interpolated"] and unmatched != "interpolate_flagged":
         raise StoryPipeError("ALIGNMENT_FAILED", f"script words without measured timing: {report['interpolated']} "
                              "(policy timing.unmatched_words=fail)", stage="align", details=report)
@@ -226,7 +312,7 @@ def rhubarb(wav: Path, text: str, exe: str, workdir: Path, n_samples: int, sr: i
 def align_line(utt: dict, cfg: dict, cache: Path, min_ratio: float) -> tuple[dict, str]:
     wav = Path(utt["wav"])
     ident = {"wav": utt["wav_sha256"], "text": utt["text"], **aligner_identity(cfg), "min_ratio": min_ratio,
-             "unmatched": cfg.get("unmatched_words", "fail"), "prompt_mode": cfg.get("whisper_prompt", "none"), "v": 4}
+             "unmatched": cfg.get("unmatched_words", "fail"), "prompt_mode": cfg.get("whisper_prompt", "none"), "v": 5}
     lang = utt.get("language") or "en"
     recognizer = "pocketSphinx" if is_english(lang) else "phonetic"
     if not is_english(lang):  # English identity unchanged from 0.1 -> existing caches stay valid
