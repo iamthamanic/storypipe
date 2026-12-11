@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.4] - 2026-12-11
+
+Patch found in production (EP041 r2 / benchmark D). Contract unchanged (3.4).
+
+### Changed
+- **Actor-level visibility check** replaces the 0.4.3 head-box crop: for actor events (expression, look, clip, hand, pose,
+  body, and prop hold:<actor>) the counterfactual counts changed pixels anywhere in the half-resolution frame and divides by
+  the target's on-screen head-box area (threshold 0.5 %). The 0.4.3 static crop missed figures that move (walk) and ignored
+  hand/phone motion (thumb scroll, glasses into the hand) that is clearly visible at full size. The whole-frame check stays;
+  either passing counts. Evidence prints the actor ratio.
+
+### Tests
+- tests/test_v043.py now also checks that an event restating the default stays invisible; 89 total.
+
 ## [0.4.3] - 2026-12-11
 
 Patch found in production (EP041 r2 / benchmarks). Contract unchanged (3.4).
