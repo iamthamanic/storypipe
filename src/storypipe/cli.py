@@ -495,7 +495,7 @@ def build_parser():
     s.add_argument("--target", required=True, help="library-relative destination path"); s.add_argument("--entry", help="JSON manifest patch {at:[...], value:{...}}")
     s = asub.add_parser("import", parents=[nested]); s.add_argument("staged")
     s = asub.add_parser("manifest-patch", parents=[nested], help="(0.3) data-only rig patch: skeleton / poses / body_box")
-    s.add_argument("--at", required=True, help="dotted path, e.g. rigs.katulu.poses"); s.add_argument("--value"); s.add_argument("--value-file")
+    s.add_argument("--at", required=True, help="dotted path, e.g. rigs.<rig>.poses"); s.add_argument("--value"); s.add_argument("--value-file")
     s.add_argument("--note")
     a.set_defaults(fn=cmd_assets)
     for name, until, hlp in (("validate", "validate", "validate episode + library"), ("plan", "plan", "director plan + coverage"),
