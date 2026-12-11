@@ -306,7 +306,7 @@ class Production:
         cams = self.state.setdefault("cams", {})
 
         def raster(sh, st):
-            es, cam = frame_camera(sh, st, self.project, self.library, cams)
+            es, cam = frame_camera(sh, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
             svg = compose_svg(es, st, cam, self.project, self.library, None)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
@@ -321,7 +321,7 @@ class Production:
             k = 0.5
             res = []
             for s_, t_ in ((sh, st), (sh0, st0)):
-                es, cam = frame_camera(s_, t_, self.project, self.library, cams)
+                es, cam = frame_camera(s_, t_, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
                 svg = compose_svg(es, t_, cam, self.project, self.library, None)
                 png = cairosvg.svg2png(bytestring=svg, output_width=int(W * k), output_height=int(H * k))
                 res.append((np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16), es, cam))
@@ -453,7 +453,7 @@ class Production:
         tl, plan = self.state["tl"], self.state["plan"]
         st0 = frame_state(tl, plan, cap_state["start_frame"])
         cams = self.state.setdefault("cams", {})
-        sh, cam = frame_camera(sh, st0, self.project, self.library, cams)
+        sh, cam = frame_camera(sh, st0, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
         svg0 = compose_svg(sh, st0, cam, self.project, self.library, None)
         heads = list(screen_head_boxes(sh, cam, self.library, W, H).values())
         sc = busyness(svg0, post_ops(cam, W, H), cands if place.get("mode", "auto") != "fixed" else cands[:1], W, H, heads,
@@ -486,7 +486,7 @@ class Production:
                 meta[f] = {"black": True}
                 continue
             sh0 = plan["shots"][st["shot_index"]]
-            sh, cam = frame_camera(sh0, st, self.project, self.library, cams)
+            sh, cam = frame_camera(sh0, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
             svg = compose_svg(sh, st, cam, self.project, self.library, used)
             post = post_ops(cam, self.project.fmt["width"], self.project.fmt["height"])
             heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])

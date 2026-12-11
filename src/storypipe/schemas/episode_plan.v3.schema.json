@@ -262,7 +262,7 @@
         },
         "z": {
          "type": "string",
-         "description": "(3.3) override the layout z: front | behind | back"
+         "description": "(3.3) override the layout z: front | behind | back | foreground (0.4.6: drawn over the background foreground layer)"
         },
         "allow_cover": {
          "type": "boolean",
