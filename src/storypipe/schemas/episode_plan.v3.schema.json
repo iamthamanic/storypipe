@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0, 3.1 and 3.2 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.3 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -37,6 +37,14 @@
   "status": {
    "type": "string",
    "description": "free editorial status, e.g. approved_for_production"
+  },
+  "purpose": {
+   "enum": [
+    "episode",
+    "benchmark"
+   ],
+   "default": "episode",
+   "description": "(3.3) benchmark = capability test with excerpted lines: the series first/last-line canon is not enforced (reported as a warning)"
   },
   "source": {
    "type": "object",
@@ -237,6 +245,28 @@
         "instance": {
          "type": "string",
          "description": "(3.3) prop instance id when a block uses the same prop twice (default: id)"
+        },
+        "at": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 2,
+         "maxItems": 2,
+         "description": "(3.3) override the project prop_layout position (actor-local rig px, or screen px when attach=screen)"
+        },
+        "scale": {
+         "type": "number",
+         "exclusiveMinimum": 0,
+         "description": "(3.3) override the project prop_layout scale"
+        },
+        "z": {
+         "type": "string",
+         "description": "(3.3) override the layout z: front | behind | back"
+        },
+        "allow_cover": {
+         "type": "boolean",
+         "description": "(3.3) the prop may cover other actors (furniture in front); skips the automatic move to z back"
         }
        }
       }
@@ -312,6 +342,11 @@
         "action": {
          "type": "string",
          "description": "(3.2) action id realised by this line's pose"
+        },
+        "take": {
+         "type": "integer",
+         "minimum": 0,
+         "description": "(3.3) retake index for providers with takes capability (seeded models): a new take of the same text and direction; 0 = default take"
         }
        }
       }

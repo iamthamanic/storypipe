@@ -2,6 +2,46 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.4.0] - 2026-12-11
+
+Acting/production release requested after EP001 r2 (docs/DEVELOPMENT_LOG.md steps 45-56). Contract 3.3 (optional, backwards compatible).
+
+### Added
+- **Outfits**: one base rig per character with clothing layers. Rig `outfits.<name>.views.<angle>` = `swap` (replace a part's art),
+  `add` (extra layers with parent and z) and `hide`. Chosen per shot (`shot.outfits[role]`), per actor (`actor.outfit`) or per cast
+  (`cast.outfit`); a `costume` name that is an outfit also works. Poses keep driving swapped parts. Missing outfits are reported
+  as coverage `outfit` (`rig:outfit`).
+- **Drawing changes**: pose `parts {part: variant}` swaps part drawings (sit legs); rig `cycles.walk` swaps
+  drawings by walk phase. Assets `character/<rig>[/<angle>]/part/<part>/<variant>`.
+- **Body motions** `walk` (travel + bob, drawing cycle), `weight_shift`, `anticipate`, `squash`, `stretch`, `smear`; pose easing
+  `director.pose_ease` = linear|overshoot; `camera_zoom` `ease_frames`.
+- **Clips**: rig `clips {name: {keys: [{pose, frames}], loop}}` played by the `clip` channel; blends back afterwards.
+- **Prop interaction** (interact.py): `prop` channel verbs hold:<actor>:<anchor> | release | throw[:dx,dy] | drop | place:x,y | hide | show;
+  block props `held_by` and `instance`. Hand anchors follow the posed wrist (+ `skeleton.grip_px`); rig `anchors` add named
+  points (face, head...). State changes tween over `director.prop_tween_frames` (default 3) with no position jumps.
+- **Gaze** channel `look` (actor id | camera | left | right | up | down | away) and `actor.look_at`; moves pupils, eye overlay and
+  mouth by rig `gaze` amounts.
+- **SFX bus**: library `sfx` entries (48 kHz PCM WAV, staged through the same gate, kind `sfx`), channel `sfx`, mixed before
+  loudness normalisation, part of the mix cache key. Action coverage verifies sfx by an audibility check (peak level and
+  masking-aware in-band SNR against the dialogue) instead of a pixel diff; the report prints both numbers.
+- **Several shots per line**: `shot.cuts [{id?, at: anchor, camera, focus?, action?}]`; each cut is its own coverage item
+  (channel `cut`) with a counterfactual render.
+- Plan `purpose: benchmark` for capability tests with excerpted lines (canon first/last lines become a warning).
+- Pose validation rejects unknown pose keys (caught `lean` instead of `torso` in series data).
+- Gaze target `scene_partner` (the speaker, or the focus/nearest other actor).
+- Block props can override the project `prop_layout` (`at`, `scale`, `z`, `allow_cover`).
+- A finished `walk` keeps its travel until the end of the shot (it snapped back before).
+- Retakes: `lines[].take` for providers with the `takes` capability (seeded local models); recorded per utterance.
+- Retired rigs (`status: retired`, `retired_by`) still render for replay, but the plan carries a warning naming the successor.
+- Capabilities list: prop_interaction, outfits, drawing_changes, multi_shot_lines, body_motions, pose_easing.
+
+### Changed
+- Action coverage channels: + prop, look, clip, cut (visual) and sfx (audio); action kind `sound`.
+- Library manifest schema: `outfits`, `parts`, `cycles`, `clips`, `anchors`, `gaze`, `retired_by`, `sfx`.
+
+### Compatibility
+- Plans 3.0-3.2 render as before (no new field is required). Runs made by 0.3.x stay untouched; replay uses their own inputs.
+
 ## [0.3.1] - 2026-12-11
 
 Patch from the BENCH01/EP001 preparation (docs/DEVELOPMENT_LOG.md steps 42-44). No contract change (3.2).

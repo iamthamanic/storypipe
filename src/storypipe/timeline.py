@@ -293,6 +293,11 @@ def _body_state(tl, plan, sh, a, f, center, active) -> dict:
         elif e["channel"] == "body":
             body.append({"value": e["value"], "t": f - e["start_frame"], "dur": e["end_frame"] - e["start_frame"],
                          "intensity": e.get("intensity", 1.0)})
+    for e in tl.get("events", []):  # (0.4) a finished walk keeps its travel until the end of the shot (no snap back)
+        if (e["channel"] == "body" and e.get("value") == "walk" and e.get("target") == iid and e["shot_id"] == sh["shot_id"]
+                and e["end_frame"] <= f):
+            body.append({"value": "walk", "t": e["end_frame"] - e["start_frame"], "dur": e["end_frame"] - e["start_frame"],
+                         "intensity": e.get("intensity", 1.0), "done": True})
     if hands:
         out["hands"] = hands
     gz = gaze_of(sh, a, active)
@@ -322,7 +327,7 @@ GAZE_DIRS = {"left": (-1.0, 0.0), "right": (1.0, 0.0), "up": (0.0, -1.0), "down"
 
 def gaze_of(sh: dict, a: dict, active: list) -> dict | None:
     """(0.4) look/gaze: active 'look' event for the actor, else the actor's planned look_at. Direction in screen terms:
-    another actor id (towards that actor), camera, left/right/up/down, or 'away' (from the shot speaker)."""
+    another actor id (towards that actor), scene_partner, camera, left/right/up/down, or 'away' (from the shot speaker)."""
     tgt = a.get("look_at")
     for e in active:
         if e["channel"] == "look" and e.get("target") == a["instance_id"]:
@@ -333,6 +338,11 @@ def gaze_of(sh: dict, a: dict, active: list) -> dict | None:
         dx, dy = GAZE_DIRS[tgt]
     else:
         other = sh["speaker"] if tgt == "away" else tgt
+        if tgt == "scene_partner":  # the speaker, or (when this actor speaks) the shot focus / nearest other actor
+            others = [x for x in sh["actors"] if x["instance_id"] != a["instance_id"]]
+            pick = [x for x in others if x["instance_id"] in (sh.get("speaker"), sh.get("focus"))] or \
+                sorted(others, key=lambda x: abs(x["x"] - a["x"]))
+            other = pick[0]["instance_id"] if pick else None
         o = next((x for x in sh["actors"] if x["instance_id"] == other), None)
         if o is None or o["instance_id"] == a["instance_id"]:
             return None

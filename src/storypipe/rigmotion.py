@@ -222,6 +222,11 @@ def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | 
             sc *= 1 + 0.06 * en * k; torso -= (f or 0) * 3 * en * k; dy -= 4 * en * k
         elif v == "slump":
             dy += 6 * en * k; torso += (f or 0) * 5 * en * k; head += (f or 1) * 10 * en * k; sc *= 1 - 0.02 * en * k
+        elif v == "walk" and e.get("done"):  # (0.4) finished walk: stay at the arrival point, standing
+            if f:
+                dx += f * 90 * k
+            else:
+                sc *= 1 + 0.12 * k
         elif v == "walk":  # (0.4)
             prog = min(1.0, t / dur)
             if f:
@@ -424,6 +429,9 @@ def facing_of(rig: dict, angle: str, W) -> int:
     return int(f)
 
 
+POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles"}
+
+
 def validate_rig(rig: dict) -> list[str]:
     """Structural checks for skeleton / pose data (no art judgement)."""
     errs = []
@@ -447,6 +455,8 @@ def validate_rig(rig: dict) -> list[str]:
                 continue
             if spec and sk is None:
                 errs.append(f"pose {name} has joint data but the rig has no skeleton")
+            for k in sorted(set(spec) - POSE_KEYS):
+                errs.append(f"pose {name}: unknown key {k} (allowed: {', '.join(sorted(POSE_KEYS))})")
             for part in [spec] + list((spec.get("angles") or {}).values()):
                 for lid, j in (part.get("limbs") or {}).items():
                     if lid not in limbs:

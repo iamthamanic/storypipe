@@ -71,3 +71,20 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 42 | Human rigs (no skeleton) ignored body events: EP001 needs human reactions (recoil, shake). Whole-actor motion transform for non-skeleton rigs; test checks the counterfactual render shows it | Spec: human reactions; no silent events |
 | 43 | import_staged KeyError on an empty manifest patch (hit while importing the earring art). Fixed; test added | Gate must accept art-only files |
 | 44 | contract capabilities not_supported list was stale | Agents read it to plan episodes |
+
+## 0.4.0 (engine release after EP001 r2; made before any r3 production)
+
+| # | Step | Why |
+|---|---|---|
+| 45 | Outfits as layers over one base rig (swap/add/hide per view, cast/actor/shot selection, coverage type outfit) | User decision t19u: one rig per character, clothes on top; generic, no character names in code |
+| 46 | Drawing changes: pose parts + walk cycles | Sitting and walking need different leg drawings, not rotations |
+| 47 | Body motions walk/weight_shift/anticipate/squash/stretch/smear, overshoot easing, eased zoom | Spec acting principles (anticipation, squash/stretch, overshoot) |
+| 48 | Clips (pose key sequences) | Repeated actions (scroll phone, pull lever, applaud, throw, take off glasses) as data |
+| 49 | Prop interaction state machine with anchor-following, tweened hand-offs, parabolic throws | EP001 r2 not_implemented: bottle shove, holding props; EP041 phone/slot/glasses |
+| 50 | Gaze channel | EP001 r2 not_implemented: look between objects |
+| 51 | SFX bus + audibility coverage (the first RMS check rejected an audible ping under dialogue, so it now uses masking-aware in-band SNR) | EP001 r2 not_implemented: ping, applause |
+| 52 | Several shots per line (cuts) with a per-cut counterfactual | Spec: multi-shot lines / match cuts |
+| 53 | Library schema + staging gate accept sfx WAV; patchable rig keys extended | Art and sound are series data, not engine code |
+| 54 | Retired-rig warning | katulu_hd_labcoat retired in favour of katulu_hd + outfit labcoat |
+| 55 | Report evidence prints audibility numbers for sfx | changed_ratio is not defined for sound |
+| 56 | Tests: 77 total (13 new in test_v04); test_v03 walk travel bound widened (walk travels by design) | Regression coverage |

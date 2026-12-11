@@ -76,3 +76,6 @@ A provider whose `capabilities()` returns `"expressive": True` receives, per lin
 identity. Post FX per delivery style can be disabled with acting_profile `delivery_fx: false`.
 Heavy local models (e.g. a separate venv) are best wrapped as a project adapter that talks to a worker subprocess; the adapter
 file lives in the series project or an adapter directory, never in core.
+
+## Takes (0.4)
+An adapter whose `capabilities()` returns `"takes": True` receives `params["take"]` (int > 0) when a plan line sets `take`. It must produce a different, deterministic take (e.g. derive the seed from the voice seed and the take) and include the take in `identity()` so the voice cache separates takes.

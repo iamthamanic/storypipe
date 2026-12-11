@@ -285,3 +285,104 @@ def test_sfx_staging_gate_accepts_wav_only_for_sfx(rig4, tmp_path):
     bad.write_bytes(b"not a wav")
     with pytest.raises(StoryPipeError):
         lib.stage(tmp_path / "staging", bad, "sfx", "sfx/bad.wav", {})
+
+
+def test_retired_rig_warns(rig4):
+    from storypipe.director import make_plan
+    p, lib = _ctx(rig4)
+    lib.patch_manifest(["rigs", "puppet", "status"], "retired", note="test")
+    lib.patch_manifest(["rigs", "puppet", "retired_by"], "puppet+outfit:coat", note="test")
+    p, lib = _ctx(rig4)
+    ep = json.loads((rig4 / "episodes/T01.json").read_text())
+    ep["cast"]["GUEST"].update(rig="puppet")
+    ep["cast"]["GUEST"].pop("character", None)
+    plan = make_plan(ep, p, lib)
+    assert any("is retired" in w and "puppet+outfit:coat" in w for w in plan["coverage"]["warnings"])
+
+
+def test_gaze_scene_partner_resolves_to_other_actor():
+    from storypipe.timeline import gaze_of
+    sh = {"speaker": "a", "focus": "a", "actors": [{"instance_id": "a", "x": 300}, {"instance_id": "b", "x": 800}]}
+    assert gaze_of(sh, {"instance_id": "a", "x": 300, "look_at": "scene_partner"}, [])["dx"] == 1.0
+    assert gaze_of(sh, {"instance_id": "b", "x": 800, "look_at": "scene_partner"}, [])["dx"] == -1.0
+    assert gaze_of({"speaker": "a", "actors": [{"instance_id": "a", "x": 1}]}, {"instance_id": "a", "x": 1, "look_at": "scene_partner"}, []) is None
+
+
+def test_validate_rig_rejects_unknown_pose_keys():
+    from storypipe.rigmotion import validate_rig
+    rig = {"skeleton": {"limbs": {"right_arm": {"hand": "right_hand"}}}, "hands": {"open": "x.svg"},
+           "poses": {"ok": {"torso": 5, "limbs": {"right_arm": {"shoulder": 10}}}, "bad": {"lean": 5}}}
+    errs = validate_rig(rig)
+    assert any("pose bad: unknown key lean" in e for e in errs) and not any("pose ok" in e for e in errs)
+
+
+def test_benchmark_purpose_relaxes_line_canon(rig4):
+    from storypipe.episode import validate_plan_doc
+    p, lib = _ctx(rig4)
+    p.data["canon"]["required_first_lines"] = ["NOT IN THIS PLAN"]
+    ep = json.loads((rig4 / "episodes/T01.json").read_text())
+    ep["schema_version"] = "3.3"
+    errs, _ = validate_plan_doc(ep, p, lib, None)
+    assert any(e.startswith("canon: first lines") for e in errs)
+    ep["purpose"] = "benchmark"
+    errs, warns = validate_plan_doc(ep, p, lib, None)
+    assert not any(e.startswith("canon") for e in errs) and any("purpose=benchmark" in w for w in warns)
+
+
+def test_block_prop_layout_overrides(rig4):
+    from storypipe.director import make_plan
+    p, lib = _ctx(rig4)
+    ep = json.loads((rig4 / "episodes/T01.json").read_text())
+    ep["schema_version"] = "3.3"
+    pid = next(iter(lib.manifest["props"]))
+    ep["blocks"][0]["props"] = [{"id": pid, "at": [10, 20], "scale": 0.3, "z": "behind", "allow_cover": True}]
+    from storypipe.episode import validate_plan_doc
+    assert not validate_plan_doc(ep, p, lib, None)[0]
+    plan = make_plan(ep, p, lib)
+    lay = plan["shots"][0]["props"][0]["layout"]
+    assert lay["at"] == [10, 20] and lay["scale"] == 0.3 and lay["z"] == "behind" and lay["allow_cover"] is True
+
+
+def test_finished_walk_keeps_its_travel():
+    from storypipe.rigmotion import motion
+    run = motion([{"value": "walk", "t": 11, "dur": 12, "intensity": 2}], -1)
+    done = motion([{"value": "walk", "t": 12, "dur": 12, "intensity": 2, "done": True}], -1)
+    assert done["dx"] == -180 and abs(run["dx"] - done["dx"]) < 20 and done.get("walk_phase") is None
+
+
+def test_take_makes_a_new_take_only_for_providers_with_takes(project, no_ml):
+    from test_v02 import produce
+    (project / "adapters").mkdir()
+    (project / "adapters/tone_takes.py").write_text(
+        "import math, struct, wave\n"
+        "from storypipe.voice import VoiceProvider\n"
+        "class ToneT(VoiceProvider):\n"
+        "    name = 'tonet'\n"
+        "    def capabilities(self):\n"
+        "        return {'languages': ['en'], 'speed_control': False, 'performances': ['neutral'], 'takes': True}\n"
+        "    def identity(self, voice, params):\n"
+        "        return {'provider': 'tonet', 'take': params.get('take', 0)}\n"
+        "    def synthesize(self, text, voice, params, out):\n"
+        "        sr = 48000; n = int(sr * (0.2 + 0.05 * len(text.split()))); k = 7 + params.get('take', 0)\n"
+        "        with wave.open(str(out), 'wb') as f:\n"
+        "            f.setnchannels(1); f.setsampwidth(2); f.setframerate(sr)\n"
+        "            f.writeframes(b''.join(struct.pack('<h', int(6000 * math.sin(i / k))) for i in range(n)))\n"
+        "        return {'model': 'tone-t', 'license': 'test', 'provenance': 'adapter', 'cost': {'amount': 0.0, 'currency': 'USD', 'basis': 'local'}}\n")
+    pj = json.loads((project / "storypipe.project.json").read_text())
+    pj["voice_providers"]["tonet"] = {"adapter": "tone_takes:ToneT", "adapter_path": "adapters"}
+    (project / "storypipe.project.json").write_text(json.dumps(pj))
+    v = json.loads((project / "registry/voices/guest.en.json").read_text())
+    v.update(provider="tonet", provider_config={})
+    (project / "registry/voices/guest.en.json").write_text(json.dumps(v))
+    r0 = produce(project)
+    assert r0["status"] == "ok", r0["error"]
+    ep = json.loads((project / "episodes/T01.json").read_text())
+    ep["schema_version"] = "3.3"
+    ln = next(l for b in ep["blocks"] for l in b["lines"] if l["id"] == "L2")
+    ln["take"] = 2
+    (project / "episodes/T01.json").write_text(json.dumps(ep))
+    r1 = produce(project)
+    assert r1["status"] == "ok", r1["error"]
+    u0 = json.loads((Path(r0["run"]) / "utterances.json").read_text())["utterances"]["L2"]
+    u1 = json.loads((Path(r1["run"]) / "utterances.json").read_text())["utterances"]["L2"]
+    assert u0["take"] == 0 and u1["take"] == 2 and u0["wav_sha256"] != u1["wav_sha256"]

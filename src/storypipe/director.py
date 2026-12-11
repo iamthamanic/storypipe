@@ -105,6 +105,10 @@ def make_plan(ep: dict, project, library) -> dict:
     st_cfg = {**STAGING_DEFAULTS, **(d.get("staging") or {})}
     W, H = project.fmt["width"], project.fmt["height"]
     corrections = []
+    for role, c in cast.items():  # retired rigs still render (old plans replay) but are flagged with their successor
+        r = library.manifest.get("rigs", {}).get(c.get("rig"))
+        if r and r.get("status") == "retired":
+            cov.warnings.append(f"cast {role}: rig {c['rig']} is retired" + (f"; use {r['retired_by']}" if r.get("retired_by") else ""))
     for b in ep["blocks"]:
         staged = None
         bg_req = b["background"]["id"]
@@ -174,6 +178,9 @@ def make_plan(ep: dict, project, library) -> dict:
                 if not lay:
                     cov.warnings.append(f"{where}: prop {pid} has no prop_layout; default hand-height placement used")
                     lay = {"attach": "speaker", "at": [235, 300], "scale": 0.6}
+                for k in ("at", "scale", "z", "allow_cover"):  # (0.4) per-block layout overrides
+                    if p.get(k) is not None:
+                        lay[k] = p[k]
                 if p.get("attach"):
                     lay["attach"] = "screen" if p["attach"] == "screen" else p["attach"]
                     if p["attach"] == "screen":

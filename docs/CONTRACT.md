@@ -80,6 +80,24 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 - Rig data (series library manifest): `skeleton`, `poses`, `hands`, `body_box`, `attachments`
   ({name: {art, replaces[], views{angle: {parent, anchor{part, path|at, point, offset}, z, hidden}}}}). Change them with `assets manifest-patch`.
 
+## Contract 3.3 additions (0.4.0; optional, backwards compatible)
+- `cast.<role>.outfit`, `blocks[].actors[].outfit`, `blocks[].shots[].outfits {role: outfit}`: clothing layer over the base rig
+  (precedence shot > actor > cast). Rig data `outfits.<name>.views.<angle> = {swap {part: art}, add [{name, art, parent, z}], hide [part]}`.
+- `blocks[].actors[].look_at`: default gaze target (actor id | camera | left | right | up | down | away). Channel `look` changes it.
+- `blocks[].props[].at / scale / z / allow_cover`: per-block overrides of the project prop_layout.
+- `blocks[].props[].held_by {actor, anchor}`, `instance`: a prop starts in a hand or anchor. Channel `prop` (target = block
+  prop id, value = verb) with verbs hold:<actor>:<anchor>, release, throw[:dx,dy], drop, place:x,y, hide, show.
+- Channels `clip` (rig clip name), `sfx` (library sfx id; `intensity` scales the gain), `look`. Action kind `sound`.
+- `blocks[].shots[].cuts [{id?, at, camera, focus?, action?}]`: extra camera cuts inside one line; `at` uses the event anchors.
+- `lines[].take` (int): retake index. Providers that declare the `takes` capability (seeded models) make a new take of the same text and direction; others ignore it. Recorded per utterance.
+- Top-level `purpose`: episode (default) | benchmark. A benchmark plan excerpts lines, so the series first/last-line canon is reported as a warning instead of an error.
+- `camera_zoom` events: `ease_frames`. Body motions: walk, weight_shift, anticipate, squash, stretch, smear.
+- Rig data: `parts {part: {variant: art | {angle: art}}}` + pose `parts`, `cycles.walk {part, variants}`,
+  `clips {name: {keys [{pose, frames}], loop}}`, `anchors {name: {part, at {angle: [x, y]}}}`, `gaze {pupil_px, pupil_max_r, face_px}`,
+  `skeleton.grip_px`, `status: retired` + `retired_by`.
+- Library `sfx {id: {path, gain_db, license, source, status}}` (48 kHz PCM WAV). Action coverage checks sfx events by
+  audibility (peak >= -40 dBFS and in-band SNR >= -10 dB vs. dialogue) instead of pixels.
+
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,
   mouth_set, voices{lang: voice_id}, approval{status, by, at}, samples, qa, changes[]`. Older versions in `<id>/history/vN.json`.

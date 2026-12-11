@@ -135,6 +135,9 @@ def validate_plan_doc(ep: dict, project=None, library=None, registry=None, check
                 canon = {}
             else:
                 canon = loc_canon
+        if ep.get("purpose") == "benchmark" and canon and (canon.get("required_first_lines") or canon.get("required_last_line")):
+            warns.append("canon: purpose=benchmark, series first/last-line canon not enforced (not an episode)")
+            canon = {}
         req = (canon.get("required_first_lines") if canon else None) or []
         got = [l["text"] for l in lines[: len(req)]]
         if req and got != req:
