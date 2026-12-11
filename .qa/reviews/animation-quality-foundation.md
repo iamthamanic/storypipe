@@ -1,7 +1,7 @@
 # Review Ticket — animation-quality-foundation
 
 - BASE_SHA: `a02ed70ea76fec99ae585b7274380d124e2ce483`
-- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f`
+- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f` (substantive; tip may include docs SHA sync)
 - Date: 2026-12-12
 - Prior independent review: CHANGES_REQUESTED @ `d7024ab`
 - Verdict: **ACCEPT** (after corrections)

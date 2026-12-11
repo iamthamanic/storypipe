@@ -50,7 +50,7 @@ Stabilize StoryPipe 0.5.0 with three production P0 fixes (prop-state crash, targ
 - Review corrections (CHANGES_REQUESTED @ `d7024ab`): strengthened P0 tests, exclusive on-target assignment, animqa integration bugs, real onion/diff diagnostics, construction wiring, model-free rerender seed
 
 ## Composition Gate
-- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f`
+- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f` (substantive; tip may include docs SHA sync)
 - Verdict: CLEAR
 - Proof: `.qa/runs/composition-gate-animation-quality-foundation.md`
 - Event: Prop-Event → Frame-State → Pose → Prop-Placement → Compositing → Visibility → Review
