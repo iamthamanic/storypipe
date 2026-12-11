@@ -292,7 +292,7 @@ class Production:
                 r["warnings"] = [f"duration {secs:.2f}s outside target {lo}-{hi}s"]
         self.state["tl"] = tl
 
-    def _event_visibility(self, threshold: float = 0.004) -> dict:
+    def _event_visibility(self, threshold: float = 0.004, head_threshold: float = 0.004) -> dict:
         """(0.3) For every visual event (and line-level pose) compare the composed frame with and without it at up to three
         sample frames inside its window (low-res raster, no captions). visible = changed-pixel ratio above threshold."""
         import io
@@ -300,6 +300,7 @@ class Production:
         import numpy as np
         from PIL import Image
         from .coverage import VISUAL_CHANNELS
+        FACE_CHANNELS = {"expression", "look"}
         tl, plan = self.state["tl"], self.state["plan"]
         W, H = self.project.fmt["width"], self.project.fmt["height"]
         cams = self.state.setdefault("cams", {})
@@ -309,6 +310,28 @@ class Production:
             svg = compose_svg(es, st, cam, self.project, self.library, None)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
+
+        from .compose import screen_head_boxes
+
+        def head_ratio(sh, st, sh0, st0, target):
+            """(0.4.3) face-level events (expression, look): changed-pixel ratio inside the target's on-screen head box at
+            half resolution; eye and brow changes are too small for the whole-frame low-res raster."""
+            k = 0.5
+            res = []
+            for s_, t_ in ((sh, st), (sh0, st0)):
+                es, cam = frame_camera(s_, t_, self.project, self.library, cams)
+                svg = compose_svg(es, t_, cam, self.project, self.library, None)
+                png = cairosvg.svg2png(bytestring=svg, output_width=int(W * k), output_height=int(H * k))
+                res.append((np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16), es, cam))
+            box = screen_head_boxes(res[0][1], res[0][2], self.library, W, H).get(target)
+            if not box:
+                return 0.0
+            x0, y0 = max(0, int(box[0] * k)), max(0, int(box[1] * k))
+            x1, y1 = min(int(W * k), int(box[2] * k) + 1), min(int(H * k), int(box[3] * k) + 1)
+            if x1 - x0 < 2 or y1 - y0 < 2:
+                return 0.0
+            dd = np.abs(res[0][0][y0:y1, x0:x1] - res[1][0][y0:y1, x0:x1])
+            return float(np.mean(dd > 12))
 
         shots = {s["shot_id"]: s for s in plan["shots"]}
         tshots = {s["shot_id"]: s for s in tl["shots"]}
@@ -350,7 +373,14 @@ class Production:
                 d = np.abs(raster(sh, st) - raster(sh0, st0))
                 ratio = float(np.mean(d > 12))
                 if ratio > best["changed_ratio"]:
-                    best = {"visible": ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
+                    best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
+                if e["channel"] in FACE_CHANNELS and 0 <= idx < CUT_INDEX_BASE and e.get("target"):
+                    hr = head_ratio(sh, st, sh0, st0, e["target"])
+                    if hr > best.get("head_changed_ratio", 0.0):
+                        best["head_changed_ratio"] = round(hr, 5)
+                        if hr > head_threshold:
+                            best["visible"] = True
+                            best["frame"] = f
             best["channel"] = e["channel"]
             best["value"] = e.get("value")
             out[(sid, idx)] = best
