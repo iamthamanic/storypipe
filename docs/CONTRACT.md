@@ -11,8 +11,8 @@ Machine-readable sources:
 
 ## Versioning
 Every document carries `schema_version` as MAJOR.MINOR. The engine rejects majors it does not know. A minor version only
-adds optional fields. episode_plan is major **3**. Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
-project, voices, substitutions and library_manifest are major **1**.
+adds optional fields. episode_plan is major **3** (current minor **3.1**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
+project, voices (legacy), substitutions, library_manifest, **voice** and **character** are major **1**.
 
 ## Three stages
 1. **Authored plan** (episode_plan v3, written by humans or agents). Immutable dialogue, cast, blocking, cameras, props,
@@ -38,14 +38,44 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 ```
 - **Event channels in v0.1**: `expression` (eye overlay swap), `effect` (screen effect asset), `camera_zoom` (0.5 to 3.0),
   `pose` (needs a pose-capable rig or an explicit substitution), `cut_to_black`.
-- **Word tokens** follow the regex `[A-Za-z0-9][A-Za-z0-9'’-]*` over the line text, so "can't" is one token.
+- **Word tokens** are runs of Unicode letters/digits with inner apostrophes or hyphens (`[^\W_](?:[^\W_]|['’-])*`), so
+  "can't" is one token and "¿Quieres" gives "Quieres". For ASCII text this is identical to 0.1.
 - **Cameras** are names of presets in the project (`director.cameras`). The modes are world, head, group and prop.
 - **Contract 3.0 limits**: one line per shot. Event anchors may only reference the shot's own line.
+
+## Contract 3.1 additions (optional fields, backwards compatible)
+```
+"cast": { "<ROLE>": { "rig", "species", "voice_profile": "<voice registry id>", "character": "<character registry id>" } },
+"lines": [ { ..., "tts_text"? } ],
+"localizations": { "<lang>": { "status"?, "title"?, "voices"?: { "<ROLE>": "<voice id>" },
+    "lines": { "<line id>": { "text", "tts_text"?, "captions"?: [ {word_start, word_end, emphasis} ],
+                              "anchor_map"?: { "<source word_index>": <localized word_index> } } } } }
+```
+- `cast.character` binds a role to a registered character. Its rig and species must match the registry entry.
+- `cast.voice_profile` names a **voice registry entry** (`registry/voices/<id>.json`) for the base language. 0.1 used a
+  key in `voices.json`; migrate with `storypipe registry migrate-voices`.
+- Voice resolution for language L: `localizations.L.voices[role]`, otherwise the character's `voices[L]`. In the base
+  language: `cast.voice_profile`. If it differs from the character's bound voice and either is approved: `VOICE_SWAP_BLOCKED`.
+- A localization must cover every line. Word-anchored events need an `anchor_map` entry (an unmapped anchor is an error, never guessed).
+  Captions come from the localization or the automatic chunker.
+- `produce --lang L` derives the plan for L (`localized_from` records base language and plan hash) and recomputes audio,
+  word timing (Whisper with language L), visemes (Rhubarb phonetic recogniser for non-English), captions and timeline.
+- Canon for L comes from project `canon.localized.L`; if it is absent you get a warning.
+
+## Registries (series data, engine schemas)
+- `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,
+  mouth_set, voices{lang: voice_id}, approval{status, by, at}, samples, qa, changes[]`. Older versions in `<id>/history/vN.json`.
+- `registry/voices/<id>.json` (voice.v1): `voice_id, version, provider, provider_voice, model, model_version, language, accent,
+  acting_profile{speed, performance_speed}, capabilities{performances, speed_control}, license, approval, provider_config, sample_texts`.
+- Providers are configured in the project (`voice_providers`) and are pluggable (docs/VOICE_ADAPTERS.md).
 
 ## Preflight statuses
 `approved`: the exact asset exists, its hash is verified, and it is approved. `present`: the exact asset exists but is not approved yet (a draft); it renders, but it blocks final.
 `compatible`: an explicit series substitution maps the item to an existing asset or capability with the same rig and view.
 `missing`: production is blocked. `optional_absent`: an optional feature (for example blink overlays) is skipped.
+`blocked` (voice rows `voice/<ROLE>/<lang>`): the voice cannot speak this language (for example Kokoro and German), its provider
+is blocked by policy, a model is missing, or an approved voice would be swapped. Production is blocked.
+Voice rows also report unsupported performances (`compatible`: delivered as neutral, speed mapping only).
 
 ## Determinism
 The same plan, project, library, voices and substitutions, with the same engine version+commit and the same model hashes, give the same
@@ -53,8 +83,11 @@ outputs. The run fingerprint, asset hashes, model hashes (Kokoro onnx and voices
 are recorded in `provenance.json`.
 Known limits: faster-whisper runs on CPU int8 and Kokoro on onnxruntime. Bit-identical results across different CPUs or library builds are not guaranteed.
 Cached takes and alignments are reused by content hash, so a replay on the same machine is exact.
+`storypipe replay <run>` checks this. It re-executes from the run's `inputs/` snapshot with a cold, isolated cache and compares
+the hashes of every take, alignment, the timeline, frame keys and pixels, the mix and the MP4.
 
 ## Mismatches with katulu-scriptwriter (katulu-authoring-v1)
+Machine-readable copy: `docs/deviations.json`.
 The skill should emit episode_plan v3 directly. Until it does, `storypipe import --format katulu-authoring-v1` converts it with these changes:
 1. The skill keeps two files: episode.json (v2 dialogue) and director_plan.json. v3 is a single file.
 2. `schema_version` is "katulu-authoring-v1" or "2.0-draft"; v3 requires "3.x" and `kind`.
@@ -64,6 +97,6 @@ The skill should emit episode_plan v3 directly. Until it does, `storypipe import
 6. Actor `rig_id/body_view/head_view/position/expression/left_hand/right_hand` map to cast.rig, view and position. A separate head_view and hand poses are not supported and are dropped.
 7. Event edges are compatible. Channel `scale` maps to `camera_zoom`. `content_variant` is unsupported and dropped with a report line. `easing` other than step is not supported.
 8. Captions `{line_id, word_start, word_end, text, emphasis}` map to `captions{word_start, word_end, emphasis}`. The text is always taken from the line.
-9. Per-shot `audio{voice_profile, emotion, stress, pace, sfx}`: the voice is bound through `cast.voice_profile` and the emotion through `line.performance`. stress, pace and sfx are not supported in v0.1.
+9. Per-shot `audio{voice_profile, emotion, stress, pace, sfx}`: the voice is bound through `cast.voice_profile` and the emotion through `line.performance`. stress, pace and sfx are not supported (0.2 still maps performance to speed only).
 10. Multiple `line_ids` per shot are rejected (not supported in 3.0).
 11. v2 `draft_start_s/draft_end_s` and `estimate_seconds` are dropped. Estimated times never reach the engine.

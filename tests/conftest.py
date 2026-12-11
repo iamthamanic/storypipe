@@ -61,25 +61,51 @@ def make_project(root: Path, *, vampire_fangs_in_mouth=2) -> Path:
                 "effects": {"lines": {"path": "fx/lines.svg"}}}
     (lib / "manifest.json").write_text(json.dumps(manifest))
     tone_wav(root / "takes/l1.wav"); tone_wav(root / "takes/l2.wav", 0.5); tone_wav(root / "takes/l3.wav", 1.0)
-    voices = {"schema_version": "1.0", "local_only": True, "providers": {},
-              "profiles": {"HOST": {"provider": "import", "takes": {"L1": "takes/l1.wav", "L2": "takes/l2.wav", "L3": "takes/l3.wav"}, "approval": "candidate"},
-                           "GUEST": {"provider": "import", "takes": {"L2": "takes/l2.wav"}, "approval": "candidate"}}}
-    (root / "voices.json").write_text(json.dumps(voices))
+    reg = root / "registry"
+
+    def voice(vid, provider, lang, takes=None, pv=None):
+        d = {"schema_version": "1.0", "kind": "storypipe.voice", "voice_id": vid, "version": 1, "provider": provider, "provider_voice": pv,
+             "language": lang, "acting_profile": {"speed": 1.0, "performance_speed": {"happy": 1.05}},
+             "capabilities": {"performances": ["neutral", "happy"]}, "license": "fixture", "approval": {"status": "candidate"},
+             "provider_config": {"takes": takes or {}}}
+        w(reg / "voices" / f"{vid}.json", json.dumps(d))
+    takes = {"L1": "takes/l1.wav", "L2": "takes/l2.wav", "L3": "takes/l3.wav", "_sample": "takes/l1.wav"}
+    voice("host.en", "import", "en-GB", takes)
+    voice("guest.en", "import", "en-GB", {"L2": "takes/l2.wav"})
+    voice("host.es", "import", "es-ES", takes)
+    voice("guest.es", "import", "es-ES", {"L2": "takes/l2.wav"})
+    voice("host.de", "kokoro", "de-DE", pv="bm_george")
+    voice("guest.de", "kokoro", "de-DE", pv="bm_lewis")
+    for cid, rig, sp, pre in (("host", "vlad", "vampire", "host"), ("guest", "bob", "human", "guest")):
+        w(reg / "characters" / f"{cid}.json", json.dumps({
+            "schema_version": "1.0", "kind": "storypipe.character", "character_id": cid, "version": 1, "rig": rig, "species": sp,
+            "views": ["front", "back"], "voices": {"en": f"{pre}.en", "es": f"{pre}.es", "de": f"{pre}.de"}, "approval": {"status": "candidate"}}))
     subs = {"schema_version": "1.0", "substitutions": [{"type": "pose", "requested": "wave", "use": "neutral", "reason": "no pose rigs"}]}
     (root / "subs.json").write_text(json.dumps(subs))
     proj = {"schema_version": "1.0", "name": "fixture-series",
-            "paths": {"library": "library", "runs": "runs", "cache": "cache", "voices": "voices.json", "substitutions": "subs.json", "staging": "staging"},
+            "paths": {"library": "library", "runs": "runs", "cache": "cache", "substitutions": "subs.json", "staging": "staging"},
+            "voice_providers": {"kokoro": {"model_path": "models/none.onnx", "voices_path": "models/none.bin"}},
+            "character_requirements": {"views": ["front", "back"], "expressions": ["neutral", "blink"], "visemes": "XABCDEFGH"},
             "captions": {"chunk_words": [2, 5], "standalone_words": ["BOOM"], "emphasis": {"BOOM": "#ffd400"}},
             "timing": {"lead_in_ms": 100, "default_pause_ms": 200, "tail_black_ms": 250},
             "director": {"actor_scale": 2.0, "default_camera": "wide",
                          "cameras": {"wide": {"mode": "world"}, "cu": {"mode": "head", "head_height": 500}, "two": {"mode": "group", "head_height": 300}},
                          "transition_effects": {"punch_in": ["lines"]}, "prop_layout": {"cup": {"attach": "speaker", "at": [230, 300], "scale": 0.5}},
                          "blink": {"interval_frames": 10, "duration_frames": 1}},
-            "canon": {"required_first_lines": ["Hello there."], "required_last_line": "Bye now.", "species_fangs": {"human": 0, "vampire": 2}}}
+            "canon": {"required_first_lines": ["Hello there."], "required_last_line": "Bye now.", "species_fangs": {"human": 0, "vampire": 2},
+                      "localized": {"es": {"required_first_lines": ["Hola a todos."], "required_last_line": "Adiós ya."}}}}
     (root / "storypipe.project.json").write_text(json.dumps(proj))
-    ep = {"schema_version": "3.0", "kind": "storypipe.episode_plan", "episode_id": "T01", "title": "Fixture",
-          "cast": {"HOST": {"rig": "vlad", "species": "vampire", "voice_profile": "HOST"},
-                   "GUEST": {"rig": "bob", "species": "human", "voice_profile": "GUEST"}},
+    ep = {"schema_version": "3.1", "kind": "storypipe.episode_plan", "episode_id": "T01", "title": "Fixture", "language": "en",
+          "cast": {"HOST": {"rig": "vlad", "species": "vampire", "voice_profile": "host.en", "character": "host"},
+                   "GUEST": {"rig": "bob", "species": "human", "voice_profile": "guest.en", "character": "guest"}},
+          "localizations": {
+              "es": {"status": "draft", "lines": {
+                  "L1": {"text": "Hola a todos.", "anchor_map": {"1": 1}},
+                  "L2": {"text": "¡BUM!", "captions": [{"word_start": 0, "word_end": 1, "emphasis": "punch"}]},
+                  "L3": {"text": "Adiós ya."}}},
+              "de": {"status": "draft", "lines": {
+                  "L1": {"text": "Hallo zusammen.", "anchor_map": {"1": 1}},
+                  "L2": {"text": "BUMM!"}, "L3": {"text": "Tschüss jetzt."}}}},
           "blocks": [{"id": "B1", "background": {"id": "room"}, "props": [{"id": "cup"}],
                       "actors": [{"id": "h", "role": "HOST", "view": "front", "position": [0.35, 0.85], "scale": 1, "z": 10},
                                  {"id": "g", "role": "GUEST", "view": "front", "position": [0.7, 0.85], "scale": 1, "z": 11}],
@@ -124,5 +150,5 @@ def fake_align(utt, cfg, cache, min_ratio):
 def no_ml(monkeypatch):
     import storypipe.produce as P
     monkeypatch.setattr(P, "align_line", fake_align)
-    monkeypatch.setattr(P, "transcribe", lambda path, model, prompt=None: [{"word": x} for x in "Hello there. BOOM! Bye now.".split()])
+    monkeypatch.setattr(P, "transcribe", lambda path, model, prompt=None, language="en": [{"word": x} for x in "Hello there. BOOM! Bye now.".split()])
     monkeypatch.setattr(P, "aligner_identity", lambda cfg: {"fake": True})

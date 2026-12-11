@@ -9,9 +9,11 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.0", "the one production input (authored episode/director plan)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.1", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
-    "voices": ("voices.v1.schema.json", "1.0", "speaker voice profiles"),
+    "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
+    "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
+    "character": ("character.v1.schema.json", "1.0", "character registry entry (registry/characters/<id>.json)"),
     "substitutions": ("substitutions.v1.schema.json", "1.0", "explicit coverage substitutions"),
     "library_manifest": ("library_manifest.v1.schema.json", "1.0", "asset library manifest"),
 }
@@ -22,6 +24,13 @@ EVENT_CHANNELS = {
     "pose": "requested body pose; v0.1 rigs support 'neutral' only -> needs an explicit substitution",
     "cut_to_black": "black frames from the anchor (last shot: ends picture)",
 }
+COMMANDS = ["version", "doctor", "contract schema|capabilities|validate", "import", "preflight [--lang]",
+            "assets index|search|show|preview|contact-sheet|validate|stage|import",
+            "validate", "plan", "align", "compile", "preview", "render", "produce [--lang] [--allow-remote]",
+            "inspect <run>", "diagnose <run>", "replay <run>", "compare <runA> <runB>", "rerender <run> --shot X | --stage Y",
+            "trace annotate --run|--plan", "registry migrate-voices",
+            "voice list|show|register|audition|approve|synth", "character search|gaps|workorder|define|samples|check|register|show|list",
+            "review <run>", "log <run>"]
 ANCHOR_EDGES = ["start", "end", "after_pause", "word_start", "word_end"]
 STAGES = ["authored plan (episode_plan v3)", "resolved plan (runs/<ep>/<fp>/plan.json)", "compiled timeline (timeline.json)"]
 
@@ -41,7 +50,16 @@ def capabilities(project=None, library=None) -> dict:
     caps = {
         "engine": {"name": "storypipe", "version": __version__},
         "contract": {k: {"schema_version": v[1], "file": v[0], "purpose": v[2]} for k, v in SCHEMAS.items()},
-        "accepted_majors": {"episode_plan": [3], "project": [1], "voices": [1], "substitutions": [1], "library_manifest": [1]},
+        "accepted_majors": {"episode_plan": [3], "project": [1], "voices": [1], "substitutions": [1], "library_manifest": [1],
+                            "voice": [1], "character": [1]},
+        "localization": {"layer": "episode_plan.localizations.<lang> (3.1): per-line text/tts_text/captions/anchor_map; one plan, many languages",
+                         "recomputed_per_language": ["voice audio", "word timing", "visemes (rhubarb phonetic for non-English)", "captions", "timeline"],
+                         "unmapped_word_anchor": "error", "canon": "project canon.localized.<lang> (warning if absent)"},
+        "registries": {"characters": "registry/characters/<id>.json (character.v1), versioned with history/",
+                       "voices": "registry/voices/<id>.json (voice.v1), approval explicit, approved voices never swapped automatically"},
+        "trace": {"file": "runs/<episode>/<run_id>/trace.jsonl", "ids": ["production_id (stable)", "run_id (unique)", "event_id", "span_id/parent_id", "step_id (stable)"],
+                  "sources": ["engine", "agent"], "redaction": "pattern + secret-named env values, at write time",
+                  "artifacts": ["production_report.md", "production_log.md", "run_manifest.json", "environment.json", "inputs/", "deliver/*_production_bundle.zip"]},
         "stages": STAGES,
         "importers": {"episode-v2": "StoryPipe v4 handoff episodes/*.json (schema_version 2.x-draft)",
                       "katulu-authoring-v1": "katulu-scriptwriter director_plan.json (+ its episode.json)"},
@@ -54,25 +72,27 @@ def capabilities(project=None, library=None) -> dict:
         "prop_attach": ["speaker", "focus", "<actor id>", "screen"],
         "captions": {"chunk_words": [1, 5], "explicit_word_ranges": True, "emphasis": ["normal", "punch"], "auto_chunker": True},
         "timebase": {"sample_rate": 48000, "animation_fps": 12, "delivery_fps": 24, "frames": "half-open integer ranges"},
-        "voice_providers": {"kokoro": "local, free", "import": "recorded takes", "openai": "remote+paid, blocked by --local-only, not implemented"},
-        "preflight_statuses": ["approved", "present", "compatible", "missing", "optional_absent"],
+        "voice_providers": {"kokoro": "builtin, local, free; languages en-us en-gb es fr hi it ja pt zh (no German)",
+                            "import": "builtin, recorded takes",
+                            "plugins": "project voice_providers.<name>.adapter='module:Class' or entry point group 'storypipe.voice_providers'; remote/paid need voice_policy.allow_remote + --allow-remote"},
+        "preflight_statuses": ["approved", "present", "compatible", "missing", "optional_absent", "blocked"],
         "asset_statuses": ["draft", "candidate", "approved"],
         "determinism": "same plan + project + library + voices + engine version + model hashes -> same frames/audio hashes (content-addressed caches)",
-        "not_supported_v0_1": ["pose swaps / limb rigs", "costume overlays", "lip-sync for overlapping speakers", "music/SFX buses",
+        "not_supported": ["pose swaps / limb rigs", "costume overlays", "lip-sync for overlapping speakers", "music/SFX buses",
                                "multiple lines per shot", "eased camera moves"],
-        "commands": ["version", "doctor", "contract schema|capabilities|validate", "import", "preflight", "assets index|search|show|preview|contact-sheet|validate|stage|import",
-                     "validate", "plan", "voice", "align", "compile", "preview", "render", "produce", "review", "log"],
+        "commands": COMMANDS,
     }
     if project is not None:
         d = project.data["director"]
         caps["project"] = {"name": project.data["name"], "root": str(project.root), "cameras": sorted(d["cameras"]),
                            "transitions": {k: v for k, v in d["transition_effects"].items()},
-                           "prop_layouts": sorted(d["prop_layout"]), "voices_file": project.data["paths"].get("voices")}
+                           "prop_layouts": sorted(d["prop_layout"]), "registry": project.data["paths"].get("registry", "registry"),
+                           "voice_providers": sorted(project.data.get("voice_providers", {}))}
     if library is not None:
         m = library.manifest
         caps["library"] = {"rigs": {r: {"species": v.get("species"), "views": sorted(v["angles"]), "poses": v.get("poses", ["neutral"]),
                                         "costumes": v.get("costumes", ["role_default"]),
-                                        "expressions": sorted(next(iter(v["angles"].values())).get("eyes", {}))} for r, v in m.get("rigs", {}).items()},
+                                        "expressions": sorted({e for ang in v["angles"].values() for e in ang.get("eyes", {})})} for r, v in m.get("rigs", {}).items()},
                            "props": sorted(m.get("props", {})), "backgrounds": sorted(m.get("backgrounds", {})), "effects": sorted(m.get("effects", {})),
                            "asset_count": len(library.index)}
     return caps

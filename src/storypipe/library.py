@@ -21,6 +21,13 @@ class Library:
         self.project = project
         self.manifest_path = self.root / "manifest.json"
         self.index_path = self.root / "library_index.json"
+        snap = getattr(project, "snapshot", None)
+        if snap is not None and project is not None and self.root.is_relative_to(project.root):
+            sd = snap / "files" / self.root.relative_to(project.root)
+            if (sd / "manifest.json").is_file():
+                self.manifest_path = sd / "manifest.json"
+                if (sd / "library_index.json").is_file():
+                    self.index_path = sd / "library_index.json"
         self.manifest = load_json(self.manifest_path)
         require_major(self.manifest, SUPPORTED_LIBRARY_MAJORS, "library manifest")
         self._index = None
@@ -158,8 +165,11 @@ class Library:
         from PIL import Image, ImageDraw
         tiles = []
         for aid in ids:
-            info = self.preview(aid, out.parent / "_tiles", width=cell)
-            tiles.append((aid, Image.open(info["preview"]).convert("RGB")))
+            info = self.preview(aid, out.parent / "_tiles" / out.stem, width=cell)
+            im = Image.open(info["preview"]).convert("RGBA")
+            im.thumbnail((cell, cell * 2))
+            bg = Image.new("RGBA", im.size, "#fbf7ef")
+            tiles.append((aid, Image.alpha_composite(bg, im).convert("RGB")))
         rows = (len(tiles) + cols - 1) // cols
         th = max((t.height for _, t in tiles), default=cell) + 30
         sheet = Image.new("RGB", (cols * cell, rows * th + 30), "#efe6d6")
@@ -167,8 +177,9 @@ class Library:
         d.text((8, 8), title, fill="#302c32")
         for i, (aid, t) in enumerate(tiles):
             x, y = (i % cols) * cell, 30 + (i // cols) * th
-            sheet.paste(t, (x, y + 24))
-            d.text((x + 3, y + 4), aid.split("/", 2)[-1][-28:], fill="#302c32")
+            sheet.paste(t, (x + (cell - t.width) // 2, y + 24))
+            lab = aid.split("/", 2)[-1]
+            d.text((x + 3, y + 4), lab if len(lab) <= cell // 6 else "…" + lab[-(cell // 6 - 1):], fill="#302c32")
         out.parent.mkdir(parents=True, exist_ok=True)
         sheet.save(out)
         return out

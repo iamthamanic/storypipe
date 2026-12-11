@@ -44,11 +44,15 @@ def _resolve_run(args, run: str) -> Path:
         return p.resolve()
     proj = _project(args)
     cand = proj.path("runs") / run
-    if cand.is_dir():
+    if cand.is_dir() and (cand / "trace.jsonl").is_file():
         return cand
-    # episode id -> latest run
-    ep_dir = proj.path("runs") / run
-    raise StoryPipeError("UNKNOWN_RUN", f"run not found: {run} (pass a run directory or <episode>/<fingerprint>)")
+    ep, _, which = run.partition("/")
+    ep_dir = proj.path("runs") / ep
+    if which in ("", "latest") and ep_dir.is_dir():
+        runs = sorted((d for d in ep_dir.iterdir() if d.is_dir() and d.name.startswith("R") and (d / "trace.jsonl").is_file()), key=lambda d: d.name)
+        if runs:
+            return runs[-1]
+    raise StoryPipeError("UNKNOWN_RUN", f"run not found: {run} (pass a run directory, <episode>/<run_id> or <episode>/latest)")
 
 
 # ---------------------------------------------------------------- commands
@@ -118,8 +122,9 @@ def cmd_assets(args):
 
 def _production(args, until=None, preview=False):
     from .produce import Production
-    pr = Production(getattr(args, "project", "."), Path(args.episode), local_only=getattr(args, "local_only", True) or True, preview=preview,
-                    argv=["storypipe"] + sys.argv[1:])
+    allow = getattr(args, "allow_remote", False)
+    pr = Production(getattr(args, "project", "."), Path(args.episode), local_only=not allow, preview=preview,
+                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow)
     res = pr.run(until=until)
     return emit(args, res, lambda r: "\n".join(f"{k}: {v}" for k, v in r.items() if v is not None))
 
@@ -179,8 +184,9 @@ def cmd_preflight(args):
     from .preflight import preflight
     from .util import save_json
     p, lib = _library(args)
-    ep, _ = load_episode(Path(args.plan), p, lib)
-    res = preflight(ep, p, lib)
+    ep, warns = load_episode(Path(args.plan), p, lib, lang=args.lang)
+    res = preflight(ep, p, lib, local_only=not args.allow_remote, allow_remote=args.allow_remote)
+    res["plan_warnings"] = warns
     if args.out:
         save_json(Path(args.out), res)
     return emit(args, {"status": "ok" if res["render_ready"] else "fail", **res})
@@ -208,6 +214,237 @@ def cmd_log(args):
     if args.steps:
         payload["steps"] = [e for e in sel if e.get("kind") == "step" and (not args.stage or e["stage"] == args.stage)]
     return emit(args, payload, lambda p: render_markdown(sel))
+
+
+def cmd_inspect(args):
+    from .runs import inspect_run
+    return emit(args, {"status": "ok", **inspect_run(_resolve_run(args, args.run), _try_project(args))})
+
+
+def cmd_diagnose(args):
+    from .runs import diagnose_run
+    return emit(args, {"status": "ok", **diagnose_run(_resolve_run(args, args.run), _try_project(args))})
+
+
+def cmd_compare(args):
+    from .runs import compare_runs
+    return emit(args, {"status": "ok", **compare_runs(_resolve_run(args, args.run_a), _resolve_run(args, args.run_b))})
+
+
+def cmd_replay(args):
+    from .runs import replay
+    res = replay(_resolve_run(args, args.run), args.project, argv=["storypipe"] + sys.argv[1:], keep_cache=args.keep_cache)
+    if res["status"] == "ok" and not res["identical"]:
+        res["status"] = "fail"
+    return emit(args, res)
+
+
+def cmd_rerender(args):
+    from .runs import rerender
+    if not args.shot and not args.stage:
+        raise StoryPipeError("USAGE", "rerender needs --shot and/or --stage")
+    return emit(args, rerender(_resolve_run(args, args.run), args.project, shots=args.shot or [], stages=args.stage or [],
+                               argv=["storypipe"] + sys.argv[1:], current_inputs=args.current_inputs))
+
+
+def cmd_trace(args):
+    from .runs import annotate, annotations_dir
+    data = json.loads(args.data) if args.data else None
+    if args.run:
+        run = _resolve_run(args, args.run)
+        target = annotations_dir(run) / f"{run.name}.jsonl"
+    elif args.plan:
+        from .localize import base_language
+        from .produce import production_id
+        from .util import load_json
+        p = _project(args)
+        ep = load_json(Path(args.plan))
+        pid = production_id(p, ep["episode_id"], args.lang or base_language(ep), args.preview)
+        target = p.opt_path("decisions", "decisions") / f"{pid}.jsonl"
+    else:
+        raise StoryPipeError("USAGE", "trace annotate needs --run or --plan")
+    return emit(args, {"status": "ok", "annotation": annotate(target, args.kind, args.message, args.actor, args.rationale, data),
+                       "note": "agent-supplied; recorded separately from engine-observed events"})
+
+
+def _try_project(args):
+    try:
+        return _project(args)
+    except StoryPipeError:
+        return None
+
+
+def _kv(items):
+    out = {}
+    for it in items or []:
+        k, _, v = it.partition("=")
+        if not v:
+            raise StoryPipeError("USAGE", f"expected key=value, got {it!r}")
+        out[k] = v
+    return out
+
+
+def cmd_registry(args):
+    from .registry import Registry, migrate_voices_v1
+    p = _project(args)
+    reg = Registry(p)
+    res = migrate_voices_v1(p, reg, _kv(args.map))
+    return emit(args, {"status": "ok", **res, "next": "move voice_providers into storypipe.project.json, drop paths.voices, "
+                                                      "and set cast.voice_profile to the new voice ids"})
+
+
+def cmd_voice(args):
+    from .registry import Registry
+    from .voice import VoiceEngine, available_providers, provider_class, voice_checks
+    from .util import save_json, utc_now
+    c = args.voice_cmd
+    if c == "synth":
+        return _production(args, until="voice", preview=args.preview)
+    p = _project(args)
+    reg = Registry(p)
+    if c == "list":
+        rows = [{k: v.get(k) for k in ("voice_id", "version", "provider", "provider_voice", "language", "accent")} | {"approval": v["approval"]["status"]}
+                for v in reg.voices()]
+        return emit(args, {"status": "ok", "voices": rows, "providers": available_providers(p)})
+    if c == "show":
+        v = reg.voice(args.voice_id)
+        users = [ch["character_id"] for ch in reg.characters() if args.voice_id in (ch.get("voices") or {}).values()]
+        probe = None
+        try:
+            cls, origin = provider_class(v["provider"], p)
+            prov = cls(p.data.get("voice_providers", {}).get(v["provider"], {}), p)
+            probe = {**{k: x for k, x in prov.probe().items() if k != "voices"}, "origin": origin, "remote": cls.remote, "paid": cls.paid}
+        except StoryPipeError as e:
+            probe = {"error": e.message}
+        return emit(args, {"status": "ok", "voice": v, "used_by": users, "provider": probe,
+                           "checks": voice_checks(v, args.lang or v["language"], p)})
+    if c == "register":
+        if args.file:
+            from .util import load_json
+            doc = load_json(Path(args.file))
+        else:
+            doc = {"schema_version": "1.0", "kind": "storypipe.voice", "voice_id": args.id, "display_name": args.name or args.id,
+                   "provider": args.provider, "provider_voice": args.provider_voice, "language": args.language, "accent": args.accent,
+                   "acting_profile": {"description": args.description or "", "speed": args.speed,
+                                      "performance_speed": json.loads(args.performance_speed) if args.performance_speed else {}},
+                   "capabilities": {"performances": sorted(set(args.performances or []) | {"neutral"}), "speed_control": args.provider == "kokoro",
+                                    "emotion_control": False},
+                   "license": args.license or "unspecified", "approval": {"status": "candidate"},
+                   "sample_texts": _kv(args.sample_text), "provider_config": json.loads(args.provider_config) if args.provider_config else {}}
+        doc["approval"] = {"status": "candidate", "note": "registered; approval is a separate explicit step"}
+        try:
+            cls, _ = provider_class(doc["provider"], p)
+            prov = cls(p.data.get("voice_providers", {}).get(doc["provider"], {}), p)
+            if hasattr(prov, "model_version"):
+                doc["model_version"] = prov.model_version()
+                doc["model"] = "Kokoro-82M-v1.0-onnx" if doc["provider"] == "kokoro" else doc.get("model")
+        except StoryPipeError:
+            pass
+        checks = voice_checks(doc, doc["language"], p, local_only=not args.allow_remote, allow_remote=args.allow_remote)
+        saved = reg.save("voices", doc, "registered" if not reg.exists("voices", doc["voice_id"]) else "re-registered")
+        return emit(args, {"status": "ok", "voice": saved, "checks": checks})
+    if c == "audition":
+        v = reg.voice(args.voice_id)
+        texts = args.text or [(v.get("sample_texts") or {}).get(v["language"]) or next(iter((v.get("sample_texts") or {}).values()), None)
+                              or "Hello. This is a short audition line for this voice."]
+        out = reg.root / "voices" / v["voice_id"] / "auditions" / f"v{v['version']}"
+        ve = VoiceEngine(p, local_only=not args.allow_remote, allow_remote=args.allow_remote, registry=reg)
+        recs = []
+        for i, t in enumerate(texts, 1):
+            wav = out / f"{i:02d}.wav"
+            rec = ve.render_sample(v, t, wav, lang=args.lang or v["language"])
+            heard = None
+            if not args.no_transcribe:
+                try:
+                    from .align import transcribe
+                    from .review import transcript_check
+                    heard = " ".join(w["word"] for w in transcribe(wav, p.data["tools"].get("whisper_model", "small"), language=args.lang or v["language"]))
+                    tc = transcript_check(t, heard)
+                    rec["transcript"] = {"heard": heard, "wer": tc["wer"], "status": tc["status"]}
+                except StoryPipeError as e:
+                    rec["transcript"] = {"error": e.message}
+            recs.append({"text": t, **rec, "wav": str(wav.relative_to(p.root))})
+        doc = {"schema_version": "1.0", "voice_id": v["voice_id"], "voice_version": v["version"], "utc": utc_now(), "takes": recs,
+               "note": "Audition = technical check (synthesis + intelligibility). Approval is a separate human decision."}
+        save_json(out / "audition.json", doc)
+        return emit(args, {"status": "ok", **doc, "audition": str(out / "audition.json")})
+    if c == "approve":
+        return emit(args, {"status": "ok", "voice": reg.approve_voice(args.voice_id, args.by, args.note or "")})
+    raise StoryPipeError("USAGE", c)
+
+
+def cmd_character(args):
+    from .registry import Registry, character_check, character_gaps, character_samples, workorder
+    from .util import save_json
+    p, lib = _library(args)
+    reg = Registry(p)
+    c = args.character_cmd
+    if c == "list":
+        return emit(args, {"status": "ok", "characters": [{k: ch.get(k) for k in ("character_id", "version", "display_name", "rig", "species", "voices")}
+                                                          | {"approval": ch["approval"]["status"]} for ch in reg.characters()]})
+    if c == "show":
+        ch = reg.character(args.character_id)
+        return emit(args, {"status": "ok", "character": ch, "history": sorted(str(x.name) for x in (reg.root / "characters" / ch["character_id"] / "history").glob("*.json"))})
+    if c == "search":
+        q = " ".join(args.query or []).lower()
+        chars = [ch for ch in reg.characters() if q in json.dumps(ch).lower()]
+        rigs = []
+        for rid, rg in lib.manifest.get("rigs", {}).items():
+            hay = f"{rid} {rg.get('species')} {rg.get('description', '')}".lower()
+            if all(t in hay for t in q.split()):
+                rigs.append({"rig": rid, "species": rg.get("species"), "views": sorted(rg["angles"]),
+                             "expressions": sorted({e for ang in rg["angles"].values() for e in ang.get("eyes", {})}), "status": rg.get("status", "draft"),
+                             "registered_as": [ch["character_id"] for ch in reg.characters() if ch["rig"] == rid]})
+        return emit(args, {"status": "ok", "characters": [{"character_id": ch["character_id"], "rig": ch["rig"], "version": ch["version"]} for ch in chars],
+                           "rigs": rigs})
+    if c in ("gaps", "workorder"):
+        ch = reg.character(args.character_id) if reg.exists("characters", args.character_id) else             {"character_id": args.character_id, "rig": args.rig or args.character_id, "version": 0}
+        g = character_gaps(ch, p, lib)
+        if c == "gaps":
+            return emit(args, {"status": "ok", **g})
+        wo = workorder(ch, g, p, lib)
+        out = reg.root / "workorders" / f"{ch['character_id']}_v{ch.get('version', 0)}.json"
+        save_json(out, wo)
+        return emit(args, {"status": "ok", "workorder": str(out), **wo})
+    if c == "define":
+        rig = lib.rig(args.rig) if args.rig else None
+        doc = {"character_id": args.character_id, "display_name": args.name, "description": args.description, "rig": args.rig,
+               "species": args.species or (rig or {}).get("species"), "views": args.views, "expressions": args.expressions,
+               "poses": args.poses, "costumes": args.costumes, "notes": args.notes}
+        if args.voice:
+            prev = reg.character(args.character_id).get("voices", {}) if reg.exists("characters", args.character_id) else {}
+            doc["voices"] = {**prev, **_kv(args.voice)}
+        if not reg.exists("characters", args.character_id):
+            for k in ("rig", "species"):
+                if not doc.get(k):
+                    raise StoryPipeError("USAGE", f"new character needs --{k}")
+            doc.setdefault("voices", doc.get("voices") or {})
+        saved = reg.define_character(doc, args.allow_voice_change, args.reason or "")
+        return emit(args, {"status": "ok", "character": saved})
+    if c == "samples":
+        ch = reg.character(args.character_id)
+        res = character_samples(ch, reg, p, lib, local_only=not args.allow_remote, allow_remote=args.allow_remote)
+        ch["samples"] = {**res["sheets"], "voice": res["voices"], "dir": res["dir"], "for_version": ch["version"]}
+        ch["mouth_set"] = {v: [m for m in p.data["character_requirements"]["visemes"] if lib.has(f"character/{ch['rig']}/{v}/mouth/{m}")]
+                           for v in (ch.get("views") or p.data["character_requirements"]["views"]) if v != "back"}
+        saved = reg.save("characters", ch, f"samples generated for v{ch['version']}")
+        return emit(args, {"status": "ok", **res, "character_version": saved["version"]})
+    if c == "check":
+        return emit(args, character_check(reg.character(args.character_id), reg, p, lib))
+    if c == "register":
+        ch = reg.character(args.character_id)
+        chk = character_check(ch, reg, p, lib)
+        if chk["status"] != "pass":
+            raise StoryPipeError("CHARACTER_CHECK_FAILED", f"{args.character_id} fails check", details=chk["errors"])
+        ch["qa"] = {"status": "pass", "checked_version": ch["version"], "warnings": chk["warnings"]}
+        if args.approve:
+            saved = reg.save("characters", ch, "registered (check passed)")
+            saved = reg.approve_character(args.character_id, args.by, args.note or "")
+        else:
+            ch["approval"] = {"status": "candidate", "note": "registered; check passed; not approved"}
+            saved = reg.save("characters", ch, "registered as candidate (check passed)")
+        return emit(args, {"status": "ok", "character": saved, "check": chk})
+    raise StoryPipeError("USAGE", c)
 
 
 def build_parser():
@@ -241,13 +478,15 @@ def build_parser():
     s = asub.add_parser("import", parents=[nested]); s.add_argument("staged")
     a.set_defaults(fn=cmd_assets)
     for name, until, hlp in (("validate", "validate", "validate episode + library"), ("plan", "plan", "director plan + coverage"),
-                             ("voice", "voice", "synthesize/reuse line audio"), ("align", "align", "word timing + mouth cues"),
+                             ("align", "align", "word timing + mouth cues"),
                              ("compile", "compile", "compile timeline"), ("preview", "storyboard", "storyboard preview (mid frame per shot)"),
                              ("render", "verify", "render + mix + encode + verify (no review)"), ("produce", None, "full production")):
         s = sub.add_parser(name, parents=[common], help=hlp)
         s.add_argument("episode")
         s.add_argument("--local-only", action="store_true", default=True, help="block remote/paid providers (default and enforced)")
         s.add_argument("--preview", action="store_true", help="half-resolution render")
+        s.add_argument("--lang", help="produce this language from the plan's localization layer (default: base language)")
+        s.add_argument("--allow-remote", action="store_true", help="explicitly allow remote/paid providers (also needs project voice_policy.allow_remote)")
         s.set_defaults(fn=cmd_stage(until))
     c = sub.add_parser("contract", parents=[common], help="production data contract: schemas, capabilities, validation")
     csub = c.add_subparsers(dest="contract_cmd", required=True)
@@ -260,7 +499,61 @@ def build_parser():
     x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1"); x.add_argument("--out", "-o", required=True)
     x.set_defaults(fn=cmd_import)
     x = sub.add_parser("preflight", parents=[common], help="per-asset readiness: approved|present|compatible|missing")
-    x.add_argument("plan"); x.add_argument("--out"); x.set_defaults(fn=cmd_preflight)
+    x.add_argument("plan"); x.add_argument("--out"); x.add_argument("--lang"); x.add_argument("--allow-remote", action="store_true")
+    x.set_defaults(fn=cmd_preflight)
+    for nm, fn, hlp in (("inspect", cmd_inspect, "summary of a run (ids, lineage, stages, versions, outputs)"),
+                        ("diagnose", cmd_diagnose, "rule-based diagnosis of a (failed) run")):
+        s = sub.add_parser(nm, parents=[common], help=hlp); s.add_argument("run"); s.set_defaults(fn=fn)
+    s = sub.add_parser("compare", parents=[common], help="diff two runs (versions, voices, assets, timing, frames, outputs)")
+    s.add_argument("run_a"); s.add_argument("run_b"); s.set_defaults(fn=cmd_compare)
+    s = sub.add_parser("replay", parents=[common], help="re-execute a run from its input snapshot with a cold cache and verify output hashes")
+    s.add_argument("run"); s.add_argument("--keep-cache", action="store_true"); s.set_defaults(fn=cmd_replay)
+    s = sub.add_parser("rerender", parents=[common], help="new run (lineage) re-rendering selected shots/stages; everything else from cache")
+    s.add_argument("run"); s.add_argument("--shot", action="append"); s.add_argument("--stage", action="append", choices=["voice", "align", "render", "mix", "encode"])
+    s.add_argument("--current-inputs", action="store_true", help="use current project files instead of the parent's input snapshot")
+    s.set_defaults(fn=cmd_rerender)
+    t = sub.add_parser("trace", parents=[common], help="agent annotations (recorded as agent-supplied)")
+    tsub = t.add_subparsers(dest="trace_cmd", required=True)
+    x = tsub.add_parser("annotate", parents=[nested]); g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("--run"); g.add_argument("--plan"); x.add_argument("--lang"); x.add_argument("--preview", action="store_true")
+    x.add_argument("--kind", default="note", choices=["decision", "note", "change", "review", "issue"]); x.add_argument("--message", "-m", required=True)
+    x.add_argument("--actor", default="agent"); x.add_argument("--rationale"); x.add_argument("--data", help="JSON")
+    t.set_defaults(fn=cmd_trace)
+    g = sub.add_parser("registry", parents=[common], help="registry maintenance")
+    gsub = g.add_subparsers(dest="registry_cmd", required=True)
+    x = gsub.add_parser("migrate-voices", parents=[nested]); x.add_argument("--map", action="append", help="ROLE=voice_id")
+    g.set_defaults(fn=cmd_registry)
+    v = sub.add_parser("voice", parents=[common], help="voice registry: list|show|audition|register|approve")
+    vsub = v.add_subparsers(dest="voice_cmd", required=True)
+    vsub.add_parser("list", parents=[nested])
+    x = vsub.add_parser("show", parents=[nested]); x.add_argument("voice_id"); x.add_argument("--lang")
+    x = vsub.add_parser("register", parents=[nested]); x.add_argument("--file"); x.add_argument("--id"); x.add_argument("--name")
+    x.add_argument("--provider"); x.add_argument("--provider-voice"); x.add_argument("--language"); x.add_argument("--accent")
+    x.add_argument("--description"); x.add_argument("--speed", type=float, default=1.0); x.add_argument("--performance-speed", help="JSON map")
+    x.add_argument("--performances", nargs="*"); x.add_argument("--license"); x.add_argument("--sample-text", action="append", help="lang=text")
+    x.add_argument("--provider-config", help="JSON (e.g. import takes)"); x.add_argument("--allow-remote", action="store_true")
+    x = vsub.add_parser("audition", parents=[nested]); x.add_argument("voice_id"); x.add_argument("--text", action="append"); x.add_argument("--lang")
+    x.add_argument("--no-transcribe", action="store_true"); x.add_argument("--allow-remote", action="store_true")
+    x = vsub.add_parser("approve", parents=[nested]); x.add_argument("voice_id"); x.add_argument("--by", required=True); x.add_argument("--note")
+    x = vsub.add_parser("synth", parents=[nested], help="production stages up to voice for an episode (0.1 'storypipe voice <episode>')")
+    x.add_argument("episode"); x.add_argument("--lang"); x.add_argument("--preview", action="store_true"); x.add_argument("--allow-remote", action="store_true")
+    v.set_defaults(fn=cmd_voice)
+    ch = sub.add_parser("character", parents=[common], help="character registry + onboarding")
+    chs = ch.add_subparsers(dest="character_cmd", required=True)
+    x = chs.add_parser("search", parents=[nested]); x.add_argument("query", nargs="*")
+    for nm in ("gaps", "workorder"):
+        x = chs.add_parser(nm, parents=[nested]); x.add_argument("character_id"); x.add_argument("--rig", help="for an unregistered rig")
+    x = chs.add_parser("define", parents=[nested]); x.add_argument("character_id"); x.add_argument("--name"); x.add_argument("--description")
+    x.add_argument("--rig"); x.add_argument("--species"); x.add_argument("--voice", action="append", help="lang=voice_id")
+    x.add_argument("--views", nargs="*"); x.add_argument("--expressions", nargs="*"); x.add_argument("--poses", nargs="*"); x.add_argument("--costumes", nargs="*")
+    x.add_argument("--notes"); x.add_argument("--allow-voice-change", action="store_true"); x.add_argument("--reason")
+    x = chs.add_parser("samples", parents=[nested]); x.add_argument("character_id"); x.add_argument("--allow-remote", action="store_true")
+    for nm in ("check", "show"):
+        x = chs.add_parser(nm, parents=[nested]); x.add_argument("character_id")
+    x = chs.add_parser("register", parents=[nested]); x.add_argument("character_id"); x.add_argument("--approve", action="store_true")
+    x.add_argument("--by"); x.add_argument("--note")
+    chs.add_parser("list", parents=[nested])
+    ch.set_defaults(fn=cmd_character)
     s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
     s = sub.add_parser("log", parents=[common], help="execution log of a run"); s.add_argument("run")
     s.add_argument("--steps", action="store_true", help="include every step event"); s.add_argument("--stage")
@@ -270,8 +563,14 @@ def build_parser():
     return ap
 
 
+VOICE_SUBCOMMANDS = {"list", "show", "register", "audition", "approve", "synth", "-h", "--help"}
+
+
 def main(argv=None):
     ap = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) >= 2 and argv[0] == "voice" and argv[1] not in VOICE_SUBCOMMANDS and not argv[1].startswith("-"):
+        argv.insert(1, "synth")  # 0.1 compatibility: 'storypipe voice <episode>'
     args = ap.parse_args(argv)
     try:
         return args.fn(args)

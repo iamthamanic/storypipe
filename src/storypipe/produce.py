@@ -1,12 +1,21 @@
-"""Production orchestrator. Every stage/step runs inside Tracer.step -> <run>/trace.jsonl -> production_log.md.
+"""Production orchestrator. Every stage runs inside a Tracer span, every step inside Tracer.step -> <run>/trace.jsonl.
+
+Runs are immutable: each execution gets a fresh run directory runs/<episode>/<run_id>/ (never reused or overwritten).
+production_id is stable across reruns of the same episode production (project + episode + language + preview).
+Each run snapshots its inputs (inputs/), records its environment (environment.json), and ends with
+production_report.md, run_manifest.json (hash of every file) and a Production ZIP (deliver/*_production_bundle.zip).
 
 Stages (in order): validate, plan, voice, align, compile, storyboard, render, mix, encode, verify, deliver, review,
 provenance. 'until' stops after a stage (used by plan/voice/align/compile/preview commands).
 """
 from __future__ import annotations
 
+import os
+import secrets
 import shutil
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -24,23 +33,45 @@ from .project import PROJECT_FILE, Project
 from .render import encode, layout_caption, render_frames, renderer_identity, verify_mp4
 from .review import geometric_checks, key_frames, storyboard, transcript_check
 from .timeline import compile_timeline, frame_state
-from .trace import Tracer, render_markdown
+from .registry import Registry, resolve_role_voice
+from .trace import Tracer, _usage, render_markdown
 from .util import file_record, load_json, save_json, sha_bytes, sha_file, sha_json, utc_now
-from .voice import VoiceStage
+from .voice import VoiceEngine
 
 STAGES = ["validate", "plan", "voice", "align", "compile", "storyboard", "render", "mix", "encode", "verify", "deliver",
           "review", "provenance"]
 
 
-def run_fingerprint(project: Project, ep_path: Path, library: Library) -> tuple[str, dict]:
+def registry_files(project: Project) -> list[Path]:
+    reg = project.opt_path("registry", "registry")
+    out = []
+    for kind in ("characters", "voices"):
+        d = project.snap_dir(reg / kind)
+        if d.is_dir():
+            out += sorted(d.glob("*.json"))
+    return out
+
+
+def run_fingerprint(project: Project, ep_path: Path, library: Library, lang: str | None = None) -> tuple[str, dict]:
     p = project.data["paths"]
-    inputs = {"episode": sha_file(ep_path), "project": sha_file(project.root / PROJECT_FILE),
+    regf = registry_files(project)
+    inputs = {"episode": sha_file(ep_path), "project": sha_file(project.file(PROJECT_FILE)),
               "library_manifest": sha_file(library.manifest_path),
               "library_index": sha_file(library.index_path) if library.index_path.is_file() else None,
-              "voices": sha_file(project.file(p["voices"])) if p.get("voices") else None,
-              "substitutions": sha_file(project.file(p["substitutions"])) if p.get("substitutions") else None}
+              "registry": sha_json({f.parent.name + "/" + f.name: sha_file(f) for f in regf}) if regf else None,
+              "substitutions": sha_file(project.file(p["substitutions"])) if p.get("substitutions") else None,
+              "language": lang}
     eng = engine_identity()
     return sha_json({"inputs": inputs, "engine": [eng["version"], eng["git_commit"]]})[:16], inputs
+
+
+def production_id(project: Project, ep_id: str, lang: str, preview: bool) -> str:
+    h = sha_json([project.data["name"], ep_id, lang, bool(preview)])[:8]
+    return f"{ep_id}.{lang}{'.preview' if preview else ''}.{h}"
+
+
+def new_run_id() -> str:
+    return "R" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 
 
 def _frame_png(cache: Path, key: str) -> Path:
@@ -48,20 +79,32 @@ def _frame_png(cache: Path, key: str) -> Path:
 
 
 class Production:
-    def __init__(self, project_root, episode: Path, local_only=True, preview=False, argv=None):
-        self.project = Project.load(project_root)
+    def __init__(self, project_root, episode: Path, local_only=True, preview=False, argv=None, lang: str | None = None,
+                 allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None):
+        self.project = Project.load(project_root, snapshot=snapshot)
         self.ep_path = Path(episode).resolve()
         self.library = Library(self.project.path("library"), self.project)
         self.local_only = local_only
+        self.allow_remote = allow_remote and not local_only
         self.preview = preview
-        self.fp, self.input_hashes = run_fingerprint(self.project, self.ep_path, self.library)
         ep_raw = load_json(self.ep_path)
         self.ep_id = ep_raw.get("episode_id", self.ep_path.stem)
-        self.run_dir = self.project.path("runs") / self.ep_id / (self.fp + ("-preview" if preview else ""))
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        self.tr = Tracer(self.run_dir / "trace.jsonl", run_id=f"{self.ep_id}/{self.run_dir.name}", root=self.project.root)
-        self.argv = argv or ["storypipe"] + sys.argv[1:]
-        self.cache = self.project.path("cache")
+        from .localize import base_language
+        self.base_lang = base_language(ep_raw)
+        self.lang = lang or self.base_lang
+        self.fp, self.input_hashes = run_fingerprint(self.project, self.ep_path, self.library, self.lang)
+        self.production_id = production_id(self.project, self.ep_id, self.lang, preview)
+        self.run_id = new_run_id()
+        self.run_dir = self.project.path("runs") / self.ep_id / self.run_id
+        self.run_dir.mkdir(parents=True, exist_ok=False)  # immutable runs: never reuse a directory
+        self.tr = Tracer(self.run_dir / "trace.jsonl", run_id=self.run_id, root=self.project.root, production_id=self.production_id)
+        from .redact import redact
+        self.argv = redact(list(argv or ["storypipe"] + sys.argv[1:]))
+        self.cache = Path(cache_override) if cache_override else self.project.path("cache")
+        self.force_shots = set(force_shots or ())
+        self.force_stages = set(force_stages or ())
+        self.lineage = lineage
+        self.registry = Registry(self.project)
         fm = self.project.fmt
         self.W = fm["preview_width"] if preview else fm["width"]
         self.H = int(round(fm["height"] * self.W / fm["width"]))
@@ -86,9 +129,11 @@ class Production:
             if v["status"] != "pass":
                 raise StoryPipeError("LIBRARY_INVALID", "library validation failed", stage="validate", details=v["errors"][:50])
         with self.tr.step("validate", "episode", load_episode, inputs={"episode": file_record(self.ep_path, self.project.root)}) as r:
-            ep, warns = load_episode(self.ep_path, self.project, self.library)
+            ep, warns = load_episode(self.ep_path, self.project, self.library, lang=self.lang)
             r["warnings"] = warns
-            r["result"] = {"episode_id": ep["episode_id"], "blocks": len(ep["blocks"]), "lines": sum(len(b["lines"]) for b in ep["blocks"])}
+            r["params"] = {"language": self.lang, "base_language": self.base_lang}
+            r["result"] = {"episode_id": ep["episode_id"], "language": ep.get("language") or "en", "localized": bool(ep.get("localized_from")),
+                           "blocks": len(ep["blocks"]), "lines": sum(len(b["lines"]) for b in ep["blocks"])}
         self.state["episode"] = ep
 
     def s_plan(self):
@@ -110,13 +155,23 @@ class Production:
                                      stage="plan", details=cov["missing"])
             if any(s["type"] == "substitution" for s in cov["substitutions_used"]):
                 r["reason"] = "fallback"
+            for s_ in cov["substitutions_used"]:
+                self.tr.emit(kind="fallback", what=f"{s_['type']}:{s_['requested']}", used=s_.get("use"), reason=s_.get("reason"),
+                             explicit=True, source_of_rule="series substitutions file")
         with self.tr.step("plan", "preflight", "storypipe.preflight.preflight") as r:
             from .preflight import preflight
-            pf = preflight(ep, self.project, self.library)
+            pf = preflight(ep, self.project, self.library, self.local_only, self.allow_remote)
             p = self.out("preflight.json")
             save_json(p, pf)
             r["outputs"] = [p]
             r["result"] = {"counts": pf["counts"], "render_ready": pf["render_ready"], "final_ready": pf["final_ready"]}
+            for row in pf["items"]:
+                if row["kind"] == "voice":
+                    self.tr.qa(f"preflight.{row['requirement']}", row["status"], reason=row.get("reason"), voice_id=row.get("voice_id"))
+            if not pf["render_ready"]:
+                r["status"] = "failed"
+                raise StoryPipeError("PREFLIGHT_BLOCKED", f"preflight blocked: {len(pf['blocking'])} item(s)", stage="plan",
+                                     details=pf["blocking"] + pf.get("blocked_voices", []))
             if not pf["final_ready"]:
                 r["warnings"] = ["not final-ready: draft/substituted assets in use (preview/candidate output only)"]
         with self.tr.step("plan", "resolve_assets", required_asset_ids) as r:
@@ -128,23 +183,55 @@ class Production:
         self.state["asset_ids"] = ids
 
     def s_voice(self):
-        vs = VoiceStage(self.project, self.local_only, self.tr)
+        ve = VoiceEngine(self.project, self.local_only, self.allow_remote, self.tr, self.registry, force="voice" in self.force_stages,
+                         cache_root=self.cache)
+        ep = self.state["episode"]
+        lang = ep.get("language") or "en"
+        voices, chars = {}, {}
+        for role in ep["cast"]:
+            rv = resolve_role_voice(ep, role, self.registry)
+            if not any(l["speaker"] == role for b in ep["blocks"] for l in b["lines"]):
+                continue
+            if rv["errors"]:
+                raise StoryPipeError("VOICE_UNRESOLVED", "; ".join(rv["errors"]), stage="voice")
+            v = self.registry.voice(rv["voice_id"])
+            voices[role] = v
+            self.tr.emit(kind="voice_use", role=role, language=lang, voice_id=v["voice_id"], voice_version=v["version"],
+                         provider=v["provider"], provider_voice=v.get("provider_voice"), approval=v["approval"]["status"],
+                         source=rv["source"], voice_sha256=sha_json(v))
+            if rv.get("character"):
+                ch = self.registry.character(rv["character"]["id"])
+                chars[role] = {"character_id": ch["character_id"], "version": ch["version"], "approval": ch["approval"]["status"],
+                               "rig": ch["rig"], "species": ch["species"], "sha256": sha_json(ch)}
+                self.tr.emit(kind="character_use", role=role, **chars[role])
         utts = {}
-        lines = {l["id"]: l for b in self.state["episode"]["blocks"] for l in b["lines"]}
+        lines = {l["id"]: l for b in ep["blocks"] for l in b["lines"]}
         for sh in self.state["plan"]["shots"]:
             line = lines[sh["line_id"]]
-            prof = self.state["episode"]["cast"][line["speaker"]]["voice_profile"]
-            with self.tr.step("voice", line["id"], VoiceStage.line, inputs={"text": line["text"], "role": line["speaker"],
-                              "performance": line.get("performance")}) as r:
-                rec, reason = vs.line(dict(line, speaker=prof), self.out("voice"))
-                rec["role"] = line["speaker"]
+            v = voices[line["speaker"]]
+            with self.tr.step("voice", line["id"], VoiceEngine.line, inputs={"text": line["text"], "role": line["speaker"],
+                              "performance": line.get("performance"), "voice_id": v["voice_id"], "language": lang}) as r:
+                for attempt in range(2):
+                    try:
+                        rec, reason = ve.line(line, v, lang, self.out("voice"))
+                        break
+                    except StoryPipeError as e:
+                        if not e.retryable or attempt:
+                            raise
+                        self.tr.emit(kind="retry", stage="voice", step=line["id"], attempt=attempt + 1, error=e.as_dict())
                 r["reason"] = reason
                 r["status"] = "cached" if reason == "cache_hit" else "ok"
                 r["outputs"] = [Path(rec["wav"])]
-                r["result"] = {k: rec[k] for k in ("provider", "voice", "lang", "speed", "duration_ms", "cache_key", "approval")}
+                r["params"] = {"provider": rec["provider"], "voice": rec["voice"], "speed": rec["speed"], "lang": rec["lang"],
+                               "model_version": rec["model_version"], "seed": None, "voice_id": rec["voice_id"]}
+                r["result"] = {k: rec[k] for k in ("provider", "voice_id", "voice", "lang", "speed", "duration_ms", "cache_key", "approval", "cost")}
             utts[line["id"]] = rec
-        save_json(self.out("utterances.json"), {"schema_version": "1.0", "voices_sha256": vs.voices_sha, "utterances": utts})
+        save_json(self.out("utterances.json"), {"schema_version": "1.1", "language": lang,
+                                                 "voices": {r_: {"voice_id": v["voice_id"], "version": v["version"]} for r_, v in voices.items()},
+                                                 "utterances": utts})
         self.state["utts"] = utts
+        self.state["voices"] = voices
+        self.state["characters"] = chars
 
     def s_align(self):
         cfg = {"whisper_model": self.project.data["tools"].get("whisper_model", "small"), "rhubarb": self.project.tool("rhubarb"),
@@ -153,10 +240,14 @@ class Production:
                "whisper_prompt": self.project.data["tools"].get("whisper_prompt", "none")}
         min_ratio = self.project.data["timing"].get("min_measured_word_ratio", 0.6)
         al = {}
+        acache = self.run_dir / "_forced_align_cache" if "align" in self.force_stages else self.cache / "align"
+        self.tr.emit(kind="model_use", purpose="word timing + visemes", **aligner_identity(cfg))
         for lid, u in self.state["utts"].items():
             with self.tr.step("align", lid, align_line, inputs={"wav_sha256": u["wav_sha256"], "text": u["text"]},
                               params={"whisper_model": cfg["whisper_model"], "min_ratio": min_ratio}) as r:
-                res, reason = align_line(u, cfg, self.cache / "align", min_ratio)
+                res, reason = align_line(u, cfg, acache, min_ratio)
+                if "align" in self.force_stages:
+                    reason = "forced"
                 r["reason"] = reason
                 r["status"] = "cached" if reason == "cache_hit" else "ok"
                 rep = res["report"]
@@ -164,6 +255,9 @@ class Production:
                                "mouth_cues": len(res["mouth_cues"])}
                 if rep["interpolated"]:
                     r["warnings"] = [f"interpolated word timing (not measured): {rep['interpolated']}"]
+                for w in rep.get("numeral_split") or []:
+                    self.tr.emit(kind="correction", stage="align", step=lid, what="numeral normalised", word=w,
+                                 detail="recognised numeral spelled out; its measured span split evenly across the words")
             al[lid] = res
         save_json(self.out("alignment.json"), {"schema_version": "1.0", "aligner": aligner_identity(cfg), "lines": al})
         self.state["aligns"] = al
@@ -176,6 +270,10 @@ class Production:
             r["outputs"] = [p]
             r["result"] = {"frames": tl["total_frames"], "seconds": round(tl["total_samples"] / tl["sample_rate"], 3),
                            "captions": len(tl["captions"]), "shots": len(tl["shots"])}
+            r["result"]["shot_frames"] = {s_["shot_id"]: [s_["start_frame"], s_["end_frame"]] for s_ in tl["shots"]}
+            for ev in tl.get("events", []):
+                self.tr.emit(kind="animation_event", shot_id=ev.get("shot_id"), channel=ev.get("channel"), value=ev.get("value"),
+                             start_frame=ev.get("start_frame"), end_frame=ev.get("end_frame"))
             secs = tl["total_samples"] / tl["sample_rate"]
             lo, hi = self.project.data["timing"].get("target_seconds", [0, 1e9])
             if not lo <= secs <= hi:
@@ -238,14 +336,24 @@ class Production:
         fcache = self.cache / "frames"
         for s in tl["shots"]:
             fr = list(range(s["start_frame"], s["end_frame"]))
-            with self.tr.step("render", s["shot_id"], render_frames, params={"frames": [fr[0], fr[-1]], "width": self.W}) as r:
+            forced = s["shot_id"] in self.force_shots or "render" in self.force_stages
+            with self.tr.step("render", s["shot_id"], render_frames, params={"frames": [fr[0], fr[-1]], "width": self.W, "forced": forced}) as r:
                 jobs, meta = self._jobs(fr)
                 uniq = {j[0]: j for j in jobs.values()}
-                n = render_frames(list(uniq.values()))
-                r["reason"] = "cache_hit" if n == 0 else "cache_miss"
-                r["status"] = "cached" if n == 0 else "ok"
-                r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": len(uniq) - n,
-                               "camera": self.state["cams"][s["shot_id"]]}
+                before = {p: sha_file(Path(p)) for p in uniq if forced and Path(p).is_file()}
+                n = render_frames(list(uniq.values()), force=forced)
+                if forced:
+                    same = sum(1 for p, h in before.items() if sha_file(Path(p)) == h)
+                    r["reason"], r["status"] = "forced", "ok"
+                    r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": 0,
+                                   "identical_to_cached": same, "previously_cached": len(before), "camera": self.state["cams"][s["shot_id"]]}
+                    if before and same != len(before):
+                        r["warnings"] = [f"forced re-render differs from cache for {len(before) - same} image(s) (non-deterministic renderer?)"]
+                else:
+                    r["reason"] = "cache_hit" if n == 0 else "cache_miss"
+                    r["status"] = "cached" if n == 0 else "ok"
+                    r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": len(uniq) - n,
+                                   "camera": self.state["cams"][s["shot_id"]]}
             all_jobs.update(jobs)
             all_meta.update(meta)
         tail = list(range(tl["black_from_frame"], tl["total_frames"]))
@@ -267,9 +375,10 @@ class Production:
         inputs = {"timeline": tl["timeline_sha256"], "wavs": [u["wav_sha256"] for u in self.state["utts"].values()], "loud": ld}
         key = sha_json(inputs)
         out = self.out("audio/mix.wav")
-        stamp = self.out("audio/mix.key")
+        cached = self.cache / "mix" / f"{key}.wav"
         with self.tr.step("mix", "dialogue_mix_loudnorm", loudnorm, inputs={"key": key}, params=ld) as r:
-            if out.is_file() and stamp.is_file() and stamp.read_text() == key:
+            if cached.is_file() and "mix" not in self.force_stages:
+                shutil.copyfile(cached, out)
                 r["reason"], r["status"] = "cache_hit", "cached"
             else:
                 bus = np.zeros(tl["total_samples"], dtype=np.float32)
@@ -285,8 +394,9 @@ class Production:
                 a = np.pad(a, (0, max(0, tl["total_samples"] - len(a))))[: tl["total_samples"]]
                 write_pcm16(out, a, sr, channels=fm["audio_channels"])
                 tmp.unlink()
-                stamp.write_text(key)
-                r["reason"] = "cache_miss"
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(out, cached)
+                r["reason"] = "forced" if "mix" in self.force_stages else "cache_miss"
             meas = measure_loudness(out)
             r["outputs"] = [out]
             r["result"] = meas
@@ -297,21 +407,24 @@ class Production:
 
     def deliverable(self, ext):
         slug = self.project.data.get("deliverable_label", "preview_candidate")
-        return self.out(f"deliver/{self.ep_id}_{slug}{'_540' if self.preview else ''}.{ext}")
+        lang = "" if self.lang == self.base_lang else f"_{self.lang}"
+        return self.out(f"deliver/{self.ep_id}{lang}_{slug}{'_540' if self.preview else ''}.{ext}")
 
     def s_encode(self):
         frames = self.state["frames"]
         key = sha_json({"frames": [p.name for p in frames], "audio": sha_file(self.state["mix"]), "enc": self.project.data["encode"],
                         "fmt": self.project.fmt, "w": self.W})
         out = self.deliverable("mp4")
-        stamp = out.with_suffix(".key")
+        cached = self.cache / "encode" / f"{key}.mp4"
         with self.tr.step("encode", "h264_aac_faststart", encode, inputs={"key": key}, params=self.project.data["encode"]) as r:
-            if out.is_file() and stamp.is_file() and stamp.read_text() == key:
+            if cached.is_file() and "encode" not in self.force_stages:
+                shutil.copyfile(cached, out)
                 r["reason"], r["status"] = "cache_hit", "cached"
             else:
                 info = encode(frames, self.state["mix"], out, self.project, self.W, self.H)
-                stamp.write_text(key)
-                r["reason"] = "cache_miss"
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(out, cached)
+                r["reason"] = "forced" if "encode" in self.force_stages else "cache_miss"
                 r["result"] = {"command": " ".join(info["command"][:6]) + " ...", "frames_in": info["frames_in"]}
             r["outputs"] = [out]
         self.state["mp4"] = out
@@ -371,23 +484,43 @@ class Production:
             checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"])
             r["result"] = {c["id"]: c["status"] for c in checks}
             r["warnings"] = [f"{c['id']}: {c['status']}" for c in checks if c["status"] != "pass"]
-        with self.tr.step("review", "transcript_whisper", transcribe, params={"model": self.project.data["tools"].get("whisper_model", "small"),
-                          "prompt": None}) as r:
-            words = transcribe(self.state["mix"], self.project.data["tools"].get("whisper_model", "small"), prompt=None)
-            heard = " ".join(w["word"] for w in words)
+        wmodel = self.project.data["tools"].get("whisper_model", "small")
+        lang = self.state["episode"].get("language") or "en"
+        with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang,
+                          "mode": "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
+            import tempfile
+            words = transcribe(self.state["mix"], wmodel, prompt=None, language=lang)
+            heard_whole = " ".join(w["word"] for w in words)
             script = " ".join(l["text"] for l in tl["lines"])
+            mixa, msr = read_mono(self.state["mix"])
+            pad = int(0.15 * msr)
+            parts = []
+            with tempfile.TemporaryDirectory() as td:
+                for ln in tl["lines"]:
+                    seg = mixa[max(0, ln["start_sample"] - pad): ln["end_sample"] + pad]
+                    wp = Path(td) / f"{ln['line_id']}.wav"
+                    write_pcm16(wp, seg, msr)
+                    parts.append(" ".join(w["word"] for w in transcribe(wp, wmodel, prompt=None, language=lang)))
+            heard = " ".join(parts)
             tc = transcript_check(script, heard)
             tc["heard"] = heard
-            r["result"] = {"wer": tc["wer"], "status": tc["status"]}
+            tc["heard_per_line"] = {ln["line_id"]: p_ for ln, p_ in zip(tl["lines"], parts)}
+            whole = transcript_check(script, heard_whole)
+            tc["whole_mix"] = {"heard": heard_whole, "wer": whole["wer"], "status": whole["status"],
+                               "note": "single long-form pass; Whisper can stop early on long non-English audio, so it is informational"}
+            r["result"] = {"wer": tc["wer"], "status": tc["status"], "whole_mix_wer": whole["wer"]}
             if tc["status"] != "pass":
                 r["warnings"] = [f"transcript WER {tc['wer']}: {tc['diffs'][:6]}"]
+        for c in checks:
+            self.tr.qa(c["id"], c["status"], how="automated geometric")
+        self.tr.qa("transcript_matches_script", tc["status"], wer=tc["wer"], how="faster-whisper on final mix")
         checklist = [{"id": c["id"], "status": c["status"], "how": "automated"} for c in checks]
         checklist.append({"id": "transcript_matches_script", "status": tc["status"], "how": "automated (faster-whisper on final mix)"})
         checklist += [{"id": i, "status": "needs_visual_review", "how": "inspect frames/contact sheet"} for i in
                       self.project.data.get("review_checklist", [])]
         timings = [{"shot_id": s["shot_id"], "line_id": s["line_id"], "start_frame": s["start_frame"], "end_frame": s["end_frame"],
                     "start_s": round(s["start_frame"] / tl["fps"], 3), "end_s": round(s["end_frame"] / tl["fps"], 3)} for s in tl["shots"]]
-        rev = {"schema_version": "1.0", "run": str(self.run_dir), "episode_id": self.ep_id, "status_label": "preview_candidate_unapproved",
+        rev = {"schema_version": "1.0", "run": str(self.run_dir), "episode_id": self.ep_id, "language": self.lang, "status_label": "preview_candidate_unapproved",
                "video": str(self.state["mp4"]), "storyboard": str(self.state["storyboard"]), "contact_sheet": str(cs),
                "thumbnail": str(self.state["thumb"]), "srt": str(self.state["srt"]), "frames": out, "timings": timings,
                "captions": [{"text": " ".join(c["words"]), "start_s": round(c["start_frame"] / tl["fps"], 3),
@@ -405,15 +538,26 @@ class Production:
             e = lib.get(aid)
             assets.append({"id": aid, "version": e["version"], "sha256": e["sha256"], "status": e["status"],
                            "source": e.get("source"), "approval": e.get("approval")})
+            self.tr.asset_use(aid, e)
         utts = self.state["utts"]
-        man = {"schema_version": "1.0", "created_utc": utc_now(), "episode_id": self.ep_id, "run": self.run_dir.name,
+        cost = {"amount": round(sum(float((u.get("cost") or {}).get("amount") or 0) for u in utts.values()), 6), "currency": "USD",
+                "items": len(utts), "basis": "sum of per-line provider costs (local providers: 0)"}
+        man = {"schema_version": "1.1", "created_utc": utc_now(), "episode_id": self.ep_id, "run": self.run_dir.name,
+               "run_id": self.run_id, "production_id": self.production_id, "language": self.lang, "base_language": self.base_lang,
+               "lineage": self.lineage, "fingerprint": self.fp,
+               "characters": self.state.get("characters", {}),
+               "voice_registry": {r_: {"voice_id": v["voice_id"], "version": v["version"], "provider": v["provider"],
+                                       "provider_voice": v.get("provider_voice"), "language": v["language"], "approval": v["approval"]["status"],
+                                       "sha256": sha_json(v)} for r_, v in self.state.get("voices", {}).items()},
+               "cost": cost, "environment": "environment.json",
                "label": "PREVIEW / CANDIDATE - draft art, candidate voices, not approved for publishing",
                "engine": eng, "command": self.argv, "inputs": self.input_hashes,
                "episode_file": file_record(self.ep_path, self.project.root),
                "plan_sha256": self.state["plan"]["plan_sha256"], "timeline_sha256": self.state["tl"]["timeline_sha256"],
                "coverage": self.state["plan"]["coverage"], "assets_used": assets,
-               "voices": [{k: u[k] for k in ("line_id", "role", "provider", "voice", "lang", "speed", "model", "model_version",
-                                             "package", "license", "approval", "cache_key", "wav_sha256", "cost")} for u in utts.values()],
+               "voices": [{k: u.get(k) for k in ("line_id", "role", "voice_id", "voice_version", "provider", "voice", "lang", "speed", "model",
+                                                 "model_version", "package", "license", "approval", "cache_key", "wav_sha256", "cost")}
+                          for u in utts.values()],
                "aligner": load_json(self.run_dir / "alignment.json")["aligner"], "renderer": renderer_identity(self.project),
                "loudness": self.state["loudness"], "verify": {k: self.state["verify"][k] for k in ("status", "checks", "duration_s")},
                "outputs": [file_record(p, self.project.root) for p in (self.state["mp4"], self.state["srt"], self.state["thumb"],
@@ -421,30 +565,132 @@ class Production:
                            self.run_dir / "plan.json")],
                "publishing": "not published; no paid APIs used" if self.local_only else "not published"}
         with self.tr.step("provenance", "manifest", "storypipe.produce.provenance") as r:
+            from .redact import redact
             p = self.out("provenance.json")
-            save_json(p, man)
+            save_json(p, redact(man))
             r["outputs"] = [p]
         return man
 
     # ---------------------------------------------------------------- driver
+    def snapshot_inputs(self) -> dict:
+        """Copy every structured input into <run>/inputs/files/<project-relative path> (replay/rerender read from here)."""
+        root = self.run_dir / "inputs" / "files"
+        files = {}
+
+        def put(src: Path, rel: str):
+            dst = root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            files[rel] = {"sha256": sha_file(dst), "bytes": dst.stat().st_size}
+
+        put(self.project.file(PROJECT_FILE), PROJECT_FILE)
+        snapf = self.project.snapshot / "files" if self.project.snapshot else None
+        if snapf and self.ep_path.is_relative_to(snapf):
+            ep_rel = str(self.ep_path.relative_to(snapf))
+        elif self.ep_path.is_relative_to(self.project.root):
+            ep_rel = str(self.ep_path.relative_to(self.project.root))
+        else:
+            ep_rel = f"_external/{self.ep_path.name}"
+        put(self.ep_path, ep_rel)
+        lib_rel = self.project.data["paths"]["library"]
+        put(self.library.manifest_path, f"{lib_rel}/manifest.json")
+        if self.library.index_path.is_file():
+            put(self.library.index_path, f"{lib_rel}/library_index.json")
+        if self.project.data["paths"].get("substitutions"):
+            put(self.project.file(self.project.data["paths"]["substitutions"]), self.project.data["paths"]["substitutions"])
+        reg_rel = self.project.data["paths"].get("registry", "registry")
+        for f in registry_files(self.project):
+            put(f, f"{reg_rel}/{f.parent.name}/{f.name}")
+        dec = self.decisions_path()
+        if dec.is_file():
+            put(dec, str(dec.relative_to(self.project.root)))
+        doc = {"schema_version": "1.0", "kind": "storypipe.run_inputs", "episode": ep_rel, "language": self.lang,
+               "fingerprint": self.fp, "input_hashes": self.input_hashes, "files": files,
+               "note": "Media (SVG assets, model weights) are referenced by hash via the library index / environment, not copied."}
+        save_json(self.run_dir / "inputs" / "inputs.json", doc)
+        return doc
+
+    def decisions_path(self) -> Path:
+        return self.project.opt_path("decisions", "decisions") / f"{self.production_id}.jsonl"
+
+    def ingest_decisions(self):
+        p = self.decisions_path()
+        if not p.is_file():
+            return 0
+        import json as _j
+        n = 0
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                a = _j.loads(line)
+                self.tr.emit(kind="agent_annotation", source="agent", annotation=a, note="agent-supplied (not engine-observed)")
+                n += 1
+        return n
+
     def run(self, until: str | None = None) -> dict:
+        from . import envinfo
+        from .runs import finalize_run
         eng = engine_identity()
-        self.tr.emit(kind="run_start", command=self.argv, engine_full=eng, episode=str(self.ep_path), run_dir=str(self.run_dir),
-                     local_only=self.local_only, preview=self.preview, inputs=self.input_hashes)
+        t0 = time.perf_counter()
+        self.tr.activate()
         stages = STAGES[: STAGES.index(until) + 1] if until else STAGES
-        status, err = "ok", None
+        status, err, done = "ok", None, []
         try:
+            self.tr.emit(kind="run_start", command=self.argv, engine_full=eng, episode=str(self.ep_path), run_dir=str(self.run_dir),
+                         local_only=self.local_only, allow_remote=self.allow_remote, preview=self.preview, inputs=self.input_hashes,
+                         language=self.lang, base_language=self.base_lang, fingerprint=self.fp, lineage=self.lineage,
+                         force_shots=sorted(self.force_shots), force_stages=sorted(self.force_stages),
+                         cache=str(self.cache), stages=stages, cwd=os.getcwd())
+            with self.tr.span("setup", kind="stage"):
+                env = envinfo.collect(self.project)
+                from .redact import redact
+                env = redact(env)
+                save_json(self.run_dir / "environment.json", env)
+                self.tr.emit(kind="environment", engine=eng, code_integrity=env["code_integrity"], python=env["python"],
+                             dependencies_sha256=env["dependencies_sha256"], tools=env["tools"],
+                             project_git={k: env["project"].get(k) for k in ("commit", "dirty", "diff_sha256")})
+                ci = env["code_integrity"]
+                if ci.get("modified") or ci.get("missing") or eng.get("git_dirty"):
+                    self.tr.emit(kind="warning", code="ENGINE_CODE_MODIFIED", message=f"engine code differs from its release: {ci}")
+                if env["project"].get("dirty"):
+                    self.tr.emit(kind="warning", code="PROJECT_DIRTY",
+                                 message=f"series project has uncommitted changes ({len(env['project']['changed_files'])} files)")
+                inp = self.snapshot_inputs()
+                self.tr.emit(kind="inputs_snapshot", files=len(inp["files"]), path="inputs/inputs.json")
+                self.ingest_decisions()
+            self._code0 = env["code_integrity"].get("tree_sha256")
             for s in stages:
-                getattr(self, f"s_{s}")()
+                with self.tr.span(s, kind="stage"):
+                    getattr(self, f"s_{s}")()
+                done.append(s)
+            if len(done) == len(STAGES):
+                for name, fn in getattr(self, "extra_stages", []):
+                    with self.tr.span(name, kind="stage"):
+                        fn(self)
+                    done.append(name)
         except StoryPipeError as e:
             status, err = "failed", e.as_dict()
-        except Exception as e:  # recorded, then re-raised by caller as internal error
-            status, err = "failed", {"code": "INTERNAL", "message": f"{type(e).__name__}: {e}"}
-        self.tr.emit(kind="run_end", status=status, error=err, completed_stages=[s for s in stages][: len(stages)])
+        except Exception as e:  # recorded, then reported as internal error
+            import traceback as _tb
+            status, err = "failed", {"code": "INTERNAL", "message": f"{type(e).__name__}: {e}", "traceback": _tb.format_exc(limit=10)}
+        try:
+            end_ci = envinfo.code_integrity().get("tree_sha256")
+            if getattr(self, "_code0", None) and end_ci != self._code0:
+                self.tr.emit(kind="warning", code="ENGINE_CODE_CHANGED_DURING_RUN", message="installed engine code changed while the run executed")
+        except Exception:  # noqa: BLE001
+            pass
+        cost = {"amount": round(sum(float((u.get("cost") or {}).get("amount") or 0) for u in self.state.get("utts", {}).values()), 6),
+                "currency": "USD"}
+        self.tr.emit(kind="run_end", status=status, error=err, completed_stages=done, failed_stage=None if status == "ok" else
+                     (err or {}).get("stage") or (stages[len(done)] if len(done) < len(stages) else None),
+                     usage={**_usage(), "wall_s": round(time.perf_counter() - t0, 3)}, cost=cost)
+        self.tr.deactivate()
         log = self.run_dir / "production_log.md"
-        log.write_text(render_markdown(invocation_events(self.tr.events)), encoding="utf-8")
-        res = {"status": status, "run": str(self.run_dir), "trace": str(self.tr.path), "production_log": str(log),
-               "until": until or "provenance", "error": err}
+        log.write_text(render_markdown(self.tr.events), encoding="utf-8")
+        fin = finalize_run(self.run_dir, self.project)
+        res = {"status": status, "run": str(self.run_dir), "run_id": self.run_id, "production_id": self.production_id,
+               "language": self.lang, "trace": str(self.tr.path), "production_log": str(log), "production_report": fin["report"],
+               "bundle": fin["bundle"], "run_manifest": fin["manifest"], "until": until or "provenance", "error": err,
+               "lineage": self.lineage}
         if status == "ok" and "review" in self.state:
             r = self.state["review"]
             res.update(video=r["video"], storyboard=r["storyboard"], contact_sheet=r["contact_sheet"], thumbnail=r["thumbnail"],

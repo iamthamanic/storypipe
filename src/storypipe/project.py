@@ -23,6 +23,10 @@ DEFAULTS = {
                  "prop_layout": {}, "blink": {"interval_frames": 40, "duration_frames": 1}, "default_camera": "wide"},
     "canon": {"required_first_lines": [], "required_last_line": None, "species_fangs": {}},
     "tools": {},
+    "voice_providers": {},
+    "voice_policy": {"allow_remote": False},
+    "character_requirements": {"views": ["front", "three_quarter_left", "three_quarter_right", "profile_left", "profile_right", "back"],
+                               "expressions": ["neutral", "blink"], "visemes": "XABCDEFGH"},
     "safe_area": {"caption_box": [110, 300, 870, 540], "critical_box": [90, 280, 890, 1248], "action_box": [90, 540, 890, 1248]},
 }
 
@@ -38,13 +42,17 @@ def _merge(base, over):
 class Project:
     root: Path
     data: dict
+    snapshot: Path | None = None  # run inputs snapshot (replay/rerender): files are read from <snapshot>/files/<rel> first
 
     @classmethod
-    def load(cls, root: Path | str | None) -> "Project":
+    def load(cls, root: Path | str | None, snapshot: Path | str | None = None) -> "Project":
         root = Path(root or ".").resolve()
         if root.is_file():
             root = root.parent
+        snap = Path(snapshot).resolve() if snapshot else None
         p = root / PROJECT_FILE
+        if snap and (snap / "files" / PROJECT_FILE).is_file():
+            p = snap / "files" / PROJECT_FILE
         if not p.is_file():
             raise StoryPipeError("NO_PROJECT", f"{PROJECT_FILE} not found in {root} (use --project)")
         d = load_json(p)
@@ -53,7 +61,7 @@ class Project:
             if k not in d:
                 raise StoryPipeError("PROJECT_INVALID", f"{PROJECT_FILE}: missing '{k}'")
         merged = _merge(DEFAULTS, {k: v for k, v in d.items()})
-        return cls(root=root, data=merged)
+        return cls(root=root, data=merged, snapshot=snap)
 
     def path(self, key: str) -> Path:
         rel = self.data["paths"].get(key)
@@ -62,7 +70,23 @@ class Project:
         return inside(self.root, rel, f"paths.{key}")
 
     def file(self, rel: str, what="file") -> Path:
-        return inside(self.root, rel, what)
+        p = inside(self.root, rel, what)
+        if self.snapshot is not None:
+            s = self.snapshot / "files" / p.relative_to(self.root)
+            if s.is_file():
+                return s
+        return p
+
+    def snap_dir(self, p: Path) -> Path:
+        """Directory listing source: the snapshot copy of a project directory when replaying, else the directory."""
+        if self.snapshot is not None:
+            s = self.snapshot / "files" / Path(p).resolve().relative_to(self.root)
+            if s.is_dir():
+                return s
+        return Path(p)
+
+    def opt_path(self, key: str, default: str) -> Path:
+        return inside(self.root, self.data["paths"].get(key, default), f"paths.{key}")
 
     @property
     def fmt(self):

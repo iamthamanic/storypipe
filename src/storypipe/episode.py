@@ -18,8 +18,8 @@ def schema_errors(doc: dict, name: str) -> list[str]:
     return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in sorted(v.iter_errors(doc), key=lambda e: list(map(str, e.absolute_path)))]
 
 
-def validate_plan_doc(ep: dict, project=None, library=None) -> tuple[list[str], list[str]]:
-    """Return (errors, warnings) without raising."""
+def validate_plan_doc(ep: dict, project=None, library=None, registry=None, check_localizations=True) -> tuple[list[str], list[str]]:
+    """Return (errors, warnings) without raising. Localizations (3.1) are validated by deriving each language's plan."""
     try:
         require_major(ep, SUPPORTED_EPISODE_MAJORS, "episode plan")
     except StoryPipeError as e:
@@ -30,6 +30,20 @@ def validate_plan_doc(ep: dict, project=None, library=None) -> tuple[list[str], 
         return errs, []
     warns = []
     cast = ep["cast"]
+    if registry is None and project is not None:
+        from .registry import Registry
+        registry = Registry(project)
+    for role, c in cast.items():
+        if c.get("character") and registry is not None:
+            if not registry.exists("characters", c["character"]):
+                errs.append(f"cast/{role}: character '{c['character']}' not in character registry")
+                continue
+            ch = registry.character(c["character"])
+            if ch["rig"] != c["rig"] or ch["species"] != c["species"]:
+                errs.append(f"cast/{role}: rig/species {c['rig']}/{c['species']} contradict registered character "
+                            f"{ch['character_id']} v{ch['version']} ({ch['rig']}/{ch['species']})")
+        elif not c.get("character"):
+            warns.append(f"cast/{role}: no 'character' binding (contract 3.1 recommends a registered character)")
     rigs = library.manifest.get("rigs", {}) if library is not None else None
     for role, c in cast.items():
         if rigs is not None:
@@ -91,21 +105,43 @@ def validate_plan_doc(ep: dict, project=None, library=None) -> tuple[list[str], 
                         errs.append(f"{s['id']}: event anchor word_index out of range (line has {n} words)")
                 if ev["channel"] in ("expression", "pose") and ev.get("target") and ev["target"] not in ids:
                     errs.append(f"{s['id']}: event target {ev['target']} not in block")
+    if check_localizations and ep.get("localizations"):
+        from .localize import localize
+        for lang in ep["localizations"]:
+            try:
+                sub = localize(ep, lang)
+            except StoryPipeError as e:
+                errs += [f"localizations/{lang}: {d}" for d in (e.details or [e.message])]
+                continue
+            e2, w2 = validate_plan_doc(sub, project, library, registry, check_localizations=False)
+            errs += [f"localizations/{lang}: {x}" for x in e2]
+            warns += [f"localizations/{lang}: {x}" for x in w2 if not x.startswith("cast/")]
     if project is not None:
         canon = project.data["canon"]
-        req = canon.get("required_first_lines") or []
+        if ep.get("localized_from"):
+            loc_canon = (canon.get("localized") or {}).get(ep["language"])
+            if loc_canon is None:
+                warns.append(f"canon: no localized canon for '{ep['language']}' in project canon.localized; first/last-line canon not checked")
+                canon = {}
+            else:
+                canon = loc_canon
+        req = (canon.get("required_first_lines") if canon else None) or []
         got = [l["text"] for l in lines[: len(req)]]
         if req and got != req:
             errs.append(f"canon: first lines must be {req}, got {got}")
-        last = canon.get("required_last_line")
+        last = canon.get("required_last_line") if canon else None
         if last and (not lines or lines[-1]["text"] != last):
             errs.append(f"canon: last line must be {last!r}")
     return errs, warns
 
 
-def load_episode(path: Path, project=None, library=None) -> tuple[dict, list[str]]:
+def load_episode(path: Path, project=None, library=None, lang: str | None = None) -> tuple[dict, list[str]]:
+    """Load + validate the authored plan; with lang, return the derived plan for that language."""
     ep = load_json(path)
     errs, warns = validate_plan_doc(ep, project, library)
+    if not errs and lang:
+        from .localize import localize
+        ep = localize(ep, lang)
     if errs:
         raise StoryPipeError("EPISODE_INVALID", f"{len(errs)} episode plan error(s)", details=errs)
     return ep, warns

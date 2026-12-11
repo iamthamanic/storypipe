@@ -3,17 +3,18 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
+import subprocess  # noqa: F401
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
+from . import proc
 from .errors import StoryPipeError
 
 
 def to_canonical(src: Path, dst: Path, sr: int):
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-ac", "1", "-ar", str(sr),
+    p = proc.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-ac", "1", "-ar", str(sr),
                         "-c:a", "pcm_s16le", str(dst)], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
         raise StoryPipeError("AUDIO_CONVERT_FAILED", p.stderr.strip()[-400:], stage="voice")
@@ -52,7 +53,7 @@ def peak_normalize(a: np.ndarray, peak=0.7):
 
 def loudnorm(src: Path, dst: Path, target_lufs, tp, lra, sr, channels) -> dict:
     flt = f"loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:print_format=json"
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", flt, "-f", "null", "-"],
+    p = proc.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src), "-af", flt, "-f", "null", "-"],
                        capture_output=True, text=True, timeout=600)
     m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", p.stderr, re.S)
     if p.returncode != 0 or not m:
@@ -60,7 +61,7 @@ def loudnorm(src: Path, dst: Path, target_lufs, tp, lra, sr, channels) -> dict:
     st = json.loads(m.group(0))
     flt2 = (f"loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:measured_I={st['input_i']}:measured_TP={st['input_tp']}:"
             f"measured_LRA={st['input_lra']}:measured_thresh={st['input_thresh']}:offset={st['target_offset']}:linear=true")
-    p2 = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-af", flt2, "-ar", str(sr),
+    p2 = proc.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-af", flt2, "-ar", str(sr),
                          "-ac", str(channels), "-c:a", "pcm_s16le", str(dst)], capture_output=True, text=True, timeout=600)
     if p2.returncode != 0:
         raise StoryPipeError("LOUDNORM_FAILED", p2.stderr[-400:], stage="mix")
@@ -68,7 +69,7 @@ def loudnorm(src: Path, dst: Path, target_lufs, tp, lra, sr, channels) -> dict:
 
 
 def measure_loudness(path: Path) -> dict:
-    p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=peak=true", "-f", "null", "-"],
+    p = proc.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "ebur128=peak=true", "-f", "null", "-"],
                        capture_output=True, text=True, timeout=600)
     txt = p.stderr[p.stderr.rfind("Summary:"):]
     i = re.search(r"I:\s+(-?[\d.]+) LUFS", txt)

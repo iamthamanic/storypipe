@@ -2,6 +2,60 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.2.0] - 2026-12-11
+
+### Added
+- **Tracing and observability.** The trace is now a span tree: `event_id`, `span_id`/`parent_id`, a stable `step_id`, `stage_start/stage_end` and `step_start/step`.
+  - New event kinds: subprocess, environment, inputs_snapshot, voice_use, character_use, asset_use, model_use, animation_event, qa_check, warning, error, retry, fallback, correction, agent_annotation.
+  - Each event's `source` is `engine` or `agent`.
+  - Every step and span records CPU time (self and children) and peak RSS. Each run records its wall time and its cost (0 for local providers).
+- All engine subprocesses (ffmpeg, ffprobe, rhubarb, git) now go through `storypipe.proc` and are traced: argv, return code, duration, child CPU and stderr tail.
+- **Secret redaction** at write time (`storypipe.redact`). It covers trace, report, provenance, environment, bundle, argv and annotations, and works from key/token patterns plus the values of env vars with secret-like names. Only env var names are ever recorded.
+- **Immutable runs**: `runs/<episode>/<run_id>/` with a stable `production_id` (project + episode + language + preview). Each run writes:
+  - `environment.json`: engine identity, installed-wheel integrity against RECORD, dependency freeze and hash, tool versions, series git state.
+  - `inputs/`: a snapshot of every structured input.
+  - `production_report.md`.
+  - `run_manifest.json`: the sha256 of every file.
+  - A **Production ZIP**: trace, report, provenance, manifests, inputs, schemas, schema versions, and refs.json with media referenced by hash.
+  - Files are read-only once the run ends.
+- Failed runs are fully documented: `run_end` with the failed stage, error events, tracebacks, report, manifest and bundle.
+- Code-change detection: engine files are checked against the wheel RECORD at run start and end, and a dirty series-project git state is recorded.
+- New commands, all with `--json`:
+  - `inspect`.
+  - `diagnose` (rule-based).
+  - `replay`: cold isolated cache, then hash checks on takes, alignment, timeline, frames, mix and MP4.
+  - `compare`: also reads 0.1 runs.
+  - `rerender --shot/--stage`: a new run with lineage. Only the forced shots are re-rendered; everything else comes from cache.
+  - `trace annotate`: agent notes and decisions, recorded as agent-supplied events.
+- Mix and encode outputs are content-addressed in the project cache, so they are reused across runs.
+- **Character registry** (`registry/characters/<id>.json`, schema character.v1). Entries are versioned with history, approval, samples and QA.
+  Onboarding: `character search|gaps|workorder|define|samples|check|register|show|list`.
+- **Voice registry** (`registry/voices/<id>.json`, schema voice.v1): provider, model version, voice id, language, accent, acting profile, capabilities, license, approval.
+  - Commands: `voice list|show|register|audition|approve`, plus `voice synth` (the old `voice <episode>` still works).
+  - An approved character voice is never swapped automatically (`VOICE_SWAP_BLOCKED`).
+- **Pluggable voice providers** (`VoiceProvider`): built-ins kokoro and import, project-configured adapters (`voice_providers.<name>.adapter`), and entry points (`storypipe.voice_providers`).
+  A remote or paid provider needs `voice_policy.allow_remote` plus `--allow-remote`, and its cost is recorded. See docs/VOICE_ADAPTERS.md.
+- **Contract 3.1** (minor; optional fields only): `cast.character`, `lines[].tts_text`, and a `localizations` layer with per-line text, captions and `anchor_map`. A word anchor without a mapping is an error.
+  - `produce/preflight --lang` recompute audio, word timing (Whisper in that language), visemes (Rhubarb phonetic for non-English), captions and timeline.
+  - Localized canon comes from `canon.localized`.
+- Preflight voice rows `voice/<ROLE>/<lang>` check the registry entry, language match, provider policy, provider language support, model hash and performance capabilities. A row can be `blocked` (Kokoro has no German).
+- `registry migrate-voices` (0.1 voices.json -> registry). The build stamp now includes the uv.lock sha256 and the git tag.
+
+### Changed
+- Word tokens are Unicode-aware (ASCII results unchanged), and token normalisation strips diacritics.
+- `preflight.json` moves to schema 1.1 (language, blocked_voices). `provenance.json` moves to 1.1 (run_id, production_id, language, lineage, characters, voice_registry, cost).
+- `voices.json` (voices.v1) is now legacy. The engine reads voices from the registry only.
+
+### Fixed (found in pre-tag smoke runs)
+- Language tag "en" now resolves to the voice's own tag (en-us) instead of failing with LANGUAGE_UNSUPPORTED.
+- compare against 0.1 runs only compares fields both runs record.
+- Transcript QA runs per line window on the final mix; whole-mix WER is informational.
+- faster-whisper runs with cpu_threads=1 (in the aligner identity) for deterministic alignment; 0.1 alignment caches are recomputed once.
+- character search expression list, character workorder stage command (--entry), contact sheets (light background, uniform tiles).
+
+### Compatibility
+- 0.1 runs are never modified. `inspect`, `compare` and `diagnose` can read them. They cannot be replayed exactly because they have no input snapshot.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

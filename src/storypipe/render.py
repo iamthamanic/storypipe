@@ -5,10 +5,12 @@ import io
 import json
 import multiprocessing as mp
 import subprocess
+import time
 from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
 
+from . import proc
 from .errors import StoryPipeError
 from .util import sha_bytes, sha_file, sha_json
 
@@ -70,8 +72,9 @@ def layout_caption(cap_state: dict, cap_cfg: dict, box, scale: float = 1.0) -> d
 
 
 def _render_job(job):
-    out, svg, cap, width, height = job
-    if Path(out).is_file():
+    out, svg, cap, width, height = job[:5]
+    force = len(job) > 5 and job[5]
+    if Path(out).is_file() and not force:
         return out
     import cairosvg
     from PIL import Image, ImageDraw
@@ -92,8 +95,9 @@ def _render_job(job):
     return out
 
 
-def render_frames(jobs: list, workers: int = 0) -> int:
-    todo = [j for j in jobs if not Path(j[0]).is_file()]
+def render_frames(jobs: list, workers: int = 0, force: bool = False) -> int:
+    """Render missing frames (content-addressed). force=True re-renders every job (same key -> same bytes expected)."""
+    todo = [tuple(j[:5]) + (True,) for j in jobs] if force else [j for j in jobs if not Path(j[0]).is_file()]
     if todo:
         ctx = mp.get_context("fork")
         with ctx.Pool(workers or max(1, min(8, mp.cpu_count()))) as pool:
@@ -115,6 +119,7 @@ def encode(frames: list[Path], audio: Path, out: Path, project, width: int, heig
            "-c:v", "libx264", "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-profile:v", "high",
            "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-ar", str(fm["sample_rate"]), "-ac", str(fm["audio_channels"]),
            "-movflags", "+faststart", str(tmp)]
+    t0, c0 = time.perf_counter(), proc._child_cpu()
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         for fp in frames:
@@ -126,7 +131,9 @@ def encode(frames: list[Path], audio: Path, out: Path, project, width: int, heig
     except BrokenPipeError:
         pass
     err = p.stderr.read().decode()
-    if p.wait() != 0:
+    rc = p.wait()
+    proc.record(cmd, rc, time.perf_counter() - t0, proc._child_cpu() - c0, err, note=f"rawvideo stdin, {len(frames)} frames")
+    if rc != 0:
         raise StoryPipeError("ENCODE_FAILED", err[-600:], stage="encode")
     tmp.replace(out)
     return {"command": cmd[:-1] + [str(out)], "frames_in": len(frames)}
@@ -154,14 +161,14 @@ def faststart(path: Path) -> bool:
 
 
 def verify_mp4(path: Path, expect: dict) -> dict:
-    p = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
+    p = proc.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
                        capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
         raise StoryPipeError("FFPROBE_FAILED", p.stderr[-300:], stage="verify")
     info = json.loads(p.stdout)
     v = next(s for s in info["streams"] if s["codec_type"] == "video")
     a = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
-    dec = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], capture_output=True, text=True, timeout=600)
+    dec = proc.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], capture_output=True, text=True, timeout=600)
     num, den = map(int, v["avg_frame_rate"].split("/"))
     res = {"width": v["width"], "height": v["height"], "video_codec": v["codec_name"], "pix_fmt": v.get("pix_fmt"),
            "fps": round(num / den, 3) if den else None, "nb_frames": int(v.get("nb_frames", 0) or 0),

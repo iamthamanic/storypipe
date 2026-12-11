@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://storypipe.dev/schemas/voice.v1.schema.json",
+  "title": "StoryPipe voice registry entry (registry/voices/<voice_id>.json)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "voice_id",
+    "version",
+    "provider",
+    "language",
+    "approval"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "kind": {
+      "const": "storypipe.voice"
+    },
+    "voice_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+      "description": "adapter name (builtin, project voice_providers, or entry point)"
+    },
+    "provider_voice": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "provider-side voice id, e.g. kokoro bm_george"
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "pinned model hash/version recorded at register/audition"
+    },
+    "language": {
+      "type": "string",
+      "description": "BCP-47 tag, e.g. en-GB, es-ES"
+    },
+    "accent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "acting_profile": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.0
+        },
+        "performance_speed": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "performances": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "speed_control": {
+          "type": "boolean"
+        },
+        "emotion_control": {
+          "type": "boolean"
+        }
+      }
+    },
+    "license": {
+      "type": "string"
+    },
+    "approval": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "draft",
+            "candidate",
+            "approved",
+            "rejected"
+          ]
+        },
+        "by": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "approved_version": {
+          "type": "integer"
+        },
+        "previous": {}
+      }
+    },
+    "provider_config": {
+      "type": "object"
+    },
+    "sample_texts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "auditions": {
+      "type": "array"
+    },
+    "migrated_from": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "created_utc": {
+      "type": "string"
+    },
+    "updated_utc": {
+      "type": "string"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "version",
+          "utc",
+          "change"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "schema_version": "1.0",
+  "kind": "storypipe.contract_deviations",
+  "contract": "episode_plan 3.x",
+  "source_format": "katulu-authoring-v1 (katulu-scriptwriter skill)",
+  "resolution": "StoryPipe owns the contract; the skill adapts. Until then 'storypipe import --format katulu-authoring-v1' converts with these changes.",
+  "deviations": [
+    {
+      "n": 1,
+      "text": "The skill keeps two files: episode.json (v2 dialogue) and director_plan.json. v3 is a single file."
+    },
+    {
+      "n": 2,
+      "text": "`schema_version` is \"katulu-authoring-v1\" or \"2.0-draft\"; v3 requires \"3.x\" and `kind`."
+    },
+    {
+      "n": 3,
+      "text": "`slots`/`asset_slots`/`work_order` are not part of the plan. Asset needs are derived by `storypipe preflight`, and work orders stay outside the engine."
+    },
+    {
+      "n": 4,
+      "text": "Shot timing `start/end{line_id, edge}` is dropped. In 3.0, shot boundaries are line boundaries taken from the audio."
+    },
+    {
+      "n": 5,
+      "text": "`camera{size, angle, target, center, scale, transition_frames}`: only `size` maps to `camera` (a preset name). Framing comes from project presets."
+    },
+    {
+      "n": 6,
+      "text": "Actor `rig_id/body_view/head_view/position/expression/left_hand/right_hand` map to cast.rig, view and position. A separate head_view and hand poses are not supported and are dropped."
+    },
+    {
+      "n": 7,
+      "text": "Event edges are compatible. Channel `scale` maps to `camera_zoom`. `content_variant` is unsupported and dropped with a report line. `easing` other than step is not supported."
+    },
+    {
+      "n": 8,
+      "text": "Captions `{line_id, word_start, word_end, text, emphasis}` map to `captions{word_start, word_end, emphasis}`. The text is always taken from the line."
+    },
+    {
+      "n": 9,
+      "text": "Per-shot `audio{voice_profile, emotion, stress, pace, sfx}`: the voice is bound through `cast.voice_profile` and the emotion through `line.performance`. stress, pace and sfx are not supported (0.2 still maps performance to speed only)."
+    },
+    {
+      "n": 10,
+      "text": "Multiple `line_ids` per shot are rejected (not supported in 3.0)."
+    },
+    {
+      "n": 11,
+      "text": "v2 `draft_start_s/draft_end_s` and `estimate_seconds` are dropped. Estimated times never reach the engine."
+    }
+  ]
+}

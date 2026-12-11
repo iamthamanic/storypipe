@@ -5,6 +5,8 @@ present    exact asset exists, hash verified, but not approved (draft/candidate)
 compatible requested item absent, but an explicit series substitution maps it to an existing asset/capability
            that matches rig + view (recorded; never silent)
 missing    nothing usable - production is blocked (fail closed)
+blocked    (voice rows) the voice cannot speak this language / provider blocked by policy / model missing / swap of an
+           approved voice - production is blocked
 """
 from __future__ import annotations
 
@@ -14,7 +16,45 @@ from .errors import StoryPipeError
 VISEMES = "XABCDEFGH"
 
 
-def preflight(ep: dict, project, library) -> dict:
+def voice_rows(ep: dict, project, local_only=True, allow_remote=False) -> list[dict]:
+    from .registry import Registry, resolve_role_voice
+    from .voice import voice_checks
+    reg = Registry(project)
+    lang = ep.get("language") or "en"
+    perf: dict = {}
+    for b in ep["blocks"]:
+        for l in b["lines"]:
+            perf.setdefault(l["speaker"], set()).add(l.get("performance", "neutral"))
+    rows = []
+    for role in sorted(perf):
+        rv = resolve_role_voice(ep, role, reg)
+        r = {"requirement": f"voice/{role}/{lang}", "kind": "voice", "requested": {"role": role, "language": lang},
+             "voice_id": rv["voice_id"], "source": rv["source"], "character": rv.get("character"), "shots": [], "optional": False,
+             "checks": [], "warnings": rv["warnings"]}
+        if rv["errors"]:
+            r.update(status="blocked", reason="; ".join(rv["errors"]))
+            rows.append(r)
+            continue
+        v = reg.voice(rv["voice_id"])
+        r.update(voice_version=v["version"], provider=v["provider"], provider_voice=v.get("provider_voice"), voice_language=v["language"])
+        checks = voice_checks(v, lang, project, sorted(perf[role]), local_only, allow_remote)
+        r["checks"] = checks
+        blocked = [c for c in checks if c["status"] == "blocked"]
+        unsupported = [c for c in checks if c["status"] == "unsupported"]
+        if blocked:
+            r.update(status="blocked", reason="; ".join(c["reason"] for c in blocked))
+        elif unsupported:
+            r.update(status="compatible", reason="; ".join(c["reason"] for c in unsupported))
+        else:
+            ok = v["approval"]["status"] == "approved"
+            r.update(status="approved" if ok else "present",
+                     reason="voice approved" if ok else f"voice {v['approval']['status']} (not approved)")
+        r["warnings"] += [c["reason"] for c in checks if c["status"] == "warning"]
+        rows.append(r)
+    return rows
+
+
+def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -> dict:
     subs = {(s["type"], s["requested"]): s for s in load_substitutions(project)}
     d = project.data["director"]
     rows: dict = {}
@@ -118,12 +158,14 @@ def preflight(ep: dict, project, library) -> dict:
             for e in shot.get("events", []):
                 if e["channel"] == "effect":
                     add(f"effect/{e['value']}", "effect", str(e["value"]), sid, f"effect/{e['value']}")
-    items = sorted(rows.values(), key=lambda r: r["requirement"])
+    items = sorted(rows.values(), key=lambda r: r["requirement"]) + voice_rows(ep, project, local_only, allow_remote)
     counts = {}
     for r in items:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    blocking = [r for r in items if r["status"] == "missing"]
-    return {"schema_version": "1.0", "kind": "storypipe.preflight", "episode_id": ep["episode_id"], "counts": counts,
+    blocking = [r for r in items if r["status"] in ("missing", "blocked")]
+    return {"schema_version": "1.1", "kind": "storypipe.preflight", "episode_id": ep["episode_id"], "language": ep.get("language") or "en",
+            "counts": counts,
             "render_ready": not blocking, "final_ready": not blocking and all(r["status"] in ("approved", "optional_absent") for r in items),
             "blocking": [r["requirement"] for r in blocking], "items": items,
+            "blocked_voices": [r["requirement"] + ": " + r["reason"] for r in items if r["kind"] == "voice" and r["status"] == "blocked"],
             "note": "render_ready allows draft ('present') and recorded substitutions ('compatible'); final_ready requires approved assets only."}

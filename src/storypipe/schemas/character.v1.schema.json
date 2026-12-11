@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://storypipe.dev/schemas/character.v1.schema.json",
+  "title": "StoryPipe character registry entry (registry/characters/<character_id>.json)",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "character_id",
+    "version",
+    "rig",
+    "species",
+    "voices",
+    "approval"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$"
+    },
+    "kind": {
+      "const": "storypipe.character"
+    },
+    "character_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "rig": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+    },
+    "species": {
+      "type": "string"
+    },
+    "views": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "expressions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "poses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "costumes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "mouth_set": {
+      "type": "object",
+      "description": "view -> visemes available (filled by check/samples)"
+    },
+    "voices": {
+      "type": "object",
+      "description": "language tag -> voice registry id",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+      }
+    },
+    "approval": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "draft",
+            "candidate",
+            "approved",
+            "rejected"
+          ]
+        },
+        "by": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "approved_version": {
+          "type": "integer"
+        },
+        "previous": {}
+      }
+    },
+    "samples": {
+      "type": "object"
+    },
+    "qa": {
+      "type": "object"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "created_utc": {
+      "type": "string"
+    },
+    "updated_utc": {
+      "type": "string"
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "version",
+          "utc",
+          "change"
+        ]
+      }
+    }
+  }
+}

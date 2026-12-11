@@ -131,14 +131,16 @@ def test_produce_end_to_end_with_trace_and_cache(project, no_ml, capsys):
     res = Production(project, project / "episodes/T01.json", preview=True).run()
     assert res["status"] == "ok", res["error"]
     run = Path(res["run"])
-    for f in ("trace.jsonl", "production_log.md", "provenance.json", "review.json", "timeline.json", "review/storyboard.png",
-              "review/contact_sheet.png"):
+    for f in ("trace.jsonl", "production_log.md", "production_report.md", "provenance.json", "review.json", "timeline.json",
+              "review/storyboard.png", "review/contact_sheet.png", "environment.json", "run_manifest.json", "inputs/inputs.json"):
         assert (run / f).is_file(), f
+    assert Path(res["bundle"]).is_file()
     v = json.loads((run / "verify.json").read_text())
     assert v["status"] == "pass", v["checks"]
     assert v["fps"] == 24 and (v["width"], v["height"]) == (540, 960)
     prov = json.loads((run / "provenance.json").read_text())
     assert prov["engine"]["version"] and prov["coverage"]["substitutions_used"]
+    assert prov["characters"]["HOST"]["character_id"] == "host" and prov["voice_registry"]["GUEST"]["voice_id"] == "guest.en"
     tl = json.loads((run / "timeline.json").read_text())
     assert tl["total_frames"] * tl["samples_per_frame"] == tl["total_samples"]
     assert any(c["words"] == ["BOOM!"] for c in tl["captions"])
@@ -147,16 +149,15 @@ def test_produce_end_to_end_with_trace_and_cache(project, no_ml, capsys):
     assert {"validate", "plan", "voice", "align", "compile", "render", "mix", "encode", "verify", "review", "provenance"} <= stages
     assert all("engine" in e and "function" in e for e in ev if e.get("kind") == "step")
     res2 = Production(project, project / "episodes/T01.json", preview=True).run()
-    assert res2["status"] == "ok"
-    ev2 = read_trace(run / "trace.jsonl")
-    last = ev2[max(i for i, e in enumerate(ev2) if e.get("kind") == "run_start"):]
+    assert res2["status"] == "ok" and res2["run"] != res["run"] and res2["production_id"] == res["production_id"]
+    last = read_trace(Path(res2["run"]) / "trace.jsonl")
     reasons = {(e["stage"], e["step"]): e["reason"] for e in last if e.get("kind") == "step"}
     assert reasons[("voice", "L1")] == "cache_hit" and reasons[("encode", "h264_aac_faststart")] == "cache_hit"
     assert reasons[("render", "S1")] == "cache_hit"
     capsys.readouterr()
     assert main(["log", str(run), "--json", "--steps", "--stage", "voice"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["ok"] and out["summary"]["stages"]["voice"]["cache_hits"] == 3 and len(out["steps"]) == 3
+    assert out["ok"] and len(out["steps"]) == 3
     assert main(["review", str(run), "--json"]) == 0
     rv = json.loads(capsys.readouterr().out)
     assert rv["frames"] and rv["checklist"] and rv["timings"]

@@ -16,7 +16,7 @@
     "schema_version": {
       "type": "string",
       "pattern": "^3\\.[0-9]+$",
-      "description": "major 3; engines reject unknown majors"
+      "description": "major 3 (3.0 and 3.1 accepted); engines reject unknown majors"
     },
     "kind": {
       "const": "storypipe.episode_plan"
@@ -71,7 +71,12 @@
           },
           "voice_profile": {
             "type": "string",
-            "description": "key in the project's voices file"
+            "description": "voice registry id (registry/voices/<id>.json) for the plan's base language"
+          },
+          "character": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$",
+            "description": "(3.1) character registry id; rig/species must match the registered character, voices per language come from it"
           }
         }
       }
@@ -244,6 +249,10 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 5000
+                },
+                "tts_text": {
+                  "type": "string",
+                  "description": "(3.1) optional spoken text for TTS when it differs from the caption text"
                 }
               }
             }
@@ -429,6 +438,102 @@
           }
         }
       }
+    },
+    "localizations": {
+      "type": "object",
+      "description": "(3.1) localization layer: language tag -> per-line text/captions/anchor remaps. Audio, captions, lip-sync and timeline are recomputed per language.",
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "voices": {
+            "type": "object",
+            "description": "role -> voice registry id override for this language",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"
+            }
+          },
+          "lines": {
+            "type": "object",
+            "description": "line id -> localized line",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "tts_text": {
+                  "type": "string"
+                },
+                "captions": {
+                  "type": "array",
+                  "description": "optional explicit caption chunks as word ranges [word_start, word_end) of the shot's line",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "word_start",
+                      "word_end"
+                    ],
+                    "properties": {
+                      "word_start": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "word_end": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "emphasis": {
+                        "enum": [
+                          "normal",
+                          "punch"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "anchor_map": {
+                  "type": "object",
+                  "description": "source word_index (as string) -> localized word_index; required for every word anchor of the line",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "localized_from": {
+      "type": "object",
+      "description": "(3.1, engine-written) set on a derived localized plan: {language, base_language, plan_sha256}"
     }
   }
 }

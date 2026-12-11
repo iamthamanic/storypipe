@@ -22,3 +22,22 @@ A short record of what was built or changed before any episode production, and w
 
 Open: one earlier smoke run had a non-reproduced alignment failure on L005 (only 3/10 words measured). Re-runs measured
 all words. It is kept as a known risk: alignment fails closed, so it can block but cannot corrupt output.
+
+## 0.2.0 (engine release, made before any 0.2 episode production)
+
+| # | Step | Why |
+|---|---|---|
+| 16 | Extended trace.py instead of replacing it: span tree (event_id, span_id, parent_id, step_id), typed events, resource usage, redaction at write time. Step events keep the 0.1 field set | User request [pt4u]: observability built into the engine, not dependent on an agent's summary |
+| 17 | proc.py: every subprocess goes through a traced wrapper. The ffmpeg rawvideo Popen is recorded by hand | Tool calls must show up in the trace |
+| 18 | Immutable run layout runs/<ep>/<run_id> plus production_id. Each run writes: inputs snapshot, environment.json (wheel RECORD integrity, freeze hash, git state), report, run_manifest, Production ZIP. Files are read-only afterwards | Reproducibility; earlier runs must never be overwritten |
+| 19 | runs.py: inspect, diagnose (rule table), compare (also 0.1 runs), replay (cold isolated cache, hash checks), rerender (forced shots or stages, lineage diff). Annotations are kept apart from engine events | Requested commands |
+| 20 | Mix and encode outputs are content-addressed in the cache | Without this every rerender re-encoded, so "only the target shot is recomputed" would not hold |
+| 21 | registry.py with schemas character.v1 and voice.v1. voice.py rewritten around VoiceProvider adapters (builtin, project adapter, entry points) and registry voices. Legacy voices.json is read only through migrate | Provider-neutral voices; no second registry or format |
+| 22 | Contract 3.1: cast.character, tts_text, localizations with anchor_map. localize.py derives a plan per language. Whisper gets the language code; Rhubarb uses the phonetic recognizer for non-English. The English aligner identity was initially unchanged (see step 28) | Several languages without a second plan format |
+| 23 | Preflight voice rows with a blocked status (Kokoro has no German), plus protection against swapping an approved voice | Requested |
+| 24 | Bugs found by the new tests: span start events were written before their span_id was set; replay's voice cache ignored the isolated cache; registry save could write created_utc=null; provenance carried unredacted argv | Fixed before tagging |
+| 25 | CLI conflict between 0.1 "voice <episode>" and "voice list\|...". Resolved as "voice synth", with an argv shim so the old form still works | Keep the 0.1 command working |
+| 26 | Tests: 37 in total, 13 new. They cover trace completeness, immutability and the bundle, a forced failure, replay hash equality, selective rerender, redaction, compare/inspect, localization with the German blocker, an unmapped anchor, registry swap protection with CLI onboarding, a project voice adapter, a blocked remote provider, and annotations | Requested test coverage |
+| 27 | Dev smoke on a scratch copy of the series found: (a) EP001 failed with LANGUAGE_UNSUPPORTED because the plan says "en" -> the voice's own language tag is used when it matches the requested language, "en" maps to en-us; (b) compare flagged every voice as changed against 0.1 runs -> only fields both runs record are compared; (c) the Spanish whole-mix Whisper check stopped transcribing early (WER 0.567) -> the primary transcript check now runs per line window on the final mix (WER 0.033), the whole-mix WER is kept as info | Found before tagging, fixed in 0.2.0 |
+| 28 | Replay showed alignment/timeline hash differences: faster-whisper with automatic thread count is not deterministic (and once dropped words, the likely cause of the open 0.1 L005 risk). Whisper now runs with cpu_threads=1, recorded in the aligner identity, so 0.1 alignments are recomputed once. Replay is now byte-identical across all checked stages | Reproducibility over cache reuse |
+| 29 | Onboarding smoke: character search listed no expressions for rigs whose first angle is "back"; workorder printed a non-existent --at flag; contact sheets rendered transparency as black and mixed tile sizes. All fixed | Found by the onboarding dry run |
