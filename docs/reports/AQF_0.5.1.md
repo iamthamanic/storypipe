@@ -39,4 +39,5 @@
 
 ## Commit refs
 
-Recorded after push/commit on this branch (see `git log`).
+- Base: `a02ed70ea76fec99ae585b7274380d124e2ce483`
+- Tip: `73041c0f4c7bf53085bb95413f50fe09e930ddd1` — Fix prop/coverage/layering P0s and add animation quality foundation.
