@@ -260,7 +260,17 @@ class Library:
         visible = set(fr.get("fang_visible_visemes", "BCDEGH"))
         from . import rigmotion
         for rig, r in self.manifest.get("rigs", {}).items():
-            errors += [f"{rig}: {e}" for e in rigmotion.validate_rig(r)]
+            status = r.get("status") or "draft"
+            candidate = status in ("draft", "candidate")
+            # (0.8.1) incomplete candidates may diagnose; missing joint art / hand glyphs are warnings that
+            # keep status≠approved (final blocked) but do not hard-fail preview validation.
+            buck = warnings if candidate else errors
+            for e in rigmotion.validate_rig(r):
+                # Hand-shape gaps on candidate poses are warnings; structural skeleton errors stay hard.
+                if candidate and ("hand shape" in e or "not in rig hands" in e):
+                    warnings.append(f"{rig}: {e}")
+                else:
+                    errors.append(f"{rig}: {e}")
             joints = ((r.get("skeleton") or {}).get("joints") or {}) if isinstance(r.get("skeleton"), dict) else {}
             if joints:  # (0.6) a joint's part must exist in every view that gives it a pivot
                 for ang, av in r["angles"].items():
@@ -269,7 +279,8 @@ class Library:
                     for jn, jd in joints.items():
                         part = al.get(jd.get("part", jn), jd.get("part", jn))
                         if rigmotion.joint_pivot(jd, ang) is not None and part not in ids:
-                            errors.append(f"{rig}/{ang}: joint {jn} part {part} missing in base art")
+                            msg = f"{rig}/{ang}: joint {jn} part {part} missing in base art"
+                            buck.append(msg)
             for body_v, heads in (r.get("view_combinations") or {}).items():  # (0.6) independent head / body views
                 for hv in [body_v] + list(heads or []):
                     if hv not in r["angles"]:

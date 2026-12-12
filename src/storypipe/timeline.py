@@ -197,7 +197,8 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
             if ev.get("intensity") is not None:
                 row["intensity"] = ev["intensity"]
             for k in ("action", "index", "keys", "loop", "requested", "ease_frames", "end", "persist", "curve",
-                      "contact_anchor", "contact_target", "target_xy", "tolerance_px", "kind"):
+                      "contact_anchor", "contact_target", "target_xy", "tolerance_px", "kind",
+                      "seat_local", "contact_role"):
                 if ev.get(k) is not None:
                     row[k] = ev[k]
             events.append(row)

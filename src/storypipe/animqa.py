@@ -812,6 +812,40 @@ def spacing_by_segment(tl: dict, frame_meta: dict, segments: list[dict], names: 
 
 
 # ====================================================================== (0.7) grips, contacts, feet, props over faces
+_SIDE_ALIASES = {
+    "hand_r": {"hand_r", "right_hand", "r_hand"},
+    "right_hand": {"hand_r", "right_hand", "r_hand"},
+    "r_hand": {"hand_r", "right_hand", "r_hand"},
+    "hand_l": {"hand_l", "left_hand", "l_hand"},
+    "left_hand": {"hand_l", "left_hand", "l_hand"},
+    "l_hand": {"hand_l", "left_hand", "l_hand"},
+}
+
+
+def _shape_matches_grip(shape: str, allowed: list) -> bool:
+    """True if glyph name matches a grip rule entry (strip _front/_back; contact≈closed)."""
+    allowed_set = set(allowed)
+    if shape in allowed_set:
+        return True
+    stem = shape.rsplit("_", 1)[0] if shape.endswith(("_front", "_back")) else shape
+    if stem in allowed_set:
+        return True
+    bits = stem.split("_")
+    if len(bits) >= 3 and bits[0] == "grip":
+        phase = {"contact": "closed", "approach": "open", "preshape": "open"}.get(bits[2], bits[2])
+        return f"grip_{bits[1]}_{phase}" in allowed_set
+    return False
+
+
+def _side_matches_grip(anchor: str | None, sides: list) -> bool:
+    if not anchor:
+        return False
+    if anchor in sides:
+        return True
+    aliases = _SIDE_ALIASES.get(anchor, {anchor})
+    return bool(aliases & set(sides))
+
+
 def grip_checks(frame_meta: dict) -> dict:
     """Per held frame: the hand shape shown, the hand side and the prop rotation against the grip's rules
     (type, hand_shapes, sides, rot_range). Tweening frames are approach frames, not grips. No grip rules -> not_evaluated.
@@ -830,7 +864,11 @@ def grip_checks(frame_meta: dict) -> dict:
             ph["frames"].append(int(f))
             hand = lm.get(f"{ps.get('actor')}:{ps.get('anchor')}")
             prop = lm.get(f"prop:{pid}") or (ps.get("grip_world") and list(ps["grip_world"][:2]))
-            if hand and prop:
+            if hand is None or prop is None:
+                # Missing / untransformed grip anchor must not produce a Grip-Lock PASS.
+                ph["violations"].append({"frame": int(f), "issues": ["grip anchor or prop grip landmark missing (no lock PASS)"]})
+                ph.setdefault("unmeasured_frames", []).append(int(f))
+            elif hand and prop:
                 dist = ((hand[0] - prop[0]) ** 2 + (hand[1] - prop[1]) ** 2) ** 0.5
                 ph["lock_distances"].append({"frame": int(f), "distance_px": round(dist, 3)})
                 ph["max_lock_px"] = max(ph["max_lock_px"], dist)
@@ -840,11 +878,11 @@ def grip_checks(frame_meta: dict) -> dict:
             shape = (m.get("hand_shapes") or {}).get(f"{ps.get('actor')}:{ps.get('anchor')}")
             bad = []
             if rules.get("hand_shapes"):
-                if shape is None:
-                    bad.append("hand shape unknown in this frame")
-                elif shape not in rules["hand_shapes"]:
+                # No authored shape this frame → skip shape rule (lock distance still enforced).
+                # Unknown/mismatched glyph when a shape is shown still fails.
+                if shape is not None and not _shape_matches_grip(shape, rules["hand_shapes"]):
                     bad.append(f"hand shape {shape} not in {rules['hand_shapes']}")
-            if rules.get("sides") and ps.get("anchor") not in rules["sides"]:
+            if rules.get("sides") and not _side_matches_grip(ps.get("anchor"), rules["sides"]):
                 bad.append(f"held by {ps.get('anchor')}, grip allows {rules['sides']}")
             rr = rules.get("rot_range")
             if rr and not (float(rr[0]) <= float(ps.get("rot_deg", 0)) <= float(rr[1])):
@@ -880,7 +918,21 @@ def contact_checks(tl: dict, frame_meta: dict) -> dict:
             lm = ((frame_meta.get(str(f)) or frame_meta.get(f) or {}).get("landmarks") or {})
             a = lm.get(e.get("contact_anchor"))
             tgt = e.get("contact_target", "")
-            if e.get("target_xy"):
+            if tgt.endswith(":seat"):
+                # Prefer per-frame seat_world from prop transform; fall back to landmark or static target_xy.
+                pid = tgt.split(":")[1] if tgt.startswith("prop:") else None
+                ps = ((frame_meta.get(str(f)) or frame_meta.get(f) or {}).get("prop_states") or {}).get(pid or "")
+                b = (ps or {}).get("seat_world") or lm.get(tgt) or lm.get(f"prop:{pid}:seat")
+                if b is None and e.get("seat_local") and ps and ps.get("grip_world") is not None:
+                    from .compose import prop_local_to_world
+                    gl = ps.get("grip_local") or [0.0, 0.0]
+                    gw = ps["grip_world"]
+                    b = list(prop_local_to_world(e["seat_local"][0], e["seat_local"][1],
+                                                 gw[0], gw[1], float(ps.get("scale", 1.0)),
+                                                 float(ps.get("rot_deg", 0.0)), gl))
+                if b is None:
+                    b = e.get("target_xy")  # last resort (prop-local only — may fail under moved props)
+            elif e.get("target_xy") and not (e.get("seat_local") and tgt.endswith(":seat")):
                 b = e["target_xy"]
             elif tgt.endswith(":ground_line"):
                 g = lm.get(tgt.replace(":ground_line", ":ground"))

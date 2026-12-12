@@ -477,9 +477,10 @@
              },
              "offset_frames": {
               "type": "integer",
-              "minimum": -48,
-              "maximum": 48,
-              "default": 0
+              "minimum": -240,
+              "maximum": 240,
+              "default": 0,
+              "description": "offset in animation frames from the resolved edge (supports 24fps timelines; was ±48 at 12fps)"
              }
             }
            },
@@ -514,9 +515,10 @@
              },
              "offset_frames": {
               "type": "integer",
-              "minimum": -48,
-              "maximum": 48,
-              "default": 0
+              "minimum": -240,
+              "maximum": 240,
+              "default": 0,
+              "description": "offset in animation frames from the resolved edge (supports 24fps timelines; was ±48 at 12fps)"
              }
             }
            },
@@ -688,6 +690,22 @@
              "touch"
             ],
             "description": "(3.7) contact kind (reporting)"
+           },
+           "contact_role": {
+            "enum": [
+             "diagnostic",
+             "constraint"
+            ],
+            "description": "(3.7) diagnostic = report-only contact check; constraint = motion lock target. Absent defaults to constraint for grab/carry/place/release and diagnostic for seat/foot/touch/table/hip."
+           },
+           "seat_local": {
+            "type": "array",
+            "items": {
+             "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "(3.7) seat contact point in prop-local coordinates; transformed to world via the prop's current transform"
            }
           }
          }
@@ -736,9 +754,10 @@
              },
              "offset_frames": {
               "type": "integer",
-              "minimum": -48,
-              "maximum": 48,
-              "default": 0
+              "minimum": -240,
+              "maximum": 240,
+              "default": 0,
+              "description": "offset in animation frames from the resolved edge (supports 24fps timelines; was ±48 at 12fps)"
              }
             }
            },

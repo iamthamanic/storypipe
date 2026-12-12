@@ -24,15 +24,18 @@ from __future__ import annotations
 
 KINDS = ["gesture", "pose", "expression", "look", "movement", "prop", "camera", "effect", "sound", "static", "other"]
 DECLARED = ["static", "not_implemented"]
-VISUAL_CHANNELS = {"pose", "body", "hand", "expression", "camera_zoom", "effect", "prop", "look", "clip", "cut"}
+# (0.8.1) view is a visual channel (head/body drawing swap) — must be counterfactual-checked.
+# contact is diagnostic / constraint metadata by default (see contact_role); not a pixel channel.
+VISUAL_CHANNELS = {"pose", "body", "hand", "expression", "camera_zoom", "effect", "prop", "look", "clip", "cut", "view"}
 AUDIO_CHANNELS = {"sfx"}  # (0.4) verified by an audibility check instead of a pixel diff
+DIAGNOSTIC_CHANNELS = {"contact"}  # measured by animqa contact_checks; not counterfactual visibility
 CHECKED_CHANNELS = VISUAL_CHANNELS | AUDIO_CHANNELS
 CUT_INDEX_BASE = 1000  # (0.4) cuts inside a line are checked like events with index 1000 + cut number
 # (0.5) which event channels can realise an action kind / component
 KIND_CHANNELS = {"expression": {"expression"}, "gesture": {"pose", "hand", "clip", "body"}, "pose": {"pose", "clip", "body"},
-                 "look": {"look"}, "movement": {"body", "pose", "clip", "prop"}, "prop": {"prop", "hand", "pose", "clip"},
+                 "look": {"look"}, "movement": {"body", "pose", "clip", "prop", "view"}, "prop": {"prop", "hand", "pose", "clip"},
                  "camera": {"camera_zoom", "cut"}, "effect": {"effect"}, "sound": {"sfx"}, "hand": {"hand", "pose", "clip"},
-                 "body": {"body", "pose", "clip"}}
+                 "body": {"body", "pose", "clip"}, "view": {"view"}}
 HUMAN_STAGES = ("recognizable", "staged_correctly", "artistic_review", "final_approval")
 ON_TARGET_MIN = 0.5
 
@@ -251,17 +254,32 @@ def _stages(it: dict, vis: dict, review: dict) -> dict:
 
 def apply_visibility(cov: dict, vis: dict, review: dict | None = None) -> dict:
     """vis: {(shot_id, index): {"visible": bool, "diff": float, "on_target"?: bool, ...}} from the counterfactual render check.
-    review: the episode's optional visual_review (human stages)."""
+    review: the episode's optional visual_review (human stages).
+
+    (0.8.1) Pure diagnostic contact (no visual channel) is not judged by counterfactual pixels — that would be
+    invisibly "not_visible" even when the contact measure is correct. Sit pose visibility must come from pose/clip.
+    """
     review = review or {}
     for it in cov["items"]:
         if it["state"] == "realized":
-            res = [vis.get((e["shot_id"], e["index"])) for e in it["events"] if e["channel"] in CHECKED_CHANNELS]
+            visual_evs = [e for e in it["events"] if e["channel"] in CHECKED_CHANNELS]
+            diag_evs = [e for e in it["events"] if e["channel"] in DIAGNOSTIC_CHANNELS]
+            res = [vis.get((e["shot_id"], e["index"])) for e in visual_evs]
             res = [r for r in res if r is not None]
             for e in it["events"]:
                 r = vis.get((e["shot_id"], e["index"]))
                 if r:
                     e["visibility"] = r
-            it["state"] = "realized_visible" if res and all(r["visible"] for r in res) else "realized_not_visible"
+            if visual_evs:
+                it["state"] = "realized_visible" if res and all(r["visible"] for r in res) else "realized_not_visible"
+            elif diag_evs:
+                # Diagnostic-only: executed + contact measure is separate (animqa); not a visibility fail.
+                it["state"] = "realized"
+                it["reason"] = (it.get("reason") or
+                                "contact-only action: diagnostic requirement (animqa contact_checks); "
+                                "visible sit/pose must be a pose/clip event")
+            else:
+                it["state"] = "realized_not_visible"
         it["stages"] = _stages(it, vis, review)
         if it["state"] == "realized_visible":
             s_ = it["stages"]

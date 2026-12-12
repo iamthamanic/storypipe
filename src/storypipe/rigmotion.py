@@ -145,22 +145,33 @@ def pose_spec(rig: dict, name: str | None, angle: str) -> dict:
     ik = spec.pop("ik", None)
     chains_src = (rig.get("skeleton") or {}).get("ik_chains") or {}
     if ik and chains_src:
-        from .ik import apply_ik_to_pose
-        chains, resolved = {}, {}
-        for cn, tgt in ik.items():
-            ch = dict(chains_src.get(cn) or {})
-            root = ch.get("root_pivot")
-            if isinstance(root, dict):
-                ch["root_pivot"] = root.get(angle) or root.get("*")
-            t = dict(tgt)
-            if "root" not in t and ch.get("root_pivot") is not None:
-                t["root"] = ch["root_pivot"]
-            chains[cn], resolved[cn] = ch, t
-        spec, _ = apply_ik_to_pose(spec, chains, resolved)
+        spec = resolve_ik(rig, angle, spec, ik)
     # Normalize jaw_deg → rot so downstream always sees joint channels
     if spec.get("joints"):
         spec["joints"] = {n: joint_values(v) for n, v in spec["joints"].items()}
     return spec
+
+
+def resolve_ik(rig: dict, angle: str, spec: dict, ik: dict | None = None) -> dict:
+    """(0.8.1) Re-solve IK targets into joint/limb angles for this view. Call per animation state when a contact
+    lock must stay on a moving world target — do not only lerp previously solved angles."""
+    from .ik import apply_ik_to_pose
+    targets = ik if ik is not None else (spec.get("ik") or {})
+    chains_src = (rig.get("skeleton") or {}).get("ik_chains") or {}
+    if not targets or not chains_src:
+        return spec
+    chains, resolved = {}, {}
+    for cn, tgt in targets.items():
+        ch = dict(chains_src.get(cn) or {})
+        root = ch.get("root_pivot")
+        if isinstance(root, dict):
+            ch["root_pivot"] = root.get(angle) or root.get("*")
+        t = dict(tgt)
+        if "root" not in t and ch.get("root_pivot") is not None:
+            t["root"] = ch["root_pivot"]
+        chains[cn], resolved[cn] = ch, t
+    out, _ = apply_ik_to_pose(spec, chains, resolved)
+    return out
 
 
 def _lerp(a, b, w):
@@ -255,6 +266,22 @@ def blend(a: dict, b: dict, w: float, swap_at_key: bool = False, via=None) -> di
     out["hands"], out["front"] = src.get("hands", {}), src.get("front", [])
     if src.get("parts"):
         out["parts"] = src["parts"]
+    # (0.8.1) IK contact stability: lerp targets and keep them; caller re-solves via resolve_ik / pose_spec.
+    ia, ib = a.get("ik") or {}, b.get("ik") or {}
+    if ia or ib:
+        ik = {}
+        for cn in set(ia) | set(ib):
+            ta, tb = ia.get(cn) or {}, ib.get(cn) or {}
+            if "target" in ta or "target" in tb:
+                pa, pb = ta.get("target") or tb.get("target"), tb.get("target") or ta.get("target")
+                tgt = [_lerp(float(pa[0]), float(pb[0]), w), _lerp(float(pa[1]), float(pb[1]), w)]
+                entry = {**ta, **{k: v for k, v in tb.items() if k != "target"}, "target": tgt}
+                if "blend" in ta or "blend" in tb:
+                    entry["blend"] = _lerp(float(ta.get("blend", 1.0)), float(tb.get("blend", 1.0)), w)
+                ik[cn] = entry
+            else:
+                ik[cn] = tb or ta
+        out["ik"] = ik
     return out
 
 
@@ -529,6 +556,15 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     if hel is not None:
         wrap(hel, head)
     joint_m = _apply_joints(sk, angle, spec, by_id, pid, parents, wrapped, {"root": I, "upper": upper, "head": head, **hand_m})
+    # Joint-hierarchy hands: expose wrist pivots + authored hand shapes for grip anchors / landmarks.
+    for hid in ("hand_r", "hand_l", "right_hand", "left_hand"):
+        shape = (hand_override or {}).get(hid) or (spec.get("hands") or {}).get(hid)
+        if shape:
+            shapes[hid] = shape
+        jn = "hand_r" if hid in ("hand_r", "right_hand") else "hand_l" if hid in ("hand_l", "left_hand") else None
+        if jn and jn in joint_m and joint_m[jn][1] is not None:
+            wrists[hid] = joint_m[jn][1]
+            hand_m.setdefault(hid, joint_m[jn][0])
     for part in spec.get("front", []):
         el = by_id.get(pid(part))
         if el is None:
@@ -1038,15 +1074,81 @@ def matrix_angle(m) -> float:
     return math.degrees(math.atan2(m[1], m[0]))
 
 
+def _hand_joint_names(name: str) -> tuple[str | None, str | None]:
+    """Map anchor / limb hand id → (wrist_joint, hand_part)."""
+    aliases = {
+        "right_hand": ("hand_r", "hand_r"), "left_hand": ("hand_l", "hand_l"),
+        "hand_r": ("hand_r", "hand_r"), "hand_l": ("hand_l", "hand_l"),
+        "r_hand": ("hand_r", "hand_r"), "l_hand": ("hand_l", "hand_l"),
+    }
+    return aliases.get(name, (None, None))
+
+
+def grip_anchor_meta(rig: dict, shape: str | None) -> dict | None:
+    """Metadata-only grip center/axis for a hand shape (no hardcoded geometry). From rig.grip_anchors_local
+    or skeleton.grip_anchors_local. Missing shape → None (must not invent a lock PASS).
+
+    Glyph names like grip_M_closed_front / grip_M_contact_front resolve to calibrated stems
+    (contact→closed, approach/preshape→open); geometry stays in assets, only the lookup is aliased.
+    """
+    if not shape:
+        return None
+    tables = [rig.get("grip_anchors_local"), (rig.get("skeleton") or {}).get("grip_anchors_local"),
+              (rig.get("hands_meta") or {}).get("grip_anchors_local")]
+    stem = shape.rsplit("_", 1)[0] if shape.endswith(("_front", "_back")) else shape
+    # grip_{S|M|L}_{phase} → closed/open calibration rows
+    phase_alias = {"contact": "closed", "approach": "open", "preshape": "open", "closed": "closed", "open": "open"}
+    candidates = [shape, stem]
+    bits = stem.split("_")
+    if len(bits) >= 3 and bits[0] == "grip":
+        mapped = phase_alias.get(bits[2])
+        if mapped:
+            candidates.append(f"grip_{bits[1]}_{mapped}")
+    for key in candidates:
+        for table in tables:
+            if isinstance(table, dict) and key in table:
+                return table[key]
+    return None
+
+
 def anchor_local(rig: dict, angle: str, res: dict, name: str):
-    """Local-art point + local matrix of an anchor after posing. Hands come from the skeleton (wrist + grip offset along
-    the forearm); other anchors from rig 'anchors' {name: {part: head|upper|root|<hand id>, at: {angle: [x, y]}}}.
-    Returns (matrix, (x, y)) or None."""
+    """Local-art point + local matrix of an anchor after posing.
+
+    Joint-hierarchy hands (hand_r / hand_l / right_hand / left_hand): wrist pivot from the posed joint matrix,
+    plus optional grip_center from grip_anchors_local for the current hand shape. Legacy limb hands still use
+    wrist + skeleton.grip_px. Other anchors from rig 'anchors' {name: {part, at: {angle: [x,y]}}}.
+    Returns (matrix, (x, y)) or None when the anchor cannot be transformed (missing joint / grip) — callers must
+    not treat None as a grip-lock PASS.
+    """
     an = (rig.get("anchors") or {}).get(name) or {}
     hands = res.get("hands") or {}
+    joints = res.get("joints") or {}
+    shapes = res.get("hand_shapes") or {}
+    jn, _part = _hand_joint_names(name)
+    if jn and jn in joints:
+        jm, pv = joints[jn]
+        if pv is None:
+            return None
+        shape = shapes.get(name) or shapes.get(jn) or shapes.get(_part)
+        meta = grip_anchor_meta(rig, shape)
+        if shape and meta is None and (rig.get("grip_anchors_local") or (rig.get("skeleton") or {}).get("grip_anchors_local")):
+            # Shape requested but no calibrated center → refuse (no silent grip_px stand-in).
+            return None
+        if meta and meta.get("grip_center") is not None:
+            gc = meta["grip_center"]
+            return mul(res["root"], jm), (float(pv[0]) + float(gc[0]), float(pv[1]) + float(gc[1]))
+        # Wrist pivot alone when no shape/center authored (approach frames / open hand without grip rules).
+        return mul(res["root"], jm), (float(pv[0]), float(pv[1]))
     if name in hands and not an.get("at", {}).get(angle):
         w = (res.get("wrists") or {}).get(name)
         if w is None:
+            return None
+        shape = shapes.get(name)
+        meta = grip_anchor_meta(rig, shape)
+        if meta and meta.get("grip_center") is not None:
+            gc = meta["grip_center"]
+            return mul(res["root"], hands[name]), (w[0] + float(gc[0]), w[1] + float(gc[1]))
+        if shape and (rig.get("grip_anchors_local") or (rig.get("skeleton") or {}).get("grip_anchors_local")):
             return None
         grip = float((rig.get("skeleton") or {}).get("grip_px", 12))
         return mul(res["root"], hands[name]), (w[0], w[1] + grip)
@@ -1054,7 +1156,16 @@ def anchor_local(rig: dict, angle: str, res: dict, name: str):
     if at is None:
         return None
     part = an.get("part", "root")
-    pm = hands.get(part) if part in hands else res.get("head") if part == "head" else res.get("upper") if part in ("upper", "torso") else I
+    if part in joints:
+        pm = joints[part][0]
+    elif part in hands:
+        pm = hands[part]
+    elif part == "head":
+        pm = res.get("head")
+    elif part in ("upper", "torso"):
+        pm = res.get("upper")
+    else:
+        pm = I
     return mul(res["root"], pm or I), (float(at[0]), float(at[1]))
 
 

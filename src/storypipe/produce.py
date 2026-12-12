@@ -322,7 +322,7 @@ class Production:
         import time
         from .compose import screen_body_boxes, screen_head_boxes
         from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share, figure_on_target_share, figure_states
-        ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body"}
+        ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body", "view"}
         tl, plan = self.state["tl"], self.state["plan"]
         W, H = self.project.fmt["width"], self.project.fmt["height"]
         cams = self.state.setdefault("cams", {})
@@ -614,6 +614,8 @@ class Production:
                     shapes[f"{iid}:{hid}"] = shape
             for pid, rec in placed.items():
                 landmarks[f"prop:{pid}"] = rec["grip_world"]
+                if rec.get("seat_world"):
+                    landmarks[f"prop:{pid}:seat"] = rec["seat_world"]
             scr = lambda x, y: [round(v * self.scale, 2) for v in to_screen(cam, DW, DH, x, y)]
             landmarks_screen = {k: scr(v[0], v[1]) for k, v in landmarks.items()}
             props_meta = {pid: {**rec, "box_screen": [round(min(a, b), 1) for a, b in zip(

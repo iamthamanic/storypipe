@@ -187,6 +187,8 @@ def make_plan(ep: dict, project, library) -> dict:
                 if not lay:
                     cov.warnings.append(f"{where}: prop {pid} has no prop_layout; default hand-height placement used")
                     lay = {"attach": "speaker", "at": [235, 300], "scale": 0.6}
+                if lay.get("attach") == "screen":
+                    lay["space"] = "screen"
                 for k in ("at", "scale", "z", "allow_cover"):  # (0.4) per-block layout overrides
                     if p.get(k) is not None:
                         lay[k] = p[k]
@@ -309,9 +311,7 @@ def make_plan(ep: dict, project, library) -> dict:
                             raise StoryPipeError("EVENT_TARGET", f"{where}: prop hold actor {pv['actor']} not in block")
                         h = by_id[pv["actor"]]
                         hrig = library.rig(h["rig"])
-                        ok = pv["anchor"] in ((hrig.get("skeleton") or {}).get("limbs") and
-                                              {ld.get("hand") for ld in hrig["skeleton"]["limbs"].values()} or set()) or                             h["angle"] in (((hrig.get("anchors") or {}).get(pv["anchor"]) or {}).get("at") or {})
-                        if not ok:
+                        if not _has_prop_anchor(hrig, h["angle"], pv["anchor"]):
                             raise StoryPipeError("PROP_ANCHOR", f"{where}: {h['rig']}/{h['angle']} has no anchor {pv['anchor']}")
                         if pv.get("grip"):
                             _check_grip(library, props, ev["target"], pv["grip"], where)
@@ -431,6 +431,22 @@ def overlap_warnings(ep: dict, anim: dict) -> list[str]:
 CONTACT_KINDS = ["grab", "carry", "place", "release", "tap", "scroll", "table", "hip", "seat", "foot", "touch"]
 
 
+def _has_prop_anchor(rig: dict, angle: str, anchor: str) -> bool:
+    """True if the rig can resolve a prop hold at `anchor` for `angle`.
+
+    Accepts (in order): joint-hierarchy wrist (hand_r / right_hand / …), legacy skeleton.limbs hand ids,
+    and explicit rig.anchors[name].at[angle]. Joint hands do not require a legacy anchors entry.
+    """
+    jn, _ = rm._hand_joint_names(anchor)
+    joints = ((rig.get("skeleton") or {}).get("joints") or {})
+    if jn and jn in joints:
+        return True
+    limbs = (rig.get("skeleton") or {}).get("limbs") or {}
+    if isinstance(limbs, dict) and anchor in {ld.get("hand") for ld in limbs.values() if isinstance(ld, dict)}:
+        return True
+    return angle in (((rig.get("anchors") or {}).get(anchor) or {}).get("at") or {})
+
+
 def _check_grip(library, props: list, pid: str, grip: str, where: str):
     row = next((q for q in props if (q.get("prop_id") or q["requested"]) == pid), None)
     grips = (library.get(row["asset_id"]).get("grips") or {}) if row else {}
@@ -468,9 +484,15 @@ def _resolve_contact(value: str, actor: dict, by_id: dict, props: list, bg, bloc
             if not seat or seat.get("y") is None:
                 raise StoryPipeError("SEAT_SURFACE", f"{where}: prop {pid} has no seat_surface {{y, x:[lo,hi]}} on its view")
             xs = seat.get("x") or [0, 0]
+            # Prop-local seat centre; world conversion uses the prop transform at measure time
+            # (layout scale/translate, hold/place). Diagnostic contact vs enforced motion vs sit pose
+            # are distinct — target_xy alone is not a solver constraint.
+            local = [(float(xs[0]) + float(xs[1])) / 2.0, float(seat["y"])]
             out.update(contact_target=f"prop:{pid}:seat",
-                       target_xy=[(float(xs[0]) + float(xs[1])) / 2.0, float(seat["y"])],
-                       kind=out.get("kind") or "seat")
+                       seat_local=local,
+                       target_xy=local,  # provisional; timeline/produce rewrite to world via prop matrix
+                       kind=out.get("kind") or "seat",
+                       contact_role="diagnostic")
         else:
             out["contact_target"] = f"prop:{pid}"
     elif kind == "bg":

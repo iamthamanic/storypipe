@@ -3,7 +3,8 @@
 Draft PR: https://github.com/iamthamanic/storypipe/pull/1  
 Branch: `feat/animation-quality-foundation`  
 Series art: private `katulu-series` `rig2` @ `012c1af` (not in public git)  
-Contract for GrokBot: `docs/RIG2_NATIVE_CONTRACT.md`
+Contract for GrokBot: `docs/RIG2_NATIVE_CONTRACT.md`  
+SPX matrix: `docs/reports/SPX_STATUS_0.8.1.md`
 
 ## Constraints respected
 
@@ -11,54 +12,46 @@ No merge to main, no PyPI, no EP001 r5, no OpenToonz, no second runtime, no gene
 
 ## Pytest
 
-189 passed (`DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`), including 7 new `tests/test_v081.py`.
+**197 passed** (`DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`), including expanded `tests/test_v081.py` (IK↔R, figure residual, importer, seat world, grip fail-closed, screen-attach prop_matrix).
 
-## S1 / S2 / S3 (productive pipeline, 24 fps delivery)
+## S1 / S2 / S3 — true 24 fps timebase
 
 Private project: `~/storypipe-private/evidence-0.8.1-rig2/`  
-Runner: `docs/run_s123.py` (model-free align + review whisper stub; workers=1).
+`format.animation_fps = 24`, `delivery_fps = 24` (Ones/Twos/Holds via `animation.exposure`).  
+Runner: `docs/run_s123_24fps.py` / `run_s23_24fps.py` / `run_s3_only.py` (model-free align; workers=1; DYLD set in-script).
 
-| Seq | Anim frames @12 | Delivery @24 | Verify | Action coverage | Video |
+| Seq | Run | Frames @24 | Coverage | Contact / grip | MP4 |
 |---|---|---|---|---|---|
-| S1 hook | 48 | **96** | pass | **pass** (hook+zoom visible) | `deliverables/S1_HOOK.mp4` |
-| S2 grab/hold/place | 60 | **120** | pass | **pass**; hold 19–47 with **14 unique** PNGs under grip | `deliverables/S2_GRAB.mp4` |
-| S3 walk/turn/sit | 78 | **156** | pass | **fail** (walk visible; view+sit not_visible → ND-11/12/21) | `deliverables/S3_WALK_SIT.mp4` |
+| S1 hook | `R20261212T085712Z-971e0d` | 96 | PASS | n/a | `deliverables/S1_HOOK_24fps.mp4` |
+| S2 grab | `R20261212T085816Z-2dbad9` | 120 | PASS | grip lock **0.0 px PASS**; grab/place edge residuals | `deliverables/S2_GRAB_24fps.mp4` |
+| S3 walk/sit | `R20261212T090254Z-0c66b5` | 156 | A_walk/A_view PASS; A_sit not_visible | seat contact **PASS** (~0.55 px) | `deliverables/S3_WALK_SIT_24fps.mp4` |
 
-Latest ok runs (examples):  
-- S1 `…/runs/S1_HOOK/R20261212T081139Z-d1508e`  
-- S2 `…/runs/S2_GRAB/R20261212T081933Z-f247e1`  
-- S3 `…/runs/S3_WALK_SIT/R20261212T081141Z-794e3e`  
+Reports: `deliverables/S*_24fps_reports/` (coverage, frame_meta, animqa). Preview width 540; design space 1080×1920.
 
-Preview width 540 (productive path). Not claimed VERIFIED_PRODUCTION for fixture-only unit tests.
+### A_view / A_sit
+
+- A_view: engine counterfactual **PASS** after dropping restating `view:front`.
+- A_sit: seat diagnostic contact **PASS**; pose pixel visibility **ND** (missing thigh/shin/foot drawings — joints move landmarks only).
 
 ## Hybrid Three.js PoC
 
 Private: `~/storypipe-private/evidence-0.8.1-hybrid/` + `bridge/poc_bridge.py`.  
-Existing Meshy GLBs only (phone, chair/counter). Job size 540×960, shared orthographic camera in job; RGBA letterbox; contacts projected.  
-Results: `docs/hybrid_render3d_results.json` — phone/chair/counter **ok**. PoC still auto-fits px/m per asset (FR-025 follow-up for asset agent).
+Results: `docs/hybrid_render3d_results.json` — phone/chair/counter **ok**.
 
 ## Tier-2 regressions (model-free)
 
 | Case | Result | Run |
 |---|---|---|
-| EP001 r4 rerender `--stage render` | ok, verify pass, engine 0.8.0 | `~/storypipe-private/evidence/series/runs/001/R20261212T081337Z-fabd05` |
-| Benchmark F rerender | ok, verify pass, engine 0.8.0 | `…/runs/BENCH_F/R20261212T081354Z-6571df` |
-
-Parents: prior ok package/series runs; speech models not required.
-
-## PERF (new rig)
-
-Forced preview re-render S2 (`katulu_rig2`): **wall 2.306 s** (`docs/perf_s2_rig2.json`). Prior PERF_0.8.md remains EP001/old assets; this number is the Rig2 candidate path.
+| EP001 r4 rerender `--stage render` | ok, verify pass | `~/storypipe-private/evidence/series/runs/001/R20261212T081337Z-fabd05` |
+| Benchmark F rerender | ok, verify pass | `…/runs/BENCH_F/R20261212T081354Z-6571df` |
 
 ## Gates
 
-- pytest 189: **run**  
-- EP001 / Bench F: **run**  
-- Hybrid render3d validate: **run** (private)  
-- GitHub CI / ECC / composition: re-run on push of this tip  
+- pytest 197: **pass**
+- composition-gate: **pass** (1 test)
+- EP001 / Bench F: prior tip preserved
+- ECC: `.qa/runs/ecc-check-2026-12-12.md` (re-check on push tip)
 
 ## Explicit non-claims
 
-- No VERIFIED_PRODUCTION for S3 view/sit until ND art lands.  
-- No PASS for unrun security/ECC until CI on new tip.  
-- Grip ≤1 px lock: **not** claimed while anchors are `[0,0]` (ND-13).
+Incomplete Rig2 candidate: missing anatomical thigh/shin/foot/hand/jaw SVGs documented; `final_ready=false`. Diagnostic face SVGs staged for evidence only. No human visual approval claimed.

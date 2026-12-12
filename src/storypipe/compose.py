@@ -38,7 +38,8 @@ def prop_matrix(p: dict, shot: dict, library, W, H, actors_by_id):
     lay = p["layout"]
     e = library.get(p["asset_id"])
     ax, ay = e.get("pivot") or [0, 0]
-    if lay.get("space") == "screen":
+    # attach "screen" (project prop_layout) must not fall through as a fake actor id
+    if lay.get("space") == "screen" or lay.get("attach") == "screen":
         sc = lay.get("scale", 1.0)
         return ("screen", sc, lay["at"][0] - ax * sc, lay["at"][1] - ay * sc)
     who = lay.get("attach", "speaker")
@@ -356,18 +357,30 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             add(root, p["asset_id"], f"ps{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, fx in enumerate(list(shot["effects"]) + [e for e in state.get("effects", []) if e not in shot["effects"]]):
         add(root, fx, f"fx{i}")
-    if props_out is not None:  # (0.7) props drawn at their layout spot (world props only)
+    if props_out is not None:  # (0.7) layout props (world + screen) with seat_world when authored
         for p, m in props:
             pid = p.get("prop_id") or p["requested"]
             ps = pstates.get(pid)
-            if pid in props_out or m[0] != "world" or (ps and ps.get("mode") == "hidden"):
+            if pid in props_out or (ps and ps.get("mode") == "hidden"):
+                continue
+            if m[0] not in ("world", "screen"):
                 continue
             e = library.get(p["asset_id"])
             piv, vb = e.get("pivot") or [0, 0], e["viewBox"]
             _, sc, tx, ty = m
-            props_out[pid] = {"mode": "layout", "grip_world": [round(tx + piv[0] * sc, 2), round(ty + piv[1] * sc, 2)], "rot_deg": 0.0,
-                              "scale": round(sc, 5), "box_world": [round(tx + vb[0] * sc, 1), round(ty + vb[1] * sc, 1),
-                                                                   round(tx + (vb[0] + vb[2]) * sc, 1), round(ty + (vb[1] + vb[3]) * sc, 1)]}
+            gx, gy = tx + piv[0] * sc, ty + piv[1] * sc
+            seat_world = None
+            seat = e.get("seat_surface")
+            if seat and seat.get("y") is not None:
+                xs = seat.get("x") or [0, 0]
+                sx, sy = (float(xs[0]) + float(xs[1])) / 2.0, float(seat["y"])
+                seat_world = list(prop_local_to_world(sx, sy, gx, gy, sc, 0.0, piv))
+            props_out[pid] = {"mode": "layout", "space": m[0],
+                              "grip_world": [round(gx, 2), round(gy, 2)], "rot_deg": 0.0,
+                              "scale": round(sc, 5), "grip_local": [float(piv[0]), float(piv[1])],
+                              "box_world": [round(tx + vb[0] * sc, 1), round(ty + vb[1] * sc, 1),
+                                            round(tx + (vb[0] + vb[2]) * sc, 1), round(ty + (vb[1] + vb[3]) * sc, 1)],
+                              **({"seat_world": [round(seat_world[0], 2), round(seat_world[1], 2)]} if seat_world else {})}
     if posed_out is not None:
         posed_out.clear()
         posed_out.update(posed)
@@ -440,6 +453,9 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
         pz = sa.get("pose") or {}
         spec = rm.blend(rm.pose_spec(rig, pz.get("from"), a["angle"]), rm.pose_spec(rig, pz.get("to", a.get("pose")), a["angle"]),
                         float(pz.get("w", 1.0)), swap_at_key=pz.get("swap") == "at_key", via=pz.get("via"))
+        # Re-solve IK from (possibly lerped) targets so contact locks stay on the current-frame goal.
+        if spec.get("ik"):
+            spec = rm.resolve_ik(rig, a["angle"], spec)
         spec = apply_drift_secondary(spec, pz.get("drift"), sa.get("secondary"))
         mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg,
                         walk_cfg=(rig.get("cycles") or {}).get("walk"))
@@ -616,7 +632,13 @@ def actor_landmarks(info: dict) -> dict:
         x, y = rm.apply(rm.mul(info["W"], m), *xy)
         return [round(x * s + tx, 2), round(y * s + ty, 2)]
     out = {}
-    for name in sorted(set(res.get("hands") or {}) | set(res.get("wrists") or {}) | set(rig.get("anchors") or {})):
+    joint_hands = {jn for jn in (res.get("joints") or {}) if jn in ("hand_r", "hand_l", "right_hand", "left_hand")}
+    # Also expose common limb aliases when joint wrists exist
+    if "hand_r" in (res.get("joints") or {}):
+        joint_hands |= {"right_hand", "hand_r"}
+    if "hand_l" in (res.get("joints") or {}):
+        joint_hands |= {"left_hand", "hand_l"}
+    for name in sorted(set(res.get("hands") or {}) | set(res.get("wrists") or {}) | set(rig.get("anchors") or {}) | joint_hands):
         aw = anchor_world(info, name)
         if aw is not None:
             out[name] = [round(aw[0], 2), round(aw[1], 2), round(aw[2], 2)]
@@ -727,6 +749,15 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
 GRIP_RULES = ("type", "hand_shapes", "sides", "rot_range", "over")
 
 
+def prop_local_to_world(lx: float, ly: float, grip_wx: float, grip_wy: float, sc: float, rot_deg: float, grip_local) -> tuple[float, float]:
+    """Map a prop-local point through the same transform as draw_prop (translate grip_world · rotate · scale · −grip_local)."""
+    gx, gy = float(grip_local[0]), float(grip_local[1])
+    dx, dy = (lx - gx) * sc, (ly - gy) * sc
+    r = math.radians(rot_deg)
+    c, s = math.cos(r), math.sin(r)
+    return grip_wx + c * dx - s * dy, grip_wy + s * dx + c * dy
+
+
 def grip_point(p: dict, ps: dict, e: dict, frame: int = 0):
     """(0.7) the prop-art point that sits on the holder's anchor: a named grip of the prop view (hold:<a>:<anchor>:<grip>),
     else the layout grip, else the prop pivot. (0.8) a raster sequence may carry the grip per image (frame_grips)."""
@@ -752,10 +783,18 @@ def draw_prop(parent, p, ps, shot, project, library, used, posed, by_id, prefix,
         corners = [(x + sc * ((cx - grip[0]) * math.cos(math.radians(rot)) - (cy - grip[1]) * math.sin(math.radians(rot))),
                     y + sc * ((cx - grip[0]) * math.sin(math.radians(rot)) + (cy - grip[1]) * math.cos(math.radians(rot))))
                    for cx, cy in ((vb[0], vb[1]), (vb[0] + vb[2], vb[1]), (vb[0] + vb[2], vb[1] + vb[3]), (vb[0], vb[1] + vb[3]))]
+        seat = e.get("seat_surface")
+        seat_world = None
+        if seat and seat.get("y") is not None:
+            xs = seat.get("x") or [0, 0]
+            sx, sy = (float(xs[0]) + float(xs[1])) / 2.0, float(seat["y"])
+            seat_world = list(prop_local_to_world(sx, sy, x, y, sc, rot, grip))
         rec[p.get("prop_id") or p["requested"]] = {
             "mode": ps.get("mode", "layout"), "grip_world": [round(x, 2), round(y, 2)], "rot_deg": round(rot, 3), "scale": round(sc, 5),
+            "grip_local": [float(grip[0]), float(grip[1])],
             "box_world": [round(min(c[0] for c in corners), 1), round(min(c[1] for c in corners), 1),
                           round(max(c[0] for c in corners), 1), round(max(c[1] for c in corners), 1)],
+            **({"seat_world": [round(seat_world[0], 2), round(seat_world[1], 2)]} if seat_world else {}),
             **{k: ps[k] for k in ("actor", "anchor", "grip") if ps.get(k)}, **({"tween": True} if ps.get("tween") else {})}
         rules = {k: v for k, v in ((e.get("grips") or {}).get(ps.get("grip") or "") or {}).items() if k in GRIP_RULES}
         if rules:
