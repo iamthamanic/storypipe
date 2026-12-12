@@ -6,7 +6,9 @@ Medicine bottle first: cylinder + cap from the existing SVG viewBox / grip metad
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,13 @@ class CylinderObject:
     cap_radius: float
     cap_height: float
     mass: float = 0.08  # kg, relative for scoring only
+    # Provenance / art for visual review
+    diameter_px: float = 23.0
+    viewBox: tuple[float, float, float, float] = (0.0, 0.0, 120.0, 160.0)
+    grip_at_px: tuple[float, float] = (60.0, 80.0)
+    svg_path: str | None = None
+    svg_inner: str | None = None
+    source: dict = field(default_factory=dict)
 
     @property
     def axis_y0(self) -> float:
@@ -61,47 +70,86 @@ class CylinderObject:
         return (dx / n, 0.0, dz / n)
 
 
-def medicine_bottle_from_svg(*, diameter_px=23.0, art_to_model: float = 0.001) -> CylinderObject:
-    """Map starter ``medicine_bottle.svg`` + ``wrap_M`` grip into model space.
+# Series paths (private). PoC reads when present; otherwise falls back to bundled paths.
+_DEFAULT_SERIES_BOTTLE = (
+    Path.home()
+    / "storypipe-private/katulu-series-rig2/library/starter/props/medicine_bottle.svg"
+)
+_DEFAULT_SERIES_COMMIT = "154012d3fbcec7a965c86da53b2c753c96dd19d6"
 
-    SVG: viewBox 0..120 × 0..160, body ~x25..95, grip at (60,80), diameter_px≈23.
-    Model: Y up, bottle standing at origin.
+# Bundled path content (same vectors as series starter) for offline / CI.
+_BUNDLED_BOTTLE_INNER = (
+    '<rect x="31" y="12" width="58" height="27" rx="4" fill="#ede5d7" stroke="#302c32" stroke-width="3"/>'
+    '<path d="M35 37 L25 51 V139 Q25 147 35 147 H85 Q95 147 95 139 V51 L85 37 Z" '
+    'fill="#c98e4d" stroke="#302c32" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>'
+    '<rect x="26" y="69" width="68" height="51" rx="2" fill="#f3eddf" stroke="#302c32" stroke-width="3"/>'
+    '<path d="M60 77 V102 M48 89 H72" fill="none" stroke="#ab4545" stroke-width="7" '
+    'stroke-linejoin="round" stroke-linecap="round"/>'
+    '<path d="M40 110 H80" fill="none" stroke="#77776c" stroke-width="2" '
+    'stroke-linejoin="round" stroke-linecap="round"/>'
+    '<path d="M41 16 V34 M51 16 V34 M61 16 V34 M71 16 V34 M81 16 V34" fill="none" '
+    'stroke="#aaa397" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>'
+)
+
+
+def _svg_inner_from_file(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r"<svg[^>]*>(.*)</svg>\s*$", text, flags=re.DOTALL | re.IGNORECASE)
+    return m.group(1).strip() if m else None
+
+
+def medicine_bottle_from_svg(
+    *,
+    diameter_px: float = 23.0,
+    art_to_model: float | None = None,
+    diameter_m: float = 0.046,
+    svg_path: Path | None = None,
+    series_commit: str = _DEFAULT_SERIES_COMMIT,
+) -> CylinderObject:
+    """Map series ``medicine_bottle.svg`` + ``wrap_M`` grip into shared-world metres.
+
+    SVG: viewBox 0..120 × 0..160, grip at (60,80), diameter_px=23 (manifest).
+    Body art spans ~y37..147 (height 110), cap ~y12..39 (height 27).
+    Model: Y up, bottle standing with body centre at origin.
     """
-    s = art_to_model
+    # Prefer mapping diameter_px → diameter_m so hand/bottle share one scale.
+    s = float(art_to_model) if art_to_model is not None else (diameter_m / float(diameter_px))
     r = diameter_px * 0.5 * s
+    path = Path(svg_path) if svg_path else _DEFAULT_SERIES_BOTTLE
+    inner = _svg_inner_from_file(path) or _BUNDLED_BOTTLE_INNER
     return CylinderObject(
         name="medicine_bottle",
         center=(0.0, 0.0, 0.0),
         radius=r,
-        height=88.0 * s,
-        cap_radius=r * 0.85,
+        height=110.0 * s,  # body path y37→147
+        cap_radius=29.0 * s,  # cap rect width 58 art px → half-width
         cap_height=27.0 * s,
         mass=0.08,
+        diameter_px=float(diameter_px),
+        viewBox=(0.0, 0.0, 120.0, 160.0),
+        grip_at_px=(60.0, 80.0),
+        svg_path=str(path) if path.is_file() else None,
+        svg_inner=inner,
+        source={
+            "kind": "katulu_series_medicine_bottle",
+            "series_git_commit": series_commit,
+            "manifest_grip": "props.medicine_bottle.views.front.grips.wrap_M",
+            "diameter_px": diameter_px,
+            "diameter_m": 2.0 * r,
+            "art_to_model": s,
+            "svg": str(path),
+            "svg_loaded_from_disk": path.is_file(),
+        },
     )
 
 
-# Precomputed Katulu bottle at unit scale matching HandProportions (~palm width 0.072)
-KATULU_MEDICINE_BOTTLE = CylinderObject(
-    name="medicine_bottle",
-    center=(0.0, 0.0, 0.0),
-    radius=0.023,       # ~ half of diameter_px 23 at 0.002 m/px → use 23mm feel in art units
-    height=0.088,
-    cap_radius=0.0195,
-    cap_height=0.027,
-    mass=0.08,
-)
+# Precomputed Katulu bottle matching HandProportions.katulu_rig2() diameter_m=0.046
+KATULU_MEDICINE_BOTTLE = medicine_bottle_from_svg(diameter_px=23.0, diameter_m=0.046)
 
 
 def bottle_svg_snippet() -> str:
-    """Inline the public starter bottle paths (Katulu stroke) for PoC compositing."""
-    return (
-        '<g id="medicine_bottle">'
-        '<rect x="-29" y="52" width="58" height="27" rx="4" fill="#ede5d7" stroke="#302c32" stroke-width="3"/>'
-        '<path d="M-25 37 L-35 23 V-65 Q-35 -73 -25 -73 H25 Q35 -73 35 -65 V23 L25 37 Z" '
-        'fill="#c98e4d" stroke="#302c32" stroke-width="3" stroke-linejoin="round"/>'
-        '<rect x="-34" y="-11" width="68" height="51" rx="2" fill="#f3eddf" stroke="#302c32" stroke-width="3"/>'
-        '<path d="M0 -3 V22 M-12 9 H12" fill="none" stroke="#ab4545" stroke-width="7" '
-        'stroke-linejoin="round" stroke-linecap="round"/>'
-        '<path d="M-20 30 H20" fill="none" stroke="#77776c" stroke-width="2"/>'
-        "</g>"
-    )
+    """Inline series (or bundled) bottle paths for PoC compositing — art-space coords."""
+    inner = KATULU_MEDICINE_BOTTLE.svg_inner or _BUNDLED_BOTTLE_INNER
+    return f'<g id="medicine_bottle">{inner}</g>'

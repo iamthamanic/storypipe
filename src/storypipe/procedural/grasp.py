@@ -76,7 +76,7 @@ def wrap_pose(obj: CylinderObject, *, wrist_xyz, wrist_yaw, wrist_pitch, wrist_r
               props: HandProportions | None = None, side: str = "right",
               thumb_lag: bool = True) -> dict:
     """Close fingers onto the object; thumb closes after fingers (observable behaviour)."""
-    props = props or HandProportions()
+    props = props or HandProportions.katulu_rig2()
     bones = build_bones(props, side=side)
     pose = open_pose()
     # slight abduction fan
@@ -143,10 +143,12 @@ def _evaluate(obj, pose, bones, props, wrist_xyz, wrist_yaw, wrist_pitch, wrist_
 
 def search_grasps(obj: CylinderObject | None = None, *, side: str = "right",
                   props: HandProportions | None = None,
-                  yaw_samples: int = 12, standoff: float = 0.048) -> list[GraspCandidate]:
+                  yaw_samples: int = 12, standoff: float | None = None) -> list[GraspCandidate]:
     """Sample approach yaws around the bottle; wrap; score. Deterministic order."""
     obj = obj or KATULU_MEDICINE_BOTTLE
-    props = props or HandProportions()
+    props = props or HandProportions.katulu_rig2()
+    # Standoff scales with palm so Katulu-sized hands still reach wrap_M.
+    stand = float(standoff) if standoff is not None else (props.palm_length * 0.62 + 0.006)
     bones = build_bones(props, side=side)
     cands: list[GraspCandidate] = []
     for i in range(yaw_samples):
@@ -154,9 +156,9 @@ def search_grasps(obj: CylinderObject | None = None, *, side: str = "right",
         # wrist outside the cylinder along −normal (palm faces object)
         nx, nz = math.cos(yaw), math.sin(yaw)
         wrist = (
-            obj.center[0] - nx * (obj.radius + standoff),
+            obj.center[0] - nx * (obj.radius + stand),
             obj.center[1] - 0.01,
-            obj.center[2] - nz * (obj.radius + standoff),
+            obj.center[2] - nz * (obj.radius + stand),
         )
         # palm faces +normal toward bottle; fingers roughly +Y (up the bottle) for wrap_M
         wrist_yaw = yaw + math.pi  # face inward

@@ -1,8 +1,9 @@
 # Procedural hand & object interaction — architecture (PoC)
 
-**Status:** design + isolated PoC only. Tip base `d67696a` (verify at commit).  
+**Status:** design + isolated PoC only. Tip base on branch `feat/animation-quality-foundation` (verify at commit).  
 **Gate:** `storypipe procedural-hand --experimental` — **not** on `produce` / `compose` / `interact`.  
-**Scene:** Katulu medicine-bottle grab only. Visual acceptance before any production wiring.
+**Scene:** Katulu medicine-bottle grab only. Visual acceptance before any production wiring.  
+**GrokBot inbox:** `~/storypipe-private/evidence-procedural-hand/VISUAL_REVIEW_FOR_GROKBOT/` (see `PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md`).
 
 ## 1. Inventory — reuse first
 

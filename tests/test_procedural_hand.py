@@ -116,3 +116,17 @@ def test_shared_scene_projection_deterministic():
     assert "no_private_hand_crs" in man["non_goals_now"]
     with pytest.raises(ValueError):
         project_world_to_svg((0, 0, 0), view="bogus")
+
+
+def test_katulu_proportions_match_series_ratio():
+    from storypipe.procedural.hand import HandProportions
+    from storypipe.procedural.object import KATULU_MEDICINE_BOTTLE
+
+    p = HandProportions.katulu_rig2()
+    d = 2.0 * KATULU_MEDICINE_BOTTLE.radius
+    ratio = p.wrist_to_middle_tip() / d
+    # series: hand_length_px 41.25 / diameter_px 23 ≈ 1.7935
+    assert abs(ratio - (41.25 / 23.0)) < 1e-6
+    assert p.source.get("kind") == "katulu_rig2_series"
+    assert KATULU_MEDICINE_BOTTLE.svg_inner
+    assert KATULU_MEDICINE_BOTTLE.source.get("diameter_px") == 23.0

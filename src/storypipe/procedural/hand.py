@@ -60,6 +60,81 @@ class HandProportions:
     mcp_z: dict[str, float] = field(default_factory=lambda: {
         "thumb": 0.012, "index": 0.074, "middle": 0.078, "ring": 0.074, "pinky": 0.066,
     })
+    # Provenance for visual review (filled by katulu_rig2())
+    source: dict = field(default_factory=dict)
+
+    def wrist_to_middle_tip(self) -> float:
+        """Approximate wrist→middle tip length in world metres (rest)."""
+        return float(self.mcp_z["middle"]) + float(sum(self.middle))
+
+    @classmethod
+    def katulu_rig2(
+        cls,
+        *,
+        hand_length_px: float = 41.25,
+        bottle_diameter_px: float = 23.0,
+        bottle_diameter_m: float = 0.046,
+        series_pin: str = "v2.12.0-candidate",
+        series_commit: str = "154012d3fbcec7a965c86da53b2c753c96dd19d6",
+    ) -> "HandProportions":
+        """Katulu actual character proportions from series measurements.
+
+        Sources (private series ``katulu-series-rig2``):
+        - ``rig2/sequences/hand_length_check.json`` — ``ref_relaxed`` = 41.25 px
+          (pin ``v2.12.0-candidate``; series tip also carries later candidates).
+        - ``library/manifest.json`` ``props.medicine_bottle.views.front.grips.wrap_M``
+          — ``diameter_px`` = 23.
+        - Hand glyph art: ``library/hd/katulu_hd/hands_r4/open_palm.svg`` /
+          ``hold_bottle.svg`` viewBox ``-60 -60 120 120`` with ``scale(1.05)``.
+
+        Scales the anatomical hierarchy so wrist→middle tip / bottle diameter
+        matches ``hand_length_px / bottle_diameter_px`` (≈1.793), not a generic stub.
+        """
+        # Stub hierarchy total (see default field values above)
+        stub = cls()
+        stub_len = stub.wrist_to_middle_tip()
+        target_len = bottle_diameter_m * (hand_length_px / bottle_diameter_px)
+        s = target_len / stub_len
+
+        def _t3(v: tuple[float, float, float]) -> tuple[float, float, float]:
+            return (v[0] * s, v[1] * s, v[2] * s)
+
+        def _scale_map(m: dict[str, float]) -> dict[str, float]:
+            return {k: float(v) * s for k, v in m.items()}
+
+        # Palm width from open_palm silhouette ≈ ±8.75 art px → ~17.5 / 23 * D
+        palm_w = bottle_diameter_m * (17.5 / bottle_diameter_px)
+        return cls(
+            palm_width=palm_w,
+            palm_length=stub.palm_length * s,
+            palm_thickness=stub.palm_thickness * s,
+            thumb=_t3(stub.thumb),
+            index=_t3(stub.index),
+            middle=_t3(stub.middle),
+            ring=_t3(stub.ring),
+            pinky=_t3(stub.pinky),
+            radii=_scale_map(stub.radii),
+            mcp_x=_scale_map(stub.mcp_x),
+            mcp_y=_scale_map(stub.mcp_y),
+            mcp_z=_scale_map(stub.mcp_z),
+            source={
+                "kind": "katulu_rig2_series",
+                "series_pin_hand_length_check": series_pin,
+                "series_git_commit": series_commit,
+                "hand_length_px_ref_relaxed": hand_length_px,
+                "bottle_diameter_px_wrap_M": bottle_diameter_px,
+                "bottle_diameter_m": bottle_diameter_m,
+                "wrist_to_middle_tip_m": target_len,
+                "scale_from_stub": s,
+                "hand_glyph_viewBox": "-60 -60 120 120",
+                "hand_glyph_paths": [
+                    "library/hd/katulu_hd/hands_r4/open_palm.svg",
+                    "library/hd/katulu_hd/hands_r4/hold_bottle.svg",
+                ],
+                "hand_length_check": "rig2/sequences/hand_length_check.json",
+                "grip_meta": "library/manifest.json#props.medicine_bottle.views.front.grips.wrap_M",
+            },
+        )
 
 
 def _limits_for(finger: str, joint_i: int) -> JointLimit:

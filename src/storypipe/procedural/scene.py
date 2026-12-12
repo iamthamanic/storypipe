@@ -52,6 +52,57 @@ class AnchorRef:
 
 DEFAULT_CAMERA = CameraSpec()
 
+# S2_GRAB production camera (from evidence frame_meta) — one camera for the whole shot.
+# Design space 1080×1920; delivery 540×960; body view three_quarter_right (plan).
+# StoryPipe 2D world camera: mode=world, preset=wide, zoom=1, tx=ty=0 (no FOV cone).
+S2_RUN_ID = "R20261212T085816Z-2dbad9"
+S2_CAMERA_DOC = {
+    "source": "evidence-0.8.1-rig2/deliverables/S2_GRAB_24fps_reports/frame_meta.json",
+    "s2_run_id": S2_RUN_ID,
+    "plan_view": "three_quarter_right (Körper), Tisch rechts vorne, Flasche auf dem Tisch",
+    "kind": "storypipe_2d_world",
+    "mode": "world",
+    "preset": "wide",
+    "tx": 0.0,
+    "ty": 0.0,
+    "zoom": 1.0,
+    "unique_across_120_frames": True,
+    "design_width": 1080,
+    "design_height": 1920,
+    "delivery_width": 540,
+    "delivery_height": 960,
+    "aspect": "9:16",
+    "animation_fps": 24,
+    "delivery_fps": 24,
+    "fov_note": "Orthographic/2D world camera — no perspective FOV; framing via wide preset + zoom=1",
+    "key_frames": {
+        "contact": 34,
+        "grip_closed": 37,
+        "lift": 42,
+        "lift_chest": 58,
+        "place": 94,
+        "release": 97,
+    },
+}
+
+# PoC close-up cameras: same shared CRS / project(); view names are presets on one cam.
+# Primary visual-review view = q34 ≈ S2 three_quarter body angle for the hand+bottle insert.
+POC_CLOSEUP_CAMERA = CameraSpec(
+    kind="orthographic",
+    ortho_half_w=0.09,
+    ortho_half_h=0.09,
+    eye=(0.0, 0.0, 0.45),
+    target=(0.0, 0.0, 0.0),
+    up=(0.0, 1.0, 0.0),
+    px_per_meter=1600.0,  # hand+bottle fill review frame after Katulu scale-down
+)
+
+VIEW_TO_S2 = {
+    "front": "supplemental orthographic front (hand insert; S2 body is 3/4)",
+    "side": "supplemental orthographic profile",
+    "q34": "primary — matches S2 plan view three_quarter_right for grip judgment",
+}
+
 
 def world_from_svg_px(x_px: float, y_px: float, *, viewbox=(0.0, 0.0, 120.0, 160.0),
                      px_per_meter: float | None = None,
@@ -98,7 +149,7 @@ def project_world_to_svg(p: tuple[float, float, float], cam: CameraSpec | None =
 
 
 def forearm_attach_anchor(wrist_xyz: tuple[float, float, float],
-                          *, along=(-0.0, 0.01, -0.09)) -> AnchorRef:
+                          *, along=(-0.0, 0.008, -0.045)) -> AnchorRef:
     """Elbow-ish stub in **shared world**, parented to wrist — not a hand-local CRS.
 
     Series forearm SVG will later parent under the same wrist world matrix that
