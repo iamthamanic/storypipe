@@ -53,9 +53,66 @@ Comparison criteria (brief §2):
 | FN risk (own change missed) | hands outside box / anchor pad | dark pixels | none seen on fixtures or production |
 | Extra render time | ~0 | 1 compose + 1 raster per state | 1 raster per state + 1 per overlapping front actor (pose reused) |
 
-## Real production evidence (model-free, frozen inputs)
+## Tier 2 on the immutable handoff package (supersedes the evidence below for EP001 r4 and Benchmark F)
 
-**Package status:** the frozen r4 run directories (`/workspace/katulu-series/runs/...`) were not delivered to this machine
+Package: private `katulu-series` branch `handoff/grokbuild-r4` (`4c358f2`), `handoff/grokbuild_r4_2026-12-12/`, cloned outside
+this repo. `MANIFEST.sha256`: **657 / 657 hashes OK**. Series library = `katulu-series@2a1d50d` (`git archive`). Parents =
+copies of the frozen run dirs `001/R20261211T211608Z-24b397` (EP001 r4) and `BENCH_F/R20261211T210836Z-9c2f55`; their cache
+entries copied from the package `frame_cache/` (package originals untouched). Engine = detached worktree at `d071aa3`
+(engine code identical to `57da32e`; every child `environment.json`: `git_commit d071aa3…`, `git_dirty false`), venv without
+faster-whisper. Command: `rerender <parent> --stage render --current-inputs`.
+
+One environment deviation, recorded, not hidden: the caption font path in the project is Linux-only
+(`/usr/share/fonts/…/Inter-VariableFont_opsz,wght.ttf`); macOS cannot create it (SIP). The project copy points at
+`~/Library/Fonts/Inter-VariableFont_opsz,wght.ttf`, **same SHA-256 `0be2399e…`** as the run's renderer identity. The frame
+cache key contains the font *path*, so cached PNGs cannot be hit here; every frame was re-rasterised and compared to the
+package PNGs by decoded pixels. Because the project file changed, the engine recompiled the timeline from the seeded
+voice/align (`timeline_reuse: recompile (inputs changed: [project])`).
+
+| | Benchmark F | EP001 r4 |
+|---|---|---|
+| child run | `BENCH_F/R20261212T005315Z-1bf149` | `001/R20261212T005332Z-1db4a2` |
+| timeline.json / alignment.json / plan.json vs parent | identical / identical / identical | identical / identical / identical |
+| audio/mix.wav | max 1 LSB (16-bit) difference: FFmpeg 8.0.1 here vs 7.1.6 in the run (loudnorm) | **bit-identical** |
+| speech models | none installed; review transcript `not_evaluated` | same |
+| frames pixel-identical to package PNGs | **204 / 204** | 391 / 502 content frames (9 / 14 shots fully) |
+| coverage parent → tip | 17 visible, 3 off_target, 1 not_visible → **20 visible, 0 off_target, 1 not_visible** | 65 visible → 65 visible (no item changed) |
+| items changed | F01.a1, a2, a3: off_target → **realized_visible** (on_target 0.0 → 1.0, `figure_alpha`) | none |
+| F02.a6 | **realized_not_visible**, not forced (cause below) | — |
+| figure masks | 82 rasters, 1.90 s, 0 fallbacks | 322 rasters, 6.74 s, 0 fallbacks |
+
+**Which EP001 frame differences are engine changes.** Every frame's composed SVG was hashed with 0.5.0 (`a02ed70`) and the
+tip on the same plan + timeline (`svg_hashes.py`, no rasterisation):
+
+| Shots | SVG 0.5.0 vs tip | pixels vs package | Cause |
+|---|---|---|---|
+| B09_S01 (31 frames), B10_S01 (17 frames) | **differ** in exactly those frames | differ in exactly those frames | intended: per-hand over-layer (fingers in front of the bottle, `B09_B10_pkg_vs_tip.png`) |
+| B02_S01 (79), B03_S01 (22 of 59), B05_S01 (10 of 24) | identical | differ | identical SVG, different raster: **79 + 22 + 10 = 111 frames**, exactly the handoff's "111 of 502 SVG-text frames do not re-render bit-identically" (price list, screens, stamp). Package PNGs stay the reference. |
+| other 8 shots | identical | identical | — |
+
+So on real production data the tip changes exactly the two multi-prop shots and nothing else.
+
+**Original B05 insert (hide → hold at the insert cut).** The pre-workaround plan was reconstructed from the package's
+`001r4.plan.json` (only `bank_app`: `held_by` Katulu's right hand instead of `at/scale/z foreground`, and
+`hold:katulu_1:right_hand` instead of `show` at the `insert_low` cut). On the package plan + timeline:
+0.5.0 → **`KeyError: 'from'`** (r4 crash reproduced); `fix/0.5.1` → renders; tip → renders
+(`001/R20261212T005429Z-b46746`): frame 247 `bank_app` hidden, frame 248 (first insert frame) `held` with **no tween**,
+frame 258 (cut to `cu`) hidden again; coverage 65/65 visible. Both props sit in the same hand, so the phone back covers the
+lower half of the app screen (`B05_original_insert_tip.png`): per contract, but the plan should also hide `phone_back` for
+the insert (authoring, not engine).
+
+**Not possible model-free here:** 0.5.0 and `fix/0.5.1` cannot rerender these parents without speech tools: they have no
+seeding path, so `rerender` runs the align stage and fails with `RHUBARB_MISSING`. Their Benchmark F control is the package's
+own Linux replay (`tests/benchF_coverage_051.json`: 0.5.0 = 3 off_target, 0.5.1 = 0, F02.a6 not_visible), which the tip
+matches item for item.
+
+Evidence (private, not in git): `../storypipe-evidence-0.5.1/handoff_r4/` (analysis JSON per run, SVG hash tables, the three
+comparison sheets, the scripts). Engine findings from the package, carried into later milestones: the frame key contains the
+font path rather than only its hash (FR-029), and the handoff's `tokenizers=[REDACTED]` redaction false positive (fixed in 0.6).
+
+## Earlier evidence (0.5.0-built parents, before the package arrived)
+
+**Package status (at that time):** the frozen r4 run directories (`/workspace/katulu-series/runs/...`) were not delivered to this machine
 (searched `~/Downloads`, `/tmp`, `/private/tmp`, Desktop, `storypipe-perf-audit`). What exists: the series inputs
 (`001r4.plan.json`, `BENCH_F.plan.json`, library, registry, the 13 imported r4 voice takes) and complete 0.5.0 runs of EP001 r4
 with those takes in `storypipe-perf-audit/series/runs/001_PERFFULL/`. Evidence was produced in a scratch copy
@@ -132,14 +189,14 @@ Recorded per run in `review/action_coverage.json` → `on_target_check` and the 
 | Gate | Result |
 |------|--------|
 | Tier 1 pytest (fixtures, no speech models), `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` | **137 passed** (55 s) on `57da32e` |
-| Tier 2 model-free render on real production inputs | **PASS with caveats** above (not the frozen r4 run dirs; parent runs = 0.5.0 runs of the same inputs) |
+| Tier 2 model-free render on the immutable handoff package (frozen r4 / F parents) | **PASS**: timeline/alignment/plan identical, F01.a1–a3 fixed, F02.a6 honest fail, only B09/B10 changed by the engine; caveats: font path, 111 text-raster frames, 1-LSB mix on F (FFmpeg version) |
 | Tier 3 full E2E with Qwen3-TTS | **not run** (Qwen3 not available; voices are the imported r4 takes) |
 | Human visual review | **pending_human** — nothing in `visual_review` was written |
 
 ## Remaining gaps (honest)
 
-- Frozen r4 run dirs from GrokBot still not on this machine; evidence uses 0.5.0 parents built from the same inputs.
-- Original B05 plan is a reconstruction; the real one may differ (pose, prop order).
+- Frozen r4 run dirs: now verified on this machine (see "Tier 2 on the immutable handoff package").
+- Original B05 plan is a reconstruction (two fields of the package plan); the real one may differ.
 - F02.a6: same-channel overlap resolution is list order, not start time. Options for a later release: resolve by
   `(start_frame, index)` (changes existing renders, needs a contract note) or a validate-time warning when a later-listed event
   fully covers an earlier one. Data fix today: list the line-start expression before the word event.

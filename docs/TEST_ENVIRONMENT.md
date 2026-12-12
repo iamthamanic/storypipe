@@ -24,8 +24,8 @@ Goal: re-render / compare using existing voice WAVs + alignment / timeline witho
 | Private `katulu-series` checkout | Yes | Shallow clone to `/tmp` for inspection only — **not** in public storypipe |
 | `episodes/001r4.plan.json` | Yes | Present in series repo |
 | `inputs_r4/001/*.wav` + hashes | Yes | Present (13 lines) |
-| Immutable reference **run dir** (`runs/001/...` with `timeline.json`, `alignment.json`, `plan.json`, `utterances.json`, `inputs/`, `frames.json`, `review/`) | Yes | **Missing** from the shallow series clone (`runs/` not in repo tree) |
-| Content-addressed `cache/` for that run | Helpful | Missing |
+| Immutable reference **run dir** (`runs/001/...` with `timeline.json`, `alignment.json`, `plan.json`, `utterances.json`, `inputs/`, `frames.json`, `review/`) | Yes | **Present** in the handoff package (`run_snapshots/`) |
+| Content-addressed `cache/` for that run | Helpful | **Present** (`frame_cache/`: 411 PNGs, voice, align, mix, encode) |
 | Series `library/` + registry matching r4 asset hashes | Yes | Present in series clone |
 | Engine wheel / commit used for r4 (`a02ed70` / 0.5.0) | Baseline | Available as branch base |
 
@@ -39,14 +39,21 @@ Goal: re-render / compare using existing voice WAVs + alignment / timeline witho
 | `rerender --stage voice` / full `produce` | Yes | Tier 3 |
 | `replay` | Re-executes pipeline (may hit voice/align unless caches identical) | Only with cold-cache policy understood |
 
-**Model-free seed (0.5.1):** when `rerender` forces only post-compile stages and the parent run contains `utterances.json`, `alignment.json`, and `timeline.json`, Production hydrates voice/align/compile from the parent, expands shortened voice refs from the registry for provenance, verifies WAV hashes (fail closed), and sets review transcript status to `not_evaluated` (Whisper is not invoked). Tier-1 fixture E2E covers produce → `rerender --stage render`. With `--current-inputs`, parent timeline is reused only when input hashes still match; otherwise compile re-runs. EP001 r4 package E2E remains Tier-2 blocked.
+**Model-free seed (0.5.1):** when `rerender` forces only post-compile stages and the parent run contains `utterances.json`, `alignment.json`, and `timeline.json`, Production hydrates voice/align/compile from the parent, expands shortened voice refs from the registry for provenance, verifies WAV hashes (fail closed), and sets review transcript status to `not_evaluated` (Whisper is not invoked). Tier-1 fixture E2E covers produce → `rerender --stage render`. With `--current-inputs`, parent timeline is reused only when input hashes still match; otherwise compile re-runs. EP001 r4 package E2E: done on the handoff package (see below).
 
-**Tier-2 status (2026-12-12):** the frozen r4 run directories are still not on this machine. Tier 2 was run instead on the
-same real inputs: parents are complete 0.5.0 runs of EP001 r4 with the imported r4 voice takes
-(`storypipe-perf-audit/series/runs/001_PERFFULL/R20261211T234840Z-7efd75`, copied into a scratch series) and a 0.5.0
-Benchmark F run built from those takes; the tip re-rendered them model-free (its venv has no faster-whisper). Results, run ids
-and caveats: `docs/reports/AQF_0.5.1.md` → "Real production evidence". Evidence bundle (private art, not in git):
-`../storypipe-evidence-0.5.1/`.
+**Tier-2 status (2026-12-12, package delivered):** the immutable handoff package (private `katulu-series` branch
+`handoff/grokbuild-r4`, `handoff/grokbuild_r4_2026-12-12/`) is on this machine outside the public repo
+(`~/storypipe-private/katulu-handoff`); `MANIFEST.sha256` verifies 657/657. Library = `katulu-series@2a1d50d`. The frozen
+EP001 r4 and Benchmark F run dirs are the parents; the tip re-rendered them model-free. Results and caveats:
+`docs/reports/AQF_0.5.1.md` → "Tier 2 on the immutable handoff package". Machine-specific facts:
+
+| Item | Value here | In the package runs |
+|---|---|---|
+| OS / CPU | macOS 26 arm64 (Apple M4 Pro) | Linux x86_64 |
+| FFmpeg | 8.0.1 (Homebrew) | 7.1.6 |
+| cairosvg / Pillow | 2.9.1 / 13.0.0 (`uv` venv) | 2.9.1 / 13.0.0 |
+| Caption font | same file (SHA-256 `0be2399e…`) at `~/Library/Fonts/…`; Linux path not creatable (SIP) | `/usr/share/fonts/…/Inter-VariableFont_opsz,wght.ttf` |
+| Consequence | frame keys differ (key holds the font path) → all frames re-rasterised and compared by decoded pixels; 111 SVG-text frames differ at raster level only (identical SVG) | cached PNGs are the reference |
 
 **Rule:** never mutate the immutable r4 reference run; always create a new lineage run.
 
