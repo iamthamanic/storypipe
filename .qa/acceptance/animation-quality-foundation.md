@@ -51,7 +51,7 @@ Stabilize StoryPipe 0.5.0 with three production P0 fixes (prop-state crash, targ
 - Pre-closeout (@ `4f05c4f` review): true model-free review (`not_evaluated` transcript), hydration voice contract + WAV fail-closed, `--current-inputs` timeline compatibility, production `exclusive_on_target_share`, fixture E2E render regress
 
 ## Composition Gate
-- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f` (substantive; tip may include docs SHA sync)
+- HEAD_SHA: `bdea9c7fb34f3e994818a53eecda4a2daad8c5a9` (pre-closeout corrections; tip may include docs SHA sync)
 - Verdict: CLEAR
 - Proof: `.qa/runs/composition-gate-animation-quality-foundation.md`
 - Event: Prop-Event → Frame-State → Pose → Prop-Placement → Compositing → Visibility → Review

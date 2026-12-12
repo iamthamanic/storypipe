@@ -1,7 +1,7 @@
 # Review Ticket — animation-quality-foundation
 
 - BASE_SHA: `a02ed70ea76fec99ae585b7274380d124e2ce483`
-- HEAD_SHA: (pre-closeout corrections; see tip after commit)
+- HEAD_SHA: `bdea9c7fb34f3e994818a53eecda4a2daad8c5a9`
 - Date: 2026-12-12
 - Prior independent review: CHANGES_REQUESTED @ `d7024ab`
 - Prior tip reviewed: `4f05c4f`

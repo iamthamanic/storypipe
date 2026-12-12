@@ -68,4 +68,4 @@ No speculative new rendering architecture — only optional `posed_out` / `posed
 - Base: `a02ed70ea76fec99ae585b7274380d124e2ce483`
 - Reviewed HEAD (CHANGES_REQUESTED): `d7024ab8b1eb4bdb157beca40496995838eeca5f`
 - Prior tip reviewed: `4f05c4fe9d32a99756aa7234d744946fe509f5a0`
-- Tip: (this closeout) pre-closeout corrections 1–5
+- Tip: `bdea9c7fb34f3e994818a53eecda4a2daad8c5a9` — pre-closeout corrections 1–5
