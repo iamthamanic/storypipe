@@ -182,9 +182,11 @@ def render_frames(jobs: list, workers: int = 0, force: bool = False, diverged: l
     differing result is reported in `diverged` and never replaces the cached file. Corrupt cache files are re-rendered."""
     todo = [tuple(j[:5]) + ((j[5] if len(j) > 5 else None), True) for j in jobs] if force else [j for j in jobs if not cached_ok(j[0])]
     if todo:
-        # (0.8) spawn, not fork: forking a multi-threaded parent can deadlock the pool (reproduced: a second fork pool in one
-        # process hung at 0 % CPU); spawn renders at the same speed and costs ~0.07 s per pool (measured, EP001 frames)
-        ctx = mp.get_context("spawn")
+        # (0.8) forkserver, not fork: forking a multi-threaded parent can deadlock the pool (reproduced: a second fork pool in
+        # one process hung at 0 % CPU). The fork server is single-threaded and started once per process with the renderer
+        # preloaded, so later pools fork cheaply from it.
+        ctx = mp.get_context("forkserver")
+        ctx.set_forkserver_preload(["storypipe.render", "cairosvg", "PIL.Image"])
         with ctx.Pool(workers or max(1, min(8, mp.cpu_count()))) as pool:
             for r in pool.imap_unordered(_render_job, todo, chunksize=2):
                 if isinstance(r, dict) and diverged is not None:
