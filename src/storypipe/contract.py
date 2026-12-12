@@ -100,6 +100,11 @@ def capabilities(project=None, library=None) -> dict:
             "rig_joints": "skeleton.joints {name: {part, parent: root|upper|head|<hand>|<joint>, pivot [x,y] | {view: [x,y]}, secondary?}}; pose joints {name: deg | {rot, sx, sy, dx, dy}}; nested parts get relative matrices",
             "secondary": "animation.secondary + joint secondary {driver: torso|head|root_x|root_y, gain, delay, decay, max_deg}: follow-through against the driver's velocity, settles to rest; hands cannot be secondary",
             "head_scale": "pose head_scale [sx, sy] (0.5-1.6): local head squash / stretch about the neck"},
+        "hybrid_layers": {
+            "raster_assets": "(0.8) prop views / background layers as RGBA PNG or PNG sequences (exposure, loop, frame_grips); library-root bound, hashed, engine-made <image>",
+            "render3d": "(0.8) project render3d {command, version, timeout_s}: GLB job/1.0 -> renderer -> output/1.0 validated -> raster layer with projected pivot / grips (render3d.import_layer); fail closed",
+            "review_profiles": "(0.8) produce --draft: visibility counterfactual + Whisper not_evaluated; final runs everything",
+            "qa_cache": "(0.8) cache/qa/visibility keyed by composed SVG hashes + method/threshold/renderer versions"},
         "contacts_and_grips": {
             "contract": "(0.7, 3.7) prop grips (library props.<id>.views.<view>.grips {name: {at, type, hand_shapes, sides, rot_range, over}}), hold:<actor>:<anchor>:<grip>, held_by.grip, channel contact",
             "landmarks": "review/frame_meta.json 1.1: world + screen landmarks (hands, anchors, hip, neck, ground, joints, walk feet, prop grips), prop_states, hand_shapes, planted; coordinate spec in 'coordinates'",

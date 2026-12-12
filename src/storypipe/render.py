@@ -182,7 +182,9 @@ def render_frames(jobs: list, workers: int = 0, force: bool = False, diverged: l
     differing result is reported in `diverged` and never replaces the cached file. Corrupt cache files are re-rendered."""
     todo = [tuple(j[:5]) + ((j[5] if len(j) > 5 else None), True) for j in jobs] if force else [j for j in jobs if not cached_ok(j[0])]
     if todo:
-        ctx = mp.get_context("fork")
+        # (0.8) spawn, not fork: forking a multi-threaded parent can deadlock the pool (reproduced: a second fork pool in one
+        # process hung at 0 % CPU); spawn renders at the same speed and costs ~0.07 s per pool (measured, EP001 frames)
+        ctx = mp.get_context("spawn")
         with ctx.Pool(workers or max(1, min(8, mp.cpu_count()))) as pool:
             for r in pool.imap_unordered(_render_job, todo, chunksize=2):
                 if isinstance(r, dict) and diverged is not None:
@@ -190,37 +192,44 @@ def render_frames(jobs: list, workers: int = 0, force: bool = False, diverged: l
     return len(todo)
 
 
+def png_size(p) -> tuple[int, int]:
+    """Width / height from the PNG IHDR chunk (no decode)."""
+    with open(p, "rb") as fh:
+        head = fh.read(24)
+    if head[:8] != PNG_SIG:
+        raise StoryPipeError("FRAME_INVALID", f"{p} is not a PNG", stage="encode")
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
 def encode(frames: list[Path], audio: Path, out: Path, project, width: int, height: int) -> dict:
-    from PIL import Image
+    """(0.8) FFmpeg reads the PNG sequence directly (image2 over an ordered symlink list) instead of Pillow decoding every
+    frame into a rawvideo pipe: measured on EP001 r4 (512 frames) 2.39 s vs 4.97 s, framemd5 of the decoded video identical."""
+    import os
+    import tempfile
     fm, enc = project.fmt, project.data["encode"]
     afps, dfps = fm["animation_fps"], fm["delivery_fps"]
     if dfps % afps:
         raise StoryPipeError("BAD_FPS", "delivery_fps must be an integer multiple of animation_fps", stage="encode")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp.mp4")
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}",
-           "-r", str(afps), "-i", "-", "-i", str(audio), "-map", "0:v", "-map", "1:a", "-vf", f"fps={dfps}",
-           "-c:v", "libx264", "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-profile:v", "high",
-           "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-ar", str(fm["sample_rate"]), "-ac", str(fm["audio_channels"]),
-           "-movflags", "+faststart", str(tmp)]
-    t0, c0 = time.perf_counter(), proc._child_cpu()
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        for fp in frames:
-            im = Image.open(fp).convert("RGB")
-            if im.size != (width, height):
-                raise StoryPipeError("FRAME_SIZE", f"{fp} is {im.size}", stage="encode")
-            p.stdin.write(im.tobytes())
-        p.stdin.close()
-    except BrokenPipeError:
-        pass
-    err = p.stderr.read().decode()
-    rc = p.wait()
-    proc.record(cmd, rc, time.perf_counter() - t0, proc._child_cpu() - c0, err, note=f"rawvideo stdin, {len(frames)} frames")
-    if rc != 0:
-        raise StoryPipeError("ENCODE_FAILED", err[-600:], stage="encode")
+    with tempfile.TemporaryDirectory(prefix="sp-enc-") as td:
+        for i, fp in enumerate(frames):
+            if png_size(fp) != (width, height):
+                raise StoryPipeError("FRAME_SIZE", f"{fp} is {png_size(fp)}", stage="encode")
+            os.symlink(Path(fp).resolve(), Path(td) / f"{i:06d}.png")
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-framerate", str(afps), "-start_number", "0",
+               "-i", str(Path(td) / "%06d.png"), "-i", str(audio), "-map", "0:v", "-map", "1:a", "-vf", f"fps={dfps}",
+               "-c:v", "libx264", "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-profile:v", "high",
+               "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-ar", str(fm["sample_rate"]), "-ac", str(fm["audio_channels"]),
+               "-movflags", "+faststart", str(tmp)]
+        t0, c0 = time.perf_counter(), proc._child_cpu()
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        proc.record(cmd, p.returncode, time.perf_counter() - t0, proc._child_cpu() - c0, p.stderr, note=f"image2 sequence, {len(frames)} frames")
+    if p.returncode != 0:
+        raise StoryPipeError("ENCODE_FAILED", p.stderr[-600:], stage="encode")
     tmp.replace(out)
-    return {"command": cmd[:-1] + [str(out)], "frames_in": len(frames)}
+    shown = [c if not c.startswith(td) else "<frame sequence>/" + Path(c).name for c in cmd[:-1]]
+    return {"command": shown + [str(out)], "frames_in": len(frames), "input": "image2"}
 
 
 def faststart(path: Path) -> bool:

@@ -773,7 +773,7 @@ class Production:
     def s_encode(self):
         frames = self.state["frames"]
         key = sha_json({"frames": [p.name for p in frames], "audio": sha_file(self.state["mix"]), "enc": self.project.data["encode"],
-                        "fmt": self.project.fmt, "w": self.W})
+                        "fmt": self.project.fmt, "w": self.W, "encoder": "image2-0.8"})
         out = self.deliverable("mp4")
         cached = self.cache / "encode" / f"{key}.mp4"
         with self.tr.step("encode", "h264_aac_faststart", encode, inputs={"key": key}, params=self.project.data["encode"]) as r:
@@ -783,7 +783,9 @@ class Production:
             else:
                 info = encode(frames, self.state["mix"], out, self.project, self.W, self.H)
                 cached.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(out, cached)
+                part = cached.with_suffix(f".part{os.getpid()}")
+                shutil.copyfile(out, part)
+                part.replace(cached)  # atomic: a parallel produce never reads a half-copied MP4
                 r["reason"] = "forced" if "encode" in self.force_stages else "cache_miss"
                 r["result"] = {"command": " ".join(info["command"][:6]) + " ...", "frames_in": info["frames_in"]}
             r["outputs"] = [out]

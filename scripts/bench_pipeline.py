@@ -59,8 +59,14 @@ def one(kind: str, project: Path, parent: Path, plan_swap: Path | None, profile:
         shutil.copyfile(plan_swap, ep_path)
     orig_init = P.Production.__init__
 
+    import inspect
+    takes_profile = "review_profile" in inspect.signature(orig_init).parameters  # engines before 0.8 have no profiles
+
     def init(self, *a, **k):  # the profile is a Production option; rerender() keeps its own defaults otherwise
-        k.setdefault("review_profile", profile)
+        if takes_profile:
+            k.setdefault("review_profile", profile)
+        elif profile != "final":
+            raise SystemExit("this engine has no review profiles")
         orig_init(self, *a, **k)
     P.Production.__init__ = init
     r0, c0 = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -78,12 +84,14 @@ def one(kind: str, project: Path, parent: Path, plan_swap: Path | None, profile:
     wall = time.perf_counter() - t0
     r1, c1 = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = (r1.ru_utime + r1.ru_stime - r0.ru_utime - r0.ru_stime) + (c1.ru_utime + c1.ru_stime - c0.ru_utime - c0.ru_stime)
-    rss = max(r1.ru_maxrss, c1.ru_maxrss)
-    rss_mb = rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024  # macOS reports bytes, Linux KiB
+    unit = (1024 * 1024) if sys.platform == "darwin" else 1024  # macOS reports bytes, Linux KiB
+    rss_mb = max(r1.ru_maxrss, c1.ru_maxrss) / unit
+    self_mb, child_mb = r1.ru_maxrss / unit, c1.ru_maxrss / unit  # lifetime maxima (this process / largest child)
     if res.get("status") != "ok":
         raise SystemExit(f"{kind}: {res.get('error')}")
     info = stage_seconds(Path(res["run"]))
-    return {"kind": kind, "run": res["run"], "wall_s": round(wall, 3), "cpu_s": round(cpu, 3), "peak_rss_mb": round(rss_mb, 1), **info}
+    return {"kind": kind, "run": res["run"], "wall_s": round(wall, 3), "cpu_s": round(cpu, 3), "peak_rss_mb": round(rss_mb, 1),
+            "self_rss_mb": round(self_mb, 1), "child_rss_mb": round(child_mb, 1), **info}
 
 
 def main(argv=None):
@@ -103,7 +111,7 @@ def main(argv=None):
             r = one(kind, project, parent, Path(a.delta_plan).resolve() if kind == "delta" else None, a.profile)
             r["rep"] = i + 1
             rows.append(r)
-            print(json.dumps({k: r[k] for k in ("kind", "rep", "wall_s", "cpu_s", "peak_rss_mb", "frames_rendered", "qa_cache")}), flush=True)
+            print(json.dumps({k: r[k] for k in ("kind", "rep", "wall_s", "cpu_s", "peak_rss_mb", "self_rss_mb", "child_rss_mb", "frames_rendered", "qa_cache")}), flush=True)
     from importlib import metadata
     env = {"python": platform.python_version(), "machine": platform.machine(), "system": platform.platform(),
            "cpu_count": os.cpu_count(), "cairosvg": metadata.version("cairosvg"), "pillow": metadata.version("pillow"),
