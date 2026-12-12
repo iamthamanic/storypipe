@@ -84,6 +84,15 @@ event marked as agent-supplied.
 - Inserts (0.4.6): camera mode prop frames the first world prop where it is at the set-up start (held props included). A prop that must sit on the background foreground layer (counter, desk front) gets z foreground.
 - Crowds (0.4.1, contract 3.4): staging never pushes a body out of frame; loosen overlap for one block with `blocks[].staging` (e.g. max_overlap 0.6).
 
+## Animation control, contacts, hybrid layers (0.6 to 0.8)
+- Timing is authored data: `animation.exposure`, channel `hold`, clip `keys` (kind / tween / ease / via / moving_hold), `end: hold`.
+  `cut_policy`, `key_swaps`, `channel_order` and `secondary` change renders only when set (legacy otherwise).
+- Head / body views: `head_view` + channel `view`; the rig must list the pair in `view_combinations` (else plan error).
+- Grips and contacts are data (`grips`, `hold:<a>:<anchor>:<grip>`, channel `contact`); the engine measures, it does not solve IK.
+- Run `animqa` (`--shot/--event/--flip/--register/--sbs`) and read `review/frame_meta.json`; not_evaluated is never a pass.
+- Raster / 3D layers enter only as validated library rasters (render3d job -> output -> `import_layer` -> `assets manifest-patch`).
+- `produce --draft` is for iteration only; a draft is never a final candidate.
+
 ## Run directory `runs/<episode>/<run_id>/`
 - `trace.jsonl`: a span tree (run, stage, step, then subprocess/asset/qa events). Each event's `source` is engine or agent.
 - Reports and records: `production_report.md`, `production_log.md`, `environment.json`, `inputs/` (the exact structured inputs), `preflight.json`.

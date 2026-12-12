@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.8.0] - 2026-12-12
+
+Hybrid raster / 3D layers and measured performance work (master brief FR-023 to FR-032). Plan contract unchanged (3.7);
+new library / project data only. Real EP001 r4 and Benchmark F plans compose byte-identical SVGs to 0.5.1 (512/512, 204/204).
+
+### Added
+- Typed raster assets: RGBA PNGs and PNG sequences (exposure, loop, per-frame grips) as prop views and background /
+  foreground layers; library-root bound, PNG / size / alpha checks, frame hashes re-verified, engine-made `<image>` with a
+  data URI (the SVG sanitizer still rejects images in authored art).
+- `render3d` adapter contract (job / output 1.0): hashed local GLB (embedded data only, uniform scale unless an approval is
+  recorded), explicit camera, sandboxed renderer subprocess (argv, scrubbed env, timeout), output validation, import as a
+  raster layer whose anchor and grips are the projected pivot / contact points. Reference renderer for the contract tests;
+  the KATULU Three.js PoC runs through a private bridge outside the repo.
+- QA cache for the visibility counterfactual (`cache/qa/visibility`), `produce --draft` review profile,
+  `scripts/bench_pipeline.py`, `scripts/bench_render.py`.
+
+### Changed
+- Encode feeds FFmpeg the PNG sequence (image2) instead of a Pillow rawvideo pipe: EP001 2.39 s vs 4.97 s, decoded frames
+  identical. Encode cache key versioned; cache copy atomic.
+- Render pool uses `forkserver` (renderer preloaded) instead of `fork`: a fork pool in a multi-threaded parent deadlocked in a
+  reproduction; wall time unchanged.
+
+### Fixed
+- A truncated / corrupt cached frame PNG was reused; now re-rendered. A forced re-render with different bytes for the same
+  key overwrote the cached reference (which older runs point at); the reference is kept and the new bytes are reported.
+
+### Measured (EP001 r4 package, model-free, 3 runs)
+- warm rerender 39.2 s (0.7) → 13.4 s (0.8); cold 39.5 s → 41.0–41.6 s. Details and every GO / NO-GO: `docs/reports/PERF_0.8.md`.
+
 ## [0.7.0] - 2026-12-12
 
 Contacts, interactions and the completed animation quality suite (master brief FR-014 to FR-022). Contract **3.7**

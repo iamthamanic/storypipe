@@ -1,4 +1,4 @@
-# StoryPipe animation technique capability matrix (0.7.0)
+# StoryPipe animation technique capability matrix (0.8.0)
 
 Status codes:
 
@@ -41,12 +41,14 @@ Status codes:
 | Storyboards / animatics | P | `preview` / review storyboard |
 | Expressive key poses | A / T | Poses + coverage stages |
 | Visual & technical acceptance | P / A | Coverage stages + human `visual_review`; animqa evidence only |
+| Raster / 3D layers | T / A | (0.8) typed RGBA PNG / sequences; render3d contract (GLB -> validated RGBA + projected points); real PoC run through a private bridge; shared calibrated camera across views still missing in the PoC |
+| Draft / final review | P | (0.8) `--draft` skips slow QA explicitly (not_evaluated); QA cache makes warm final reviews fast |
 
 ## Backend decision (2026-12-12)
 
 StoryPipe (deterministic SVG engine) stays the primary production backend. OpenToonz is **not** integrated productively; the
 OTZ proof of concept stays a reference only (its findings fed the 0.5.1 prop and coverage fixes, see
-`docs/reports/AQF_0.5.1.md`). Meshy / Three.js are out of scope for 0.5.1. No mesh deform, full IK or OTZ plugins.
+`docs/reports/AQF_0.5.1.md`). Meshy / Three.js were out of scope for 0.5.1; 0.8 adds only the optional local render3d adapter contract (no Three.js in the engine). No mesh deform, full IK or OTZ plugins.
 
 ## Roadmap after 0.5.1 (status at 0.6.0)
 
@@ -61,6 +63,6 @@ Each item extends an existing subsystem; none adds a parallel one. Order is a pr
 | **done 0.7.0** Extended grip anchors and contact phases | `held_by` / `hold:<actor>:<anchor>`, hand glyph `over`, rig `anchors` | named grip points per prop; approach / contact / release phases in prop state; animqa contact check with prop landmarks |
 | **done 0.6.0 (engine contract)** Support for improved character rigs | library manifest + rig validation, outfits, mouth sets, `assets manifest-patch` | new rig data validates and renders through the same compose path; no engine branch per character |
 | **done 0.6.0** Primary / secondary motion passes | `body` motion (squash / stretch / smear), `talk_motion`, attachments | secondary pass driven by the primary pass's landmarks (follow-through, drag), toggleable per actor |
-| Three.js raster integration after asset prototype acceptance | `assets stage/import`, raster layers in compose, frame cache | only after a human-accepted asset prototype; pre-rendered rasters enter as library assets, not a second renderer |
+| **contract done 0.8.0 (real art blocked)** Three.js raster integration after asset prototype acceptance | `assets stage/import`, raster layers in compose, frame cache | only after a human-accepted asset prototype; pre-rendered rasters enter as library assets, not a second renderer |
 
 Review and acceptance stay on the existing paths: `review/`, `action_coverage.json` stages, `visual_review` (human), animqa.

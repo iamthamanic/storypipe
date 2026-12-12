@@ -199,6 +199,32 @@ KEY = { "pose", "frames"?: 4, "kind"?: key|start|anticipation|breakdown|switch|i
   front/back views only), `--sbs <run>` side-by-side sheets paired by word-anchored time (unequal lengths documented, never
   stretched). Every check reports its basis; missing data is `not_evaluated`, partial checks are never aggregated to pass.
 
+## 0.8.0 additions (library / project data and CLI; the plan contract stays 3.7)
+
+- **Typed raster assets (library manifest):** a prop view `{"raster": "<file>.png" | ["<f1>.png", ...], "anchor": [x, y],
+  "exposure"?: 1-24, "loop"?: true, "frame_grips"?: [{grip: [x, y]}, ...], "grips"?: {...}, "source"?: {...}}` or a background
+  layer given as a `.png` path / `{"raster": ...}`. Only PNG, inside the library root (symlinks resolved), at most 8192 px a side
+  and 64 MB, sequences of equal size; props and foreground layers must be straight-alpha RGBA, a background `back` layer may be
+  opaque. The index stores every frame hash (re-verified at use); the engine embeds the image as a data URI in its own
+  `<image>` (frame key covers the pixels). Authored SVG files still may not contain `<image>`.
+- **render3d (project):** `"render3d": {"command": [argv...], "version": "<pinned>", "timeout_s": 300, "env": {allowlisted}}`.
+  Job `storypipe.render3d.job/1.0` = hashed local GLB (binary glTF 2, embedded buffers / images only), normalisation
+  (metres, +Y up, +Z front, one uniform size; `axis_scale` other than uniform only with `nonuniform_approval {by, reason}`),
+  camera (orthographic | perspective, explicit), size, frames (yaw / pitch, optional screen UI PNG), contacts in bbox space.
+  The renderer writes `output.json` (`storypipe.render3d.output/1.0`: job hash, renderer name / version, frames with
+  projected `pivot` and contact points `[x, y, visible]`); the engine validates hashes, sizes, RGBA and points, then
+  `render3d.import_layer` turns it into a raster prop spec (anchor = projected pivot, grips = projected points, `source` =
+  job / renderer). A sequence whose projected pivot moves is refused (needs one calibrated camera). Errors:
+  `RENDER3D_NOT_CONFIGURED | RENDER3D_FAILED | RENDER3D_TIMEOUT | RENDER3D_NO_OUTPUT | RENDER3D_OUTPUT | GLB_INVALID |
+  GLB_EXTERNAL_URI | GLB_NONUNIFORM_SCALE`. SVG-only projects never load this path.
+- **Caches:** the visibility counterfactual is cached under `cache/qa/visibility` keyed by the composed SVG hashes of every
+  sample frame (actual + counterfactual), the method version, thresholds and the CairoSVG version; entries are written
+  atomically and a corrupt entry is recomputed (`QA_CACHE_CORRUPT`). A frame PNG is reused only when complete (PNG signature +
+  IEND). A forced re-render that yields different bytes for the same key keeps the cached reference and parks the new bytes in
+  `cache/frames_diverged/` (reported).
+- **Review profiles:** `produce --draft` (Production `review_profile="draft"`) skips the visibility counterfactual and
+  Whisper; those checks and a `review_profile` check are `not_evaluated`, so a draft is never a final candidate.
+
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,
   mouth_set, voices{lang: voice_id}, approval{status, by, at}, samples, qa, changes[]`. Older versions in `<id>/history/vN.json`.

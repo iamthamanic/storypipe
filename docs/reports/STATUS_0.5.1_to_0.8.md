@@ -14,7 +14,11 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | 0.5.1 Tier 2 on the immutable handoff package | `8b61f7b` | — | real EP001 r4 + Benchmark F model-free rerender | VERIFIED_PRODUCTION (with documented caveats) |
 | 0.6.0 animation control + rig contract | `f2ae114` | 163 passed | pytest, wheel+sdist, twine check, src lint delta 0, composition gate test; real-data legacy: 0.6 SVG = 0.5.1 SVG (EP001 512/512, F 204/204) | VERIFIED_FIXTURE |
 | 0.7 engine | `7b12162` | 173 passed | pytest | — |
-| 0.7.0 docs / version | this commit (see `git log`) | 173 passed | pytest, build, twine check; real EP001 animqa + SBS | VERIFIED_FIXTURE + real-data QA run |
+| 0.7.0 docs / version | `79f229b` | 173 passed | pytest, build, twine check; real EP001 animqa + SBS | VERIFIED_FIXTURE + real-data QA run |
+| 0.8 hybrid layers | `f652cc1` | 179 passed | pytest; real PoC renderer through the contract | VERIFIED_FIXTURE + real PoC run |
+| 0.8 cache / draft | `67b414c` | 182 passed | pytest | VERIFIED_FIXTURE |
+| 0.8 measured optimisations | `3aefd0a`, `3f95903` | 182 passed | pytest; EP001 benchmarks (3 runs) | BENCHMARK_GO / NO_GO list in `PERF_0.8.md` |
+| 0.8.0 docs / version | this commit (see `git log`) | 182 passed | pytest, build, twine check; legacy SVG identity 512/512 + 204/204 | candidate |
 
 ## FR status
 
@@ -42,8 +46,17 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | FR-020 contact / staging QA | 0.7 | VERIFIED_FIXTURE | prop-over-face / foot slide / crops |
 | FR-021 construction / canon | 0.7 | VERIFIED_FIXTURE (series side rules BLOCKED_EXTERNAL) | laterality test; existing construction checks |
 | FR-022 side-by-side | 0.7 | VERIFIED_PRODUCTION (EP001 package vs 0.7 run) | SBS test + EP001 sheets |
-| FR-023–FR-032 | 0.8 | NOT_STARTED | — |
-| FR-033 handoff | final | NOT_STARTED | — |
+| FR-023 raster assets | 0.8 | VERIFIED_FIXTURE | `test_v080.py` |
+| FR-024 Three.js adapter | 0.8 | IMPLEMENTED_VERIFIED (contract) + real PoC run (private bridge) | `test_v080.py`; `v08_render3d/` |
+| FR-025 shared camera / projection | 0.8 | VERIFIED_FIXTURE; real multi-view BLOCKED_EXTERNAL (PoC fits camera per view) | projected-grip test; import refusal on PoC output |
+| FR-026 hybrid compositing | 0.8 | VERIFIED_FIXTURE; real Katulu scenes BLOCKED_EXTERNAL (approved rig + split furniture layers) | raster FG / held raster tests |
+| FR-027 phone display / scale | 0.8 | VERIFIED_FIXTURE (UI swap, back view, uniform scale, non-uniform rejected); final scale = canon decision Q-002 | UI test |
+| FR-028 profiling | 0.8 | DONE (EP001 package, 3 runs, CSV) | `PERF_0.8.md` |
+| FR-029 cache / invalidation | 0.8 | BENCHMARK_GO (QA cache, integrity); font-path key BENCHMARK_NO_GO (deferred to a renderer bump) | `test_v080_perf.py` |
+| FR-030 renderer / encode | 0.8 | image2 encode GO; forkserver GO; resvg NO_GO; workers / persistent pool NO_GO; text-to-path NO_GO (engine) | `PERF_0.8.md` |
+| FR-031 layer / atlas | 0.8 | BENCHMARK_NO_GO (Amdahl-bounded, exactness risks) | `PERF_0.8.md` |
+| FR-032 draft / final | 0.8 | IMPLEMENTED_VERIFIED | draft test |
+| FR-033 handoff | final | REVIEW_READY as a technical candidate with the external blockers below; not merged | this report, PR #1 |
 
 ## Findings carried forward (from the handoff package)
 - Frame cache key holds the caption font *path* (not only its hash): a different install path misses the cache although the
@@ -52,9 +65,30 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
   change the bytes behind an older run's `frames.json` (FR-029, EDGE-003/009).
 - Redaction false positive `tokenizers=[REDACTED]`: fixed in 0.6.0.
 
+## 14 r4 findings: engine evidence vs art / direction
+| # | Engine (this train) | Still needs (art / direction, GrokBot) |
+|---|---|---|
+| 1 neck / collar | rig joints, head views, construction checks (0.6/0.7) | separate neck / collar parts with pivots |
+| 2 shoulders / arms / gaps | joints with pivots, nested parts once, landmarks | new upper / lower arm + shoulder art |
+| 3 pointing into camera | limb foreshortening (0.5), head views, camera keys | perspective arm / hand drawing |
+| 4 extreme emotion | key kinds impact / switch / smear, head squash | impact / smear drawings |
+| 5 fangs across visemes | library fang validation (existing), laterality checks | review of all mouth sets |
+| 6 EASY! abrupt | keys, exposure on ones, zoom curves, cut policy | the authored EASY! hook |
+| 7 high / low static | head / body views, view combinations | high / low views drawn and approved |
+| 8 head and body coupled | independent views + head lead | turn drawings |
+| 9 actions glued to lines | per-key timing, offsets, exposures, holds | re-directed timing |
+| 10 props / hands / contact | grips with rules, contact channel, per-frame grip QA, multi-prop layering (0.5.1, real B09/B10) | grip rules + hand variants per prop |
+| 11 hands / props out of frame | landmarks + crop / prop-over-face QA | staging decisions |
+| 12 outro point held too long | moving hold, end hold, secondary | new outro direction |
+| 13 static views instead of turns | in-shot view swaps, breakdown keys | back-3/4 art |
+| 14 Benchmark F | F01.a1–a3 fixed on the real package; F02.a6 honest fail + list-order warning / channel_order | re-staged F02.a6 |
+
 ## External blockers (exact needs)
 | Needed | Owner | Blocks |
 |---|---|---|
 | Katulu views (back-3/4, high/low), neck/collar, shoulder, elbow/wrist parts with pivots, tie / earring / hem joint art, impact / smear drawings, hand/grip variants | GrokBot (Rigging 2.0) | production evidence for FR-009–FR-012, FR-014–FR-016, FR-021 |
 | Tier 3 stack (Qwen3-TTS, Whisper, Rhubarb) | GrokBot | Tier-3 smoke before production release |
 | Human visual review of B09/B10 grips and the B05 two-props-in-one-hand insert | Ben / GrokBot | final approval (not engine) |
+| Calibrated shared camera across views in the Three.js PoC (fixed px/m, fixed pivot) + split furniture layers (front / back) | 3D asset agent | real FR-025 / FR-026 multi-view sequences |
+| Approved phone scale and hand proportions (0.481 design vs 0.509 model; 15 / 24 cm) | Ben / GrokBot | FR-027 production scale |
+| Grip rules, contact points, walk feet, construction side rules in the series library | GrokBot | production grip / contact / laterality QA (now not_evaluated) |
