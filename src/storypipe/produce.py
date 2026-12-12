@@ -78,8 +78,12 @@ def new_run_id() -> str:
 VISIBILITY_VERSION = "vis-0.8"  # bump when the visibility / on-target method changes (invalidates the QA cache)
 
 FRAME_META_COORDS = {
-    "landmarks": "world px of the project design space (format width x height, y down) before camera; hands carry [x, y, rot_deg]",
+    "landmarks": "world px of the project design space (format width x height, y down) before camera; hands carry [x, y, rot_deg]; joint:name = pivot; joint_tip:name = distal child pivot (or short offset)",
     "landmarks_screen": "landmarks through the frame camera (zoom/translate, tilt, low/high warp), in output px of this run",
+    "caption_bbox": "laid-out caption glyph box in design-space px (same space as heads for geometric_checks)",
+    "caption_bbox_screen": "caption_bbox scaled to this run's output resolution (delivery overlay / crop sheets)",
+    "part_variants": "<actor> -> {part: variant} actually swapped this frame (bend_drawings / pose parts)",
+    "joint_angles": "<actor>:<joint> -> {rot,dx,dy,sx,sy} channels applied this frame",
     "hands / props / bodies / heads": "screen boxes [x0, y0, x1, y1]; props from the drawn prop placement",
     "prop_states": "per prop: mode, grip_world, rot_deg, scale, box_world, box_screen, actor/anchor/grip when held",
     "hand_shapes": "<actor>:<hand> -> hand glyph shown in this frame (pose or hand event)",
@@ -632,12 +636,27 @@ class Production:
                         pad = 40.0 * float(info["A"][0])
                         sx0, sy0 = aw[0] * cam["zoom"] + cam["tx"], aw[1] * cam["zoom"] + cam["ty"]
                         hands_xy[f"{iid}:{name}"] = [sx0 - pad, sy0 - pad, sx0 + pad, sy0 + pad]
-            meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap and cap["bbox"], "heads": heads, "camera": cam,
+            # Part variants actually swapped this frame (bend/foreshorten / pose parts) — E-6 evidence.
+            part_variants = {}
+            joint_angles = {}
+            for iid, info in posed.items():
+                swapped = ((info.get("res") or {}).get("swapped") or {})
+                if swapped:
+                    part_variants[iid] = dict(swapped)
+                for jn, ch in (((info.get("res") or {}).get("joint_angles")) or {}).items():
+                    joint_angles[f"{iid}:{jn}"] = ch
+            # caption_bbox: design-space (geometric_checks vs heads). caption_bbox_screen: output px
+            # for delivery overlays (E-6/E-7 handoff — never omit when a caption was laid out).
+            cap_bbox = cap["bbox"] if cap else None
+            cap_bbox_screen = [round(v * self.scale, 1) for v in cap_bbox] if cap_bbox else None
+            meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap_bbox, "caption_bbox_screen": cap_bbox_screen,
+                       "heads": heads, "camera": cam,
                        "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"],
                                                    state=st, project=self.project, posed=posed),
                        "hands": hands_xy, "landmarks": landmarks, "landmarks_screen": landmarks_screen,
                        "props": {pid: m_["box_screen"] for pid, m_ in props_meta.items()}, "prop_states": props_meta,
-                       "hand_shapes": shapes, **({"planted": planted} if planted else {}),
+                       "hand_shapes": shapes, "part_variants": part_variants, "joint_angles": joint_angles,
+                       **({"planted": planted} if planted else {}),
                        "frame_w": self.W, "frame_h": self.H,
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
                        "caption": st["caption"] and " ".join(st["caption"]["words"]),

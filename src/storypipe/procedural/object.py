@@ -49,8 +49,14 @@ class CylinderObject:
 
     def capsule_penetration(self, a: tuple[float, float, float], b: tuple[float, float, float],
                             rad: float, samples: int = 6) -> float:
-        """Max radial penetration of a capsule into the body cylinder (0 = clear)."""
-        worst = 0.0
+        """Signed radial overlap of a capsule vs the body/cap cylinder.
+
+        Positive = penetration into the solid; negative = clearance; 0 = exact
+        surface contact. Returns the **maximum** signed value over samples (worst
+        penetration). Segments that never overlap the cylinder's Y range return a
+        large negative clearance (not 0 — 0 would falsely look like contact).
+        """
+        worst = None
         for i in range(samples + 1):
             t = i / samples
             p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
@@ -60,9 +66,9 @@ class CylinderObject:
             r_obj = self.radius if y <= self.axis_y1 else self.cap_radius
             dist = math.hypot(p[0] - self.center[0], p[2] - self.center[2])
             pen = (r_obj + rad) - dist
-            if pen > worst:
+            if worst is None or pen > worst:
                 worst = pen
-        return worst
+        return float(worst) if worst is not None else -1.0
 
     def surface_normal_at(self, p: tuple[float, float, float]) -> tuple[float, float, float]:
         dx, dz = p[0] - self.center[0], p[2] - self.center[2]

@@ -615,6 +615,9 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     out = {"root": root, "head": head, "upper": upper, "hands": hand_m, "wrists": wrists, "swapped": swapped, "hand_shapes": shapes}
     if joint_m:
         out["joints"] = joint_m
+    # Authoritative joint channels applied this frame (for frame_meta / E-7 evidence).
+    if spec.get("joints"):
+        out["joint_angles"] = {n: joint_values(v) for n, v in spec["joints"].items()}
     return out
 
 

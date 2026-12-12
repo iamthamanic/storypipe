@@ -3,7 +3,8 @@
 **Status:** design + isolated PoC only. Tip base on branch `feat/animation-quality-foundation` (verify at commit).  
 **Gate:** `storypipe procedural-hand --experimental` — **not** on `produce` / `compose` / `interact`.  
 **Scene:** Katulu medicine-bottle grab only. Visual acceptance before any production wiring.  
-**GrokBot inbox:** `~/storypipe-private/evidence-procedural-hand/VISUAL_REVIEW_FOR_GROKBOT/` (see `PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md`).
+**GrokBot inbox (SVG capsule, intact):** `~/storypipe-private/evidence-procedural-hand/VISUAL_REVIEW_FOR_GROKBOT/`  
+**Three.js compare package:** `~/storypipe-private/evidence-procedural-hand/VISUAL_COMPARE_THREEJS/` (see `PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md`).
 
 ## 1. Inventory — reuse first
 
@@ -37,15 +38,16 @@
 
 | Module | Responsibility | Non-responsibility |
 |---|---|---|
-| `hand.py` | Proportions, joint hierarchy, limits, FK, thumb opposition, coupling | Meshing, skinning weights (future) |
-| `object.py` | Bottle cylinder from grip meta / SVG bounds | Full mesh BVH |
-| `grasp.py` | Approach sampling, knuckle-first wrap, score, **no silent fallback** | Timeline, drawing |
+| `hand.py` | Proportions, joint hierarchy, limits, FK, thumb opposition, coupling | Final sculpted mesh assets |
+| `object.py` | Bottle cylinder from grip meta / SVG bounds (signed tip distance) | Full mesh BVH |
+| `grasp.py` | Approach sampling, knuckle-first wrap, **anatomical gates** (thumb opposition required, palm contact, ≥3 distinct fingers), fail-closed | Timeline, drawing |
 | `motion.py` | Phase clip + slip assert | Compose / interact mutation |
-| `scene.py` | Shared hybrid CRS, camera ownership, anchors, project() | Full Three.js scene graph / produce wiring |
-| `svg_render.py` | Katulu stroke/fill via **shared** project(); forearm on wrist | Production compose |
-| `poc.py` | Headless evidence + `shared_scene` manifest | Produce pipeline |
+| `scene.py` | Shared hybrid CRS, camera ownership, anchors, project() | Full actor hierarchy / produce wiring |
+| `svg_render.py` | Katulu stroke/fill via **shared** project(); forearm on wrist (capsule PoC) | Production compose |
+| `three_export.py` | Pose JSON for private Three.js consumer (same CRS) | WebGL itself |
+| `poc.py` | Headless evidence + SVG package + Three compare package | Produce pipeline |
 
-**Private (optional visuals):** `~/storypipe-private/procedural-hand-poc/` — Three.js consumer of the **same** world poses + `project_world_to_svg` / camera spec (series look assets stay private).
+**Private Three.js renderer:** `~/storypipe-private/procedural-hand-three/` — skinned hand + bottle in **one** WebGL scene (true depth), flat Katulu toon + outlines; consumes `three_poses.json`. Reuses Playwright/three from the Katulu EP001 PoC renderer.
 
 ## 3. Contract extensions (proposed, not implemented)
 
@@ -75,14 +77,14 @@ Prefer extending existing channels over a parallel IK/animation system:
 |---|---|---|
 | Parametric proportions + joint hierarchy | yes | — |
 | Thumb opposition | approx | refine CMC |
-| Continuous mesh + skinning + volume correctives | **no** (capsules) | Three.js skinned or SDF mesh |
+| Continuous mesh + skinning + volume correctives | **yes (Three.js PoC)** — procedural skinned tubes + mid-ring swell; SVG path still capsules | Sculpted / Meshy hand bind |
 | IK+FK | FK hand; arm IK via existing `ik.py` later | wrist→shoulder |
 | Joint limits / coupled fingers | yes | — |
-| Object-centric grasp + scoring | yes (cylinder) | mesh contacts |
+| Object-centric grasp + scoring | yes (cylinder) + anatomical gates | mesh contacts |
 | Approach/close/hold/release (+ lift/rotate/place) | yes | timeline sync |
 | Both hands | **no** | Handhold-inspired pairs |
-| Three.js internal + ortho + toon + transparent | SVG uses shared cam; Three.js path stub | internal module + render3d |
-| Shared hybrid scene space | **contract + project()** (`scene.py`) | full hierarchy in Three |
+| Three.js internal + ortho + toon + transparent | **yes (private renderer)** shared CRS job | engine-internal module + render3d |
+| Shared hybrid scene space | **contract + project()** (`scene.py`) + Three consumer | full hierarchy in Three |
 | SVG compositor integration | **not wired** | after acceptance |
 | Deterministic | yes (tests) | — |
 
@@ -161,12 +163,12 @@ PoC today: wrist + bottle in world; forearm stub parented to wrist via `forearm_
 
 **Stubs (allowed until after acceptance):**
 
-- Capsule hand instead of skinned mesh  
+- SVG path still capsules (Three.js is the next visual prototype, private)  
 - Forearm sleeve instead of series drawing  
 - No produce/compose wiring  
 - No full actor hierarchy inside Three.js  
-- No unified GLSL toon yet  
-- SVG path is primary visual; Three.js optional consumer of the same JSON  
+- Procedural tube skin (not a sculpted Meshy hand)  
+- Mild volume swell only (not full joint bags)  
 
 ## 7. Integration plan **after** visual acceptance
 

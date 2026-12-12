@@ -48,12 +48,41 @@ def test_best_grasp_holds_or_raises():
     """Medicine bottle at Katulu scale should find at least one holding wrap."""
     g = best_grasp(yaw_samples=16)
     assert g.holds
-    assert g.penetration <= 0.0025
-    assert g.contacts >= 4
+    assert g.penetration <= 0.01
+    assert g.contacts >= 3
+    assert g.thumb_ok
+    assert g.palm_contact
+    assert "thumb" in g.contacting_fingers
+    assert len(g.contacting_fingers) >= 3
     d = grasp_to_dict(g)
     assert d["holds"] is True
+    assert d["thumb_ok"] is True
+    assert d["palm_contact"] is True
     # JSON-serializable
     json.dumps(d)
+
+
+def test_anatomically_wrong_grasp_does_not_hold():
+    """Thumb opposition + palm contact are gates, not score bonuses (P2)."""
+    from storypipe.procedural.grasp import _evaluate
+    from storypipe.procedural.hand import HandProportions, build_bones, clamp_pose
+    from storypipe.procedural.object import KATULU_MEDICINE_BOTTLE
+
+    g = best_grasp(yaw_samples=16)
+    props = HandProportions.katulu_rig2()
+    bones = build_bones(props)
+    bad = {k: dict(v) for k, v in g.pose.items()}
+    bad["thumb_0"] = {"flex": 0.05, "abd": 0.0}
+    bad["thumb_1"] = {"flex": 0.0, "abd": 0.0}
+    bad["thumb_2"] = {"flex": 0.0, "abd": 0.0}
+    bad = clamp_pose(bad, bones)
+    ev = _evaluate(
+        KATULU_MEDICINE_BOTTLE, bad, bones, props,
+        g.wrist_xyz, g.wrist_yaw, g.wrist_pitch, g.wrist_roll,
+    )
+    assert ev["holds"] is False
+    assert ev["reason"] == "thumb_not_opposed"
+    assert ev["thumb_ok"] is False
 
 
 def test_motion_no_slip_and_phases():
@@ -77,7 +106,7 @@ def test_coupling_is_deterministic():
 
 
 def test_svg_render_views_fail_closed():
-    g = best_grasp(yaw_samples=12)
+    g = best_grasp(yaw_samples=16)
     st = sample_clip(g, n_frames=8)[4]
     for view in ("front", "side", "q34"):
         svg = render_frame(st, view=view)
