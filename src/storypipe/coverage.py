@@ -37,10 +37,88 @@ HUMAN_STAGES = ("recognizable", "staged_correctly", "artistic_review", "final_ap
 ON_TARGET_MIN = 0.5
 
 
+def figure_alpha(layers: dict, iid: str, w: int = 216, h: int = 384):
+    """(0.5.1) boolean mask of the pixels actor iid covers in a composed frame (compose_svg layers_out): its figure cut from
+    the frame (compose.figure_svg) rasterised on a transparent canvas; alpha > 0, so black figure pixels are geometry."""
+    import io
+
+    import cairosvg
+    import numpy as np
+    from PIL import Image
+
+    from .compose import figure_svg
+
+    svg = figure_svg(layers, iid)
+    if svg is None:
+        return np.zeros((h, w), dtype=bool)
+    png = cairosvg.svg2png(bytestring=svg, output_width=w, output_height=h)
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGBA"))[..., 3] > 0
+
+
+def figure_states(target: str, frames, boxes_of, frame_w: int, frame_h: int, w: int = 216, h: int = 384):
+    """(0.5.1) [(target alpha, [alphas of the actors drawn in front of it that can overlap it])] per compared frame for
+    figure_on_target_share, plus the number of figure rasters. frames: dicts with "layers" (compose_svg layers_out);
+    boxes_of(frame) -> on-screen body boxes. An actor in front is rasterised only when its posed box meets the target's mask."""
+    import numpy as np
+
+    out, n = [], 0
+    for f in frames:
+        lay = f["layers"]
+        tm = figure_alpha(lay, target, w, h)
+        n += 1
+        front = []
+        order = lay.get("order") or []
+        later = order[order.index(target) + 1:] if target in order else []
+        if later and tm.any():
+            boxes = boxes_of(f)
+            ys, xs = np.nonzero(tm)
+            kx, ky = w / frame_w, h / frame_h
+            for o in later:
+                b = boxes.get(o)
+                if not b:
+                    continue
+                mx, my = 0.15 * (b[2] - b[0]), 0.15 * (b[3] - b[1])  # same margin as the box check: props/outfits overhang
+                if (b[0] - mx) * kx <= xs.max() + 1 and (b[2] + mx) * kx >= xs.min() - 1 and (b[1] - my) * ky <= ys.max() + 1 \
+                        and (b[3] + my) * ky >= ys.min() - 1:
+                    front.append(figure_alpha(lay, o, w, h))
+                    n += 1
+        out.append((tm, front))
+    return out, n
+
+
+def figure_on_target_share(d, states: list, dilate: int = 2):
+    """(0.5.1) share of the changed pixels that lie on the target's visible figure in either compared state.
+
+    ``states`` = [(target_alpha, [alpha of every actor drawn in front of the target]), ...] for the event frame and the
+    counterfactual frame, all boolean masks at the raster size of ``d``. Alpha comes from the actor rendered alone on a
+    transparent canvas, so dark or black figure pixels count as geometry. Where the target is covered by a later actor it does
+    not own the pixel; where it moved away (background revealed) the counterfactual state still owns it. Dilated by
+    ``dilate`` px for anti-aliased outlines. Returns None when nothing changed."""
+    import numpy as np
+
+    ch = d > 12
+    n = int(ch.sum())
+    if n == 0:
+        return None
+    region = np.zeros(ch.shape, dtype=bool)
+    for tgt, front in states:
+        if tgt is None:
+            continue
+        vis = tgt.copy()
+        for o in front:
+            vis &= ~o
+        region |= vis
+    for _ in range(dilate):
+        g = region.copy()
+        g[1:, :] |= region[:-1, :]; g[:-1, :] |= region[1:, :]; g[:, 1:] |= region[:, :-1]; g[:, :-1] |= region[:, 1:]
+        region = g
+    return float((ch & region).sum()) / n
+
+
 def exclusive_on_target_share(d, boxes: dict, target: str, frame_w: int, frame_h: int, margin: float = 0.15):
     """Share of changed pixels exclusively assigned to ``target``'s on-screen box (+margin).
 
-    Production path for correct_target (0.5 / 0.5.1). Changed pixels that fall in overlapping actor
+    Fallback for correct_target when the figure masks cannot be rendered (see figure_on_target_share). Changed pixels that fall in overlapping actor
     boxes are contested and do not count toward a PASS. A change dominated by another actor yields a
     share below ``ON_TARGET_MIN``. Returns None when there is no change or no target box.
     ``d`` is an absolute-diff raster (int16); ``boxes`` maps instance_id -> [x0,y0,x1,y1] in frame space.

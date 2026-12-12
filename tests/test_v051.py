@@ -36,7 +36,8 @@ def test_hide_then_hold_tween_has_no_keyerror_from(rig4, no_ml):
     plan = {"shots": [shot], "director": {"prop_tween_frames": 3}}
     st8 = prop_states(tl, plan, shot, 8, lambda iid, F: {"instance_id": iid, "viseme": "X", "eyes": "neutral",
                                                           "pose": {"from": "neutral", "to": "neutral", "w": 1.0}})
-    assert st8["cup"]["mode"] == "held" and st8["cup"]["tween"]["from"]["mode"] == "hidden"
+    # a hidden prop appears in the hand: no tween, so no flight from the (invisible) layout spot
+    assert st8["cup"]["mode"] == "held" and "tween" not in st8["cup"], st8
     cam = camera(shot, p, lib)
     # during hide the prop must be invisible (mode hidden → not drawn as free/held)
     st_hide = frame_state(tl, plan, 3)
@@ -60,9 +61,11 @@ def test_hide_then_hold_tween_has_no_keyerror_from(rig4, no_ml):
                  for row in st["actors"]}
         x, y, sc, r = prop_place(shot["props"][0], ps, shot, p, lib, posed, by_id, layout_m)
         assert np.isfinite([x, y, sc, r]).all() and sc > 0
+        in_hand = prop_place(shot["props"][0], {"mode": "held", "actor": "p", "anchor": "right_hand"}, shot, p, lib, posed, by_id, layout_m)
+        assert (x, y, sc, r) == in_hand, f"frame {f}: prop must sit in the hand from the first held frame"
         places.append((x, y, sc, r))
-    # tween should move (or at least stay at a held grip with positive scale)
-    assert any(places[i] != places[0] for i in range(1, len(places))) or places[-1][2] > 0
+    lay_xy = prop_place(shot["props"][0], {"mode": "layout"}, shot, p, lib, {}, by_id, layout_m)[:2]
+    assert np.hypot(places[0][0] - lay_xy[0], places[0][1] - lay_xy[1]) > 20, "first held frame must not start at the layout spot"
     # insert camera path (live_prop_focus) — the r4 crash site; must return a real focus during hold tween
     p.data["director"]["cameras"]["insert"] = {"mode": "prop", "prop_height": 700}
     shot["camera"] = "insert"
@@ -98,12 +101,105 @@ def test_hide_show_layout_and_regrip_without_crash(rig4, no_ml):
             assert st["props"]["cup"]["mode"] == "held" and st["props"]["cup"]["anchor"] == "left_hand"
 
 
-def test_prop_place_hidden_origin_uses_layout():
+def test_prop_place_hidden_state_fails_closed():
+    """a hidden prop has no placement: a clear PROP_STATE error, never the layout spot (it would fly in from there)."""
     from storypipe.compose import prop_place
-    p = {"layout": {"scale": 0.5}, "asset_id": "x"}
+    from storypipe.errors import StoryPipeError
+    p = {"layout": {"scale": 0.5}, "asset_id": "x", "prop_id": "cup"}
     layout_m = ("world", 0.5, 100.0, 200.0)
-    x, y, sc, r = prop_place(p, {"mode": "hidden"}, None, None, None, None, None, layout_m)
-    assert (x, y, sc, r) == (100.0, 200.0, 0.5, 0.0)
+    for ps in ({"mode": "hidden"}, {"mode": "free"}, {"mode": "throw", "t": 0, "dur": 4}):
+        with pytest.raises(StoryPipeError) as ei:
+            prop_place(p, ps, {"shot_id": "S"}, None, None, None, None, layout_m)
+        assert ei.value.code == "PROP_STATE"
+
+
+def _prop_tl(*evs, held=None):
+    shot = _shot()
+    shot["props"] = [{"asset_id": "prop/cup/front", "requested": "cup", "prop_id": "cup",
+                      "layout": {"attach": "p", "at": [230, 300], "scale": 0.5}, **({"held_by": held} if held else {})}]
+    tl = {"events": [{"shot_id": "S", "channel": "prop", "target": "cup", "value": v, "start_frame": a, "end_frame": b, "index": i}
+                     for i, (v, a, b) in enumerate(evs)],
+          "lines": [], "shots": [{"shot_id": "S", "start_frame": 0, "end_frame": 40}],
+          "captions": [], "blinks": {}, "black_from_frame": 40, "samples_per_frame": 4000}
+    return shot, tl, {"shots": [shot], "director": {"prop_tween_frames": 3}}
+
+
+def test_visible_prop_grabbed_tweens_from_its_real_place(rig4, no_ml):
+    """(a) a visible prop at its layout spot that is grabbed travels from that spot into the hand over the tween window."""
+    from storypipe.compose import pose_actor, prop_matrix, prop_place
+    from storypipe.svgsafe import tag
+    from storypipe.timeline import frame_state
+
+    p, lib = _ctx(rig4)
+    shot, tl, plan = _prop_tl(("hold:p:right_hand", 8, 30))
+    by_id = {a["instance_id"]: a for a in shot["actors"]}
+    layout_m = prop_matrix(shot["props"][0], shot, lib, p.fmt["width"], p.fmt["height"], by_id)
+    pr = shot["props"][0]
+    lay_xy = np.array(prop_place(pr, {"mode": "layout"}, shot, p, lib, {}, by_id, layout_m)[:2])
+    dist = []
+    for f in (8, 9, 10, 11):
+        st = frame_state(tl, plan, f)
+        ps = st["props"]["cup"]
+        posed = {r["instance_id"]: pose_actor(ET.Element(tag("g")), by_id[r["instance_id"]], r, "t", p, lib, None) for r in st["actors"]}
+        hand = np.array(prop_place(pr, {"mode": "held", "actor": "p", "anchor": "right_hand"}, shot, p, lib, posed, by_id, layout_m)[:2])
+        xy = np.array(prop_place(pr, ps, shot, p, lib, posed, by_id, layout_m)[:2])
+        if f < 11:
+            assert ps.get("tween", {}).get("from", {}).get("mode") == "layout", ps
+        dist.append((float(np.hypot(*(xy - lay_xy))), float(np.hypot(*(xy - hand)))))
+    assert dist[0][0] < dist[0][1], "first tween frame is still near the layout spot"
+    assert dist[0][1] > dist[1][1] > dist[2][1] and dist[3][1] < 1e-6, f"monotone approach to the hand: {dist}"
+
+
+@pytest.mark.parametrize("verb", ["release", "throw", "drop", "place:0.5,0.5"])
+def test_hidden_prop_cannot_be_released_thrown_dropped_or_placed(rig4, verb):
+    from storypipe.errors import StoryPipeError
+    from storypipe.timeline import frame_state
+    shot, tl, plan = _prop_tl(("hide", 2, 4), (verb, 8, 14), held={"actor": "p", "anchor": "right_hand"})
+    assert frame_state(tl, plan, 5)["props"]["cup"]["mode"] == "hidden"
+    with pytest.raises(StoryPipeError) as ei:
+        frame_state(tl, plan, 9)
+    assert ei.value.code == "PROP_STATE" and "hidden" in ei.value.message
+
+
+def test_show_then_hold_tweens_from_layout(rig4):
+    """hide -> show -> hold: the prop is visible again at its layout spot, so the grab tweens from there."""
+    from storypipe.timeline import frame_state
+    shot, tl, plan = _prop_tl(("hide", 2, 4), ("show", 6, 7), ("hold:p:right_hand", 9, 20), held={"actor": "p", "anchor": "right_hand"})
+    assert frame_state(tl, plan, 9)["props"]["cup"]["tween"]["from"]["mode"] == "layout"
+
+
+# ---------------------------------------------------------------- ported from fix/0.5.1 (f7682c0), full production path
+def _rehold_at_insert(root: Path) -> Path:
+    """guest holds the cup, hides it, re-holds it at the frame where the shot cuts to an insert (EP001 r4 repro)."""
+    pj = json.loads((root / "storypipe.project.json").read_text())
+    pj["director"]["cameras"]["ins"] = {"mode": "prop", "prop_height": 600, "prop_center_y": 900}
+    (root / "storypipe.project.json").write_text(json.dumps(pj))
+    path = _ep04(root)
+    ep = json.loads(path.read_text())
+    b = ep["blocks"][0]
+    b["actions"] = [{"id": "H1", "text": "guest pockets the cup", "kind": "prop"},
+                    {"id": "H2", "text": "guest pulls the cup out again", "kind": "prop"},
+                    {"id": "C1", "text": "insert on the cup", "kind": "camera"}]
+    s2 = b["shots"][1]
+    s2["events"] = [{"at": {"line_id": "L2", "edge": "start"}, "channel": "prop", "target": "cup", "value": "hide", "action": "H1"},
+                    {"at": {"line_id": "L2", "edge": "start", "offset_frames": 3}, "channel": "prop", "target": "cup",
+                     "value": "hold:g:right_hand", "action": "H2"}]
+    s2["cuts"] = [{"at": {"line_id": "L2", "edge": "start", "offset_frames": 3}, "camera": "ins", "action": "C1"}]
+    b["shots"][0]["events"] = [e for e in b["shots"][0]["events"] if e.get("channel") != "look"]
+    path.write_text(json.dumps(ep))
+    return path
+
+
+def test_rehold_hidden_prop_at_insert_cut_renders(rig4, no_ml):
+    from storypipe.produce import Production
+    from storypipe.timeline import frame_state
+    res = Production(rig4, _rehold_at_insert(rig4), preview=True).run()
+    assert res["status"] == "ok", json.dumps(res.get("error"))
+    run = Path(res["run"])
+    tl, plan = json.loads((run / "timeline.json").read_text()), json.loads((run / "plan.json").read_text())
+    cut = next(c for c in tl["cuts"] if c["camera"] == "ins")
+    ps = frame_state(tl, plan, cut["start_frame"])["props"]["cup"]
+    assert ps["mode"] == "held" and "tween" not in ps, ps
 
 
 # ---------------------------------------------------------------- P0.2 posed coverage extent
@@ -175,6 +271,130 @@ def test_on_target_real_assignment_two_actors_overlapping(rig4, no_ml):
     vis = {("S", 0): {"visible": True, "changed_ratio": 0.2, "on_target": False, "on_target_share": share}}
     out = apply_visibility(cov, vis)
     assert out["items"][0]["state"] == "realized_off_target"
+
+
+def _frame(shot, st, p, lib):
+    """compose one frame like the production visibility check: grey raster + layers for the figure masks."""
+    import io
+
+    import cairosvg
+    from PIL import Image
+
+    from storypipe.compose import camera, compose_svg
+    cam = camera(shot, p, lib)
+    posed, layers = {}, {}
+    svg = compose_svg(shot, st, cam, p, lib, None, posed_out=posed, layers_out=layers)
+    img = np.asarray(Image.open(io.BytesIO(cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384))).convert("L"),
+                     dtype=np.int16)
+    return img, {"es": shot, "cam": cam, "state": st, "posed": posed, "layers": layers}
+
+
+def _boxes_of(p, lib):
+    from storypipe.compose import screen_body_boxes
+    return lambda f: screen_body_boxes(f["es"], f["cam"], lib, 1080, 1920, state=f["state"], project=p, posed=f["posed"])
+
+
+def _two(pose_p="neutral", pose_g="neutral", gx=0.56):
+    shot = _shot()
+    shot["actors"] = [shot["actors"][0], dict(shot["actors"][0], instance_id="g", x=gx, role="G")]
+    st = {"actors": [{"instance_id": i, "viseme": "X", "eyes": "neutral", "pose": {"from": "neutral", "to": v, "w": 1.0}}
+                     for i, v in (("p", pose_p), ("g", pose_g))], "effects": []}
+    return shot, st
+
+
+def test_figure_alpha_counts_black_figure_pixels(rig4):
+    """the puppet's pointing arm is pure #000 on the #000 frame rect: a luminance mask of the figure rendered on black (the
+    fix/0.5.1 solo_mask) loses it; the alpha of the figure cut from the composed frame keeps it."""
+    import io
+
+    import cairosvg
+    from PIL import Image
+
+    from storypipe.compose import compose_svg
+    from storypipe.coverage import figure_alpha
+    p, lib = _ctx(rig4)
+    shot, st = _two(pose_p="point_up", gx=0.9)
+    shot["actors"] = shot["actors"][:1]
+    st["actors"] = st["actors"][:1]
+    _, f = _frame(shot, st, p, lib)
+    am = figure_alpha(f["layers"], "p")
+    solo = compose_svg(dict(shot, background=None), st, f["cam"], p, lib, None)
+    lum = np.asarray(Image.open(io.BytesIO(cairosvg.svg2png(bytestring=solo, output_width=216, output_height=384))).convert("L")) > 0
+    lost = am & ~lum
+    assert lost.sum() > 40, f"black arm pixels covered by alpha but not by a luminance-on-black mask: {lost.sum()}"
+    assert not (lum & ~am).any(), "alpha must cover every lit figure pixel"
+
+
+def test_visible_hand_outside_the_static_body_box_is_on_target(rig4, no_ml):
+    """ported from fix/0.5.1 (f7682c0): the rig's static body box covers only the lower body; the guest raises a pointing
+    arm out of it. 0.5.0 reported realized_off_target (Benchmark F F01.a1-a3 pattern)."""
+    from storypipe.produce import Production
+    lib = rig4 / "library"
+    m = json.loads((lib / "manifest.json").read_text())
+    m["rigs"]["puppet"]["body_box"] = [110, 230, 190, 434]
+    (lib / "manifest.json").write_text(json.dumps(m))
+    from storypipe.library import Library
+    Library(lib).write_index()
+    path = _ep04(rig4)
+    ep = json.loads(path.read_text())
+    b = ep["blocks"][0]
+    b["props"] = []
+    b["direction"] = "Guest points up."
+    b["actions"] = [{"id": "P1", "text": "guest points up", "kind": "pose"}]
+    b["shots"][0]["events"] = [{"at": {"line_id": "L1", "edge": "start"}, "channel": "pose", "target": "g", "value": "point_up",
+                                "action": "P1", "duration_frames": 12}]
+    b["shots"][1]["events"] = []
+    b["shots"][1].pop("cuts", None)
+    path.write_text(json.dumps(ep))
+    res = Production(rig4, path, preview=True).run()
+    assert res["status"] == "ok", json.dumps(res.get("error"))
+    ac = json.loads((Path(res["run"]) / "review/action_coverage.json").read_text())
+    it = next(i for i in ac["items"] if i["id"] == "P1")
+    ev = [v for v in ac["event_visibility"] if v.get("channel") == "pose"]
+    assert it["state"] == "realized_visible", json.dumps(ev)
+    assert all(v.get("on_target") is True for v in ev), json.dumps(ev)
+    assert all(v.get("on_target_method") == "figure_alpha" for v in ev), json.dumps(ev)
+    cost = ac["on_target_check"]
+    assert cost["method"] == "figure_alpha" and cost["rasters"] > 0 and cost["fallbacks"] == 0, cost
+
+
+def test_figure_share_overlap_and_occlusion(rig4):
+    """two overlapping actors (g drawn in front of p). p's own pointing change is on target although it lies inside g's box
+    (the box-exclusive rule treats those pixels as contested); the same pixels changed by g are off target for p."""
+    from storypipe.coverage import ON_TARGET_MIN, exclusive_on_target_share, figure_on_target_share, figure_states
+    p, lib = _ctx(rig4)
+    boxes_of = _boxes_of(p, lib)
+    img1, f1 = _frame(*_two(pose_p="point_up"), p, lib)
+    img0, f0 = _frame(*_two(), p, lib)
+    d = np.abs(img1 - img0)
+    assert (d > 12).sum() > 0
+    states, n = figure_states("p", (f1, f0), boxes_of, 1080, 1920)
+    assert n >= 3, "the overlapping front actor must be rasterised for occlusion"
+    share = figure_on_target_share(d, states)
+    assert share >= ON_TARGET_MIN, share
+    box_share = exclusive_on_target_share(d, boxes_of(f1), "p", 1080, 1920)
+    assert share >= box_share
+    # the guest makes the change; scored for p it must be off target
+    img1g, f1g = _frame(*_two(pose_g="point_up"), p, lib)
+    dg = np.abs(img1g - img0)
+    sg = figure_on_target_share(dg, figure_states("p", (f1g, f0), boxes_of, 1080, 1920)[0])
+    assert sg < ON_TARGET_MIN, sg
+
+
+def test_figure_share_counts_revealed_background(rig4):
+    """lowering a raised arm reveals background where the arm was: those pixels belong to the target (counterfactual state)."""
+    from storypipe.coverage import figure_on_target_share, figure_states
+    from storypipe.library import Library
+    base = rig4 / "library/rigs/puppet/front/base.svg"  # light arm: a black arm over the black frame changes no pixel
+    base.write_text(base.read_text().replace('stroke="#000" stroke-width="30"', 'stroke="#ddd" stroke-width="30"'))
+    Library(rig4 / "library").write_index()
+    p, lib = _ctx(rig4)
+    img1, f1 = _frame(*_two(gx=0.95), p, lib)                    # event: back to neutral
+    img0, f0 = _frame(*_two(pose_p="point_up", gx=0.95), p, lib)  # counterfactual: arm still raised
+    d = np.abs(img1 - img0)
+    only_now = figure_on_target_share(d, figure_states("p", (f1,), _boxes_of(p, lib), 1080, 1920)[0])
+    both = figure_on_target_share(d, figure_states("p", (f1, f0), _boxes_of(p, lib), 1080, 1920)[0])
+    assert both > only_now and both >= 0.9, (only_now, both)
 
 
 # ---------------------------------------------------------------- P0.3 multi-held layering

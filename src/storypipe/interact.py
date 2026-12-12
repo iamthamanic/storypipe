@@ -7,6 +7,9 @@ Contract 3.3: block props may start held ("held_by": {"actor", "anchor"}); event
   drop                    falls to the holder's ground line
   place:<x>,<y>           moves to a normalised world position over the event window
   hide | show
+(0.5.1) A hidden prop has no on-screen position: hold makes it appear in the hand without a tween; release / throw / drop /
+place of a hidden prop fail with PROP_STATE (show or hold it first). A visible prop (layout, free, placed) tweens into the hand
+from where it really is.
 Every transition starts from the prop's actual position at the transition frame (no jumps): the state records how to
 recompute that position (the holder's body state at that frame), and compose resolves it. Pure data; no character knowledge.
 """
@@ -53,7 +56,7 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
         pid = p.get("prop_id") or p["requested"]
         mine = [e for e in evs if e["target"] == pid]
 
-        def state_at(F, upto, _p=p, _mine=mine):
+        def state_at(F, upto, _p=p, _mine=mine, pid=pid):
             """state at frame F considering events with start_frame <= upto (recursion for transition origins)."""
             st = {"mode": "held", "actor": _p["held_by"]["actor"], "anchor": _p["held_by"]["anchor"]} if _p.get("held_by") else {"mode": "layout"}
             for e in _mine:
@@ -66,11 +69,17 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
                 if verb == "hold":
                     st = {"mode": "held", "actor": v["actor"], "anchor": v["anchor"]}
                     if F - t0 < tween:
-                        st["tween"] = {"from": origin(), "w": round((F - t0 + 1) / (tween + 1), 4)}
-                elif verb == "release":
-                    st = {"mode": "free", "from": origin()}
-                elif verb in ("throw", "drop", "place"):
-                    st = {"mode": verb, "from": origin(), "t": F - t0, "dur": max(1, e["end_frame"] - t0)}
+                        o = origin()
+                        # (0.5.1) a hidden prop has no on-screen origin: it appears in the hand (no flight from the layout spot)
+                        if o.get("mode") != "hidden":
+                            st["tween"] = {"from": o, "w": round((F - t0 + 1) / (tween + 1), 4)}
+                elif verb in ("release", "throw", "drop", "place"):
+                    o = origin()
+                    if o.get("mode") == "hidden":
+                        raise StoryPipeError("PROP_STATE", f"{sh['shot_id']}: prop {pid} is hidden at frame {t0}; "
+                                             f"{verb} needs an on-screen origin (show or hold it first)", stage="compose")
+                    st = {"mode": "free", "from": o} if verb == "release" else \
+                        {"mode": verb, "from": o, "t": F - t0, "dur": max(1, e["end_frame"] - t0)}
                     if "x" in v:
                         st["x"], st["y"] = v["x"], v["y"]
                 elif verb == "hide":

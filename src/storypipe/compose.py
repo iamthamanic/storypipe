@@ -255,7 +255,7 @@ def screen_body_boxes(shot, cam, library, W, H, state=None, project=None, posed:
 
 
 def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set | None = None,
-                posed_out: dict | None = None) -> bytes:
+                posed_out: dict | None = None, layers_out: dict | None = None) -> bytes:
     fm = project.fmt
     W, H = fm["width"], fm["height"]
     root = ET.Element(tag("svg"), {"viewBox": f"0 0 {W} {H}", "width": str(W), "height": str(H)})
@@ -299,6 +299,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
         if ps and ps.get("mode") == "held" and not ps.get("tween"):
             held_by.setdefault(ps["actor"], {}).setdefault(ps.get("anchor") or "right_hand", []).append(i)
     managed = {i for i, (p, m) in enumerate(props) if (p.get("prop_id") or p["requested"]) in pstates}
+    owned = {}
     for n, a in enumerate(shot["actors"]):
         rig = library.rig(a["rig"])
         attach = lambda p: (p["layout"].get("attach", "speaker") in (a["instance_id"],) or
@@ -308,6 +309,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") == "behind":
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
         sa = next(x for x in state["actors"] if x["instance_id"] == a["instance_id"])
+        before = {id(c) for c in world}
         posed[a["instance_id"]] = pose_actor(world, a, sa, f"a{n}", project, library, used, talk_cfg)
         for anchor, indices in held_by.get(a["instance_id"], {}).items():
             # (0.4) props in hand ride with the holder (drawn in front of it); lift that hand's over after its props
@@ -323,6 +325,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                     parent.insert(list(parent).index(ins), gtmp)
             if any(props[i][0]["layout"].get("z", "front") != "behind_holder" for i in indices):
                 lift_hand_over(world, posed[a["instance_id"]]["group"], hand=anchor)
+        owned[a["instance_id"]] = [c for c in world if id(c) not in before]  # figure + its held props + lifted hand overs
         for i, (p, m) in enumerate(props):
             if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back", "foreground"):
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
@@ -333,7 +336,9 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             if ps.get("mode") == "layout":
                 add(world, p["asset_id"], f"pf{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
             else:
-                draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m)
+                g = draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m)
+                if ps.get("mode") == "held" and ps.get("actor") in owned:
+                    owned[ps["actor"]].append(g)
     if bg and library.has(f"background/{bg['id']}/{bg['view']}/foreground"):
         add(world, f"background/{bg['id']}/{bg['view']}/foreground", "bgf")
     for i, (p, m) in enumerate(props):  # (0.4.6) z "foreground": a world prop resting on the foreground layer (e.g. on a counter)
@@ -349,6 +354,27 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
     if posed_out is not None:
         posed_out.clear()
         posed_out.update(posed)
+    if layers_out is not None:
+        layers_out.clear()
+        layers_out.update(root=root, chain=[outer, world] if outer is not root else [world], world=world, owned=owned,
+                          order=[a["instance_id"] for a in shot["actors"]])
+    return ET.tostring(root)
+
+
+def figure_svg(layers: dict, iid: str) -> bytes | None:
+    """(0.5.1) one actor's own figure (body, props in its hands, lifted hand overs) cut from an already composed frame
+    (compose_svg layers_out), with the frame's camera and tilt but no background rect: its alpha channel is exactly the
+    pixels that actor covers, dark outlines included. Reuses the composed pose; no second character compose."""
+    keep = {id(c) for c in layers["owned"].get(iid) or []}
+    if not keep:
+        return None
+    root = ET.Element(layers["root"].tag, dict(layers["root"].attrib))
+    parent = root
+    for node in layers["chain"]:
+        parent = ET.SubElement(parent, node.tag, dict(node.attrib))
+    for c in layers["world"]:
+        if id(c) in keep:
+            parent.append(c)
     return ET.tostring(root)
 
 
@@ -514,20 +540,16 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
     """World placement (x, y, scale, rotation) of a prop's grip point for a prop state (recursive for transition origins)."""
     lay = p["layout"]
     mode = ps.get("mode", "layout")
-    # (0.5.1) hidden has no on-screen placement of its own; tween origins from hide→hold use the layout spot
-    # so prop_place never falls through to a missing ps["from"] (KeyError). Layout/hidden need no library/project.
-    if mode in ("layout", "hidden") or depth > 12:
-        _, sc, tx, ty = layout_m
-        piv = (lay.get("grip") if isinstance(lay.get("grip"), list) else None) or [0, 0]
-        if library is not None:
-            try:
-                piv = library.get(p["asset_id"]).get("pivot") or piv
-            except Exception:
-                pass
-        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
-    W_, H_ = project.fmt["width"], project.fmt["height"]
+    if mode == "hidden" or (mode not in ("held", "layout") and "from" not in ps):
+        # (0.5.1) no on-screen placement: never substitute the layout spot (a prop would fly in from it)
+        raise StoryPipeError("PROP_STATE", f"{shot['shot_id'] if shot else '?'}: prop {p.get('prop_id') or p.get('requested')} "
+                             f"has no placement in state {mode!r} (a hidden prop must be shown or held again first)", stage="compose")
     e = library.get(p["asset_id"])
     piv = e.get("pivot") or [0, 0]
+    if mode == "layout" or depth > 12:
+        _, sc, tx, ty = layout_m
+        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
+    W_, H_ = project.fmt["width"], project.fmt["height"]
     if mode == "held":
         iid = ps["actor"]
         info = posed.get(iid) if "row" not in ps else None
@@ -548,11 +570,7 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
             w = ps["tween"]["w"]
             return fx + (x - fx) * w, fy + (y - fy) * w, fs + (sc - fs) * w, fr + (rot - fr) * w
         return x, y, sc, rot
-    origin = ps.get("from")
-    if origin is None:
-        # defensive: incomplete transition state (e.g. optional fields missing) → layout, never KeyError
-        _, sc, tx, ty = layout_m
-        return tx + piv[0] * sc, ty + piv[1] * sc, sc, 0.0
+    origin = ps["from"]
     fx, fy, fs, fr = prop_place(p, origin, shot, project, library, posed, by_id, layout_m, depth + 1)
     if mode == "free":
         return fx, fy, fs, fr

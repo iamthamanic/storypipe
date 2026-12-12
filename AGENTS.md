@@ -72,14 +72,14 @@ event marked as agent-supplied.
 
 ## Acting (0.4)
 - One base rig per character; clothing is an outfit (`cast/actor/shot outfit`). Never register a costume as a second rig.
-- Props in hands: `prop` channel with target = prop id and value `hold:<actor>:right_hand`, then `release|throw|drop|place:x,y`; start state via `held_by`. Prop state persists across the shots of a block (0.4.2).
+- Props in hands: `prop` channel with target = prop id and value `hold:<actor>:right_hand`, then `release|throw|drop|place:x,y`; start state via `held_by`. Prop state persists across the shots of a block (0.4.2). (0.5.1) `hide` then `hold` = the prop appears in the hand (no tween); a visible prop tweens in from where it is; release/throw/drop/place of a hidden prop fails with PROP_STATE.
 - Gaze: `look` channel / `actor.look_at`. Sounds: `sfx` channel with a library sfx id (stage WAVs with kind `sfx`).
 - Several shots in one line: `shot.cuts`. Pose sequences: rig `clips` + `clip` channel. Sitting/walking: pose `parts`, body `walk`.
 - `contract capabilities --json` lists what is supported and what is not.
 - Visibility gate (0.4.4): actor events (expression, look, clip, hand, pose, body, prop hold) are measured as changed pixels relative to the target head size; an event that restates the default (line performance, shot emotion, actor look_at) changes nothing and fails - do not author it.
 - Emotional mouths (0.4.5): give a rig angles.<view>.mouth_sets.<set>.<viseme> and mouth_set_for {expression: set}; the current expression picks the set, lip-sync keeps the viseme. Sets must cover every viseme of the view.
 - Hands (0.5 / 0.5.1): hand glyph elements with id "over" are drawn in front of the prop that hand holds. With several held props, each hand's over-layer is lifted after that hand's props. Pointing into the lens: pose limbs.<arm>.reach / upper / hand_scale foreshorten the arm.
-- Coverage (0.5 / 0.5.1, contract 3.5): items carry stages; correct_target uses posed body+hand extent; a change dominated by another actor fails. Human stages come only from visual_review. Never write visual_review for your own work without a human look.
+- Coverage (0.5 / 0.5.1, contract 3.5): items carry stages; correct_target = share of changed pixels on the target's own visible figure (alpha of the figure cut from both compared frames; dark pixels count, occluders in front are subtracted); a change on another actor fails. `event_visibility[].on_target_method` says which check ran (posed_box_exclusive only as a logged fallback). Human stages come only from visual_review. Never write visual_review for your own work without a human look.
 - Animqa (0.5.1): `storypipe animqa <run>` writes JSON+MD review evidence (frames, onion plan, optional motion/contact). It never grants artistic approval. Missing landmarks → `not_evaluated`, not PASS.
 - Inserts (0.4.6): camera mode prop frames the first world prop where it is at the set-up start (held props included). A prop that must sit on the background foreground layer (counter, desk front) gets z foreground.
 - Crowds (0.4.1, contract 3.4): staging never pushes a body out of frame; loosen overlap for one block with `blocks[].staging` (e.g. max_overlap 0.6).

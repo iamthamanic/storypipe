@@ -303,27 +303,43 @@ class Production:
         import cairosvg
         import numpy as np
         from PIL import Image
+        import time
         from .compose import screen_body_boxes, screen_head_boxes
-        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share
+        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share, figure_on_target_share, figure_states
         ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body"}
         tl, plan = self.state["tl"], self.state["plan"]
         W, H = self.project.fmt["width"], self.project.fmt["height"]
         cams = self.state.setdefault("cams", {})
 
         last = {}
+        mask_cost = {"rasters": 0, "seconds": 0.0, "fallbacks": 0}
 
         def raster(sh, st):
             es, cam = frame_camera(sh, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            posed = {}
-            svg = compose_svg(es, st, cam, self.project, self.library, None, posed_out=posed)
+            posed, layers = {}, {}
+            svg = compose_svg(es, st, cam, self.project, self.library, None, posed_out=posed, layers_out=layers)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
-            last["es"], last["cam"], last["posed"], last["state"] = es, cam, posed, st
+            last.update(es=es, cam=cam, posed=posed, state=st, layers=layers)
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
 
-        def on_target_share(d, es, cam, target, state=None, posed=None):
-            """(0.5 / 0.5.1) exclusive share via posed body boxes + coverage.exclusive_on_target_share."""
-            boxes = screen_body_boxes(es, cam, self.library, W, H, state=state, project=self.project, posed=posed)
-            return exclusive_on_target_share(d, boxes, target, W, H)
+        def boxes_of(f_):
+            return screen_body_boxes(f_["es"], f_["cam"], self.library, W, H, state=f_["state"], project=self.project, posed=f_["posed"])
+
+        def on_target_share(d, target, f1, f0):
+            """(0.5.1) share of the changed pixels on the target's own visible figure in either compared state (alpha of the
+            figure cut from the composed frames, see coverage.figure_on_target_share). Falls back to the posed-box exclusive
+            share only if a figure cannot be rendered."""
+            t0_ = time.perf_counter()
+            try:
+                states, n = figure_states(target, (f1, f0), boxes_of, W, H)
+                mask_cost["rasters"] += n
+                return figure_on_target_share(d, states), "figure_alpha"
+            except Exception as ex:  # noqa: BLE001 - recorded; the fallback is still a geometric check, never a PASS by default
+                mask_cost["fallbacks"] += 1
+                self.tr.emit(kind="warning", code="COVERAGE_MASK_FALLBACK", message=f"{target}: {ex}")
+                return exclusive_on_target_share(d, boxes_of(f1), target, W, H), "posed_box_exclusive"
+            finally:
+                mask_cost["seconds"] += time.perf_counter() - t0_
 
         def actor_ratio(sh, st, sh0, st0, target):
             """(0.4.4) actor-level events: pixels changed anywhere in the frame (half resolution) relative to the target's
@@ -387,14 +403,16 @@ class Production:
                     sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
                 st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
                 img1 = raster(sh, st)
-                es1, cam1, posed1 = last["es"], last["cam"], last.get("posed") or {}
+                f1 = dict(last)
                 d = np.abs(img1 - raster(sh0, st0))
+                f0 = dict(last)
                 ratio = float(np.mean(d > 12))
                 tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
                 if ratio > best["changed_ratio"]:
                     best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
                     if tgt and e["channel"] != "prop":
-                        sh_ = on_target_share(d, es1, cam1, tgt, state=st, posed=posed1)
+                        sh_, method = on_target_share(d, tgt, f1, f0)
+                        best["on_target_method"] = method
                         if sh_ is not None:
                             best["on_target_share"] = round(sh_, 3)
                             best["on_target"] = sh_ >= ON_TARGET_MIN
@@ -412,6 +430,9 @@ class Production:
             best["channel"] = e["channel"]
             best["value"] = e.get("value")
             out[(sid, idx)] = best
+        self.tr.emit(kind="metric", code="COVERAGE_FIGURE_MASKS", rasters=mask_cost["rasters"],
+                     seconds=round(mask_cost["seconds"], 3), fallbacks=mask_cost["fallbacks"])
+        self.state["coverage_mask_cost"] = {**mask_cost, "seconds": round(mask_cost["seconds"], 3)}
         out.update(self._event_audibility())
         return out
 
@@ -785,6 +806,7 @@ class Production:
             vis = self._event_visibility()
             ac = apply_visibility(ac, vis, self.state["episode"].get("visual_review"))
             ac["event_visibility"] = [{"shot_id": k[0], "index": k[1], **v} for k, v in sorted(vis.items())]
+            ac["on_target_check"] = {"method": "figure_alpha", **(self.state.get("coverage_mask_cost") or {})}
             p_ = self.out("review/action_coverage.json")
             save_json(p_, ac)
             r["outputs"] = [p_]
