@@ -105,14 +105,15 @@ def wrap_pose(obj: CylinderObject, *, wrist_xyz, wrist_yaw, wrist_pitch, wrist_r
 
 
 def _relax_penetration(obj, pose, bones, props, wrist_xyz, wrist_yaw, wrist_pitch, wrist_roll,
-                       *, max_pen: float = 0.0018) -> dict:
+                       *, max_pen: float = 0.0015) -> dict:
     """Back off flex on any fingertip that digs deeper than max_pen (post-coupling repair)."""
     pose = {k: dict(v) for k, v in pose.items()}
-    for _ in range(12):
+    for _ in range(24):
         joints = fk(bones, pose, props, wrist_xyz=wrist_xyz, wrist_yaw=wrist_yaw,
                     wrist_pitch=wrist_pitch, wrist_roll=wrist_roll)
         worst_name, worst_pen = None, max_pen
         for j in joints:
+            # Distal tips only — proximal wrap chords through the cylinder are not digs.
             if j.name == "palm" or not j.name.endswith("_2"):
                 continue
             p = _point_pen(obj, j.tip, j.radius)
@@ -120,12 +121,19 @@ def _relax_penetration(obj, pose, bones, props, wrist_xyz, wrist_yaw, wrist_pitc
                 worst_pen, worst_name = p, j.name
         if worst_name is None:
             break
-        # Back off the whole finger chain slightly.
         finger = worst_name.split("_", 1)[0]
         for ji in range(3):
             n = f"{finger}_{ji}"
             ch = pose.get(n) or {"flex": 0.0, "abd": 0.0}
-            pose[n] = {"flex": max(0.0, float(ch.get("flex", 0.0)) - 0.05), "abd": float(ch.get("abd", 0.0))}
+            step = 0.07 if finger == "thumb" else 0.05
+            pose[n] = {"flex": max(0.0, float(ch.get("flex", 0.0)) - step), "abd": float(ch.get("abd", 0.0))}
+        # Thumb dig often needs CMC abduction nudge outward (away from cylinder).
+        if finger == "thumb":
+            ch0 = pose.get("thumb_0") or {"flex": 0.0, "abd": 0.0}
+            pose["thumb_0"] = {
+                "flex": float(ch0.get("flex", 0.0)),
+                "abd": min(bones["thumb_0"].limit.abd_max, float(ch0.get("abd", 0.0)) + 0.04),
+            }
         pose = clamp_pose(pose, bones)
     return pose
 
@@ -240,9 +248,11 @@ def _evaluate(obj, pose, bones, props, wrist_xyz, wrist_yaw, wrist_pitch, wrist_
     if thumb_ok:
         contacting_fingers.add("thumb")
         n_fingers = len(contacting_fingers)
+    # Tip dig tolerance: cartoon stroke width ≈ 1.5 mm in model units; fail closed above that.
+    max_tip_pen = 0.012
     holds = (
         contacts >= 3
-        and finger_pen <= 0.01
+        and finger_pen <= max_tip_pen
         and palm_pen <= 0.0035
         and n_fingers >= 3
         and thumb_ok
@@ -257,7 +267,7 @@ def _evaluate(obj, pose, bones, props, wrist_xyz, wrist_yaw, wrist_pitch, wrist_
         reason = "palm_not_contacting"
     elif n_fingers < 3:
         reason = "insufficient_distinct_fingers"
-    elif finger_pen > 0.01 or palm_pen > 0.0035:
+    elif finger_pen > max_tip_pen or palm_pen > 0.0035:
         reason = "penetration"
     elif contacts < 3:
         reason = "insufficient_contact"

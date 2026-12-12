@@ -89,12 +89,13 @@ S2_CAMERA_DOC = {
 # Primary visual-review view = q34 ≈ S2 three_quarter body angle for the hand+bottle insert.
 POC_CLOSEUP_CAMERA = CameraSpec(
     kind="orthographic",
-    ortho_half_w=0.09,
-    ortho_half_h=0.09,
+    # Grip close-up: palm+wrap fills frame (full bottle height still in world).
+    ortho_half_w=0.075,
+    ortho_half_h=0.075,
     eye=(0.0, 0.0, 0.45),
     target=(0.0, 0.0, 0.0),
     up=(0.0, 1.0, 0.0),
-    px_per_meter=1600.0,  # hand+bottle fill review frame after Katulu scale-down
+    px_per_meter=1800.0,
 )
 
 VIEW_TO_S2 = {

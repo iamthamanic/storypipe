@@ -81,7 +81,7 @@ _DEFAULT_SERIES_BOTTLE = (
     Path.home()
     / "storypipe-private/katulu-series-rig2/library/starter/props/medicine_bottle.svg"
 )
-_DEFAULT_SERIES_COMMIT = "154012d3fbcec7a965c86da53b2c753c96dd19d6"
+_DEFAULT_SERIES_COMMIT = "9f6ae4bbaf98b0e511a2560b8264b824635bd39e"
 
 # Bundled path content (same vectors as series starter) for offline / CI.
 _BUNDLED_BOTTLE_INNER = (
@@ -125,12 +125,14 @@ def medicine_bottle_from_svg(
     r = diameter_px * 0.5 * s
     path = Path(svg_path) if svg_path else _DEFAULT_SERIES_BOTTLE
     inner = _svg_inner_from_file(path) or _BUNDLED_BOTTLE_INNER
+    # Cap in 2D art is a wide rect; cylindrical 3D uses a screw-cap ≈ body radius
+    # so the Three.js / grasp silhouette matches Katulu (not a mushroom).
     return CylinderObject(
         name="medicine_bottle",
         center=(0.0, 0.0, 0.0),
         radius=r,
         height=110.0 * s,  # body path y37→147
-        cap_radius=29.0 * s,  # cap rect width 58 art px → half-width
+        cap_radius=r * 1.12,
         cap_height=27.0 * s,
         mass=0.08,
         diameter_px=float(diameter_px),

@@ -35,7 +35,27 @@ from .three_export import export_clip_json
 
 VIEWS = ("front", "side", "q34")
 PRIMARY_VIEW = "q34"  # matches S2 three_quarter_right for grip judgment
-THREE_RENDERER = Path.home() / "storypipe-private/procedural-hand-three/src/render.mjs"
+
+
+def _three_renderer_path() -> Path | None:
+    """Prefer in-repo experimental module; fall back to private checkout."""
+    here = Path(__file__).resolve()
+    # src/storypipe/procedural/poc.py → repo root
+    repo = here.parents[3]
+    candidates = [
+        repo / "experimental/procedural-hand-three/src/render.mjs",
+        Path.home() / "storypipe-private/procedural-hand-three/src/render.mjs",
+    ]
+    env = os.environ.get("STORYPIPE_THREE_RENDERER")
+    if env:
+        candidates.insert(0, Path(env))
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+THREE_RENDERER = _three_renderer_path()  # may be None until experimental install
 
 
 def _sha256(path: Path) -> str | None:
@@ -648,8 +668,9 @@ def run_poc(*, out_dir: Path | None = None, n_frames: int = 48, fps: int = 24,
 
 
 def _run_three_renderer(job: Path, out: Path) -> bool:
-    """Invoke private Playwright+Three renderer if present. Fail soft (SVG PoC still valid)."""
-    if not THREE_RENDERER.is_file():
+    """Invoke experimental (or private) Playwright+Three renderer. Fail soft (SVG PoC still valid)."""
+    renderer = _three_renderer_path()
+    if renderer is None or not renderer.is_file():
         return False
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ}
@@ -657,7 +678,7 @@ def _run_three_renderer(job: Path, out: Path) -> bool:
     if browsers.is_dir():
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
     r = subprocess.run(
-        ["node", str(THREE_RENDERER), "--job", str(job), "--out", str(out),
+        ["node", str(renderer), "--job", str(job), "--out", str(out),
          "--views", "front,side,q34", "--frames", "keyframes", "--size", "640"],
         capture_output=True, text=True, env=env,
     )

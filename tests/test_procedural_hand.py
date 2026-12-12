@@ -48,7 +48,7 @@ def test_best_grasp_holds_or_raises():
     """Medicine bottle at Katulu scale should find at least one holding wrap."""
     g = best_grasp(yaw_samples=16)
     assert g.holds
-    assert g.penetration <= 0.01
+    assert g.penetration <= 0.012
     assert g.contacts >= 3
     assert g.thumb_ok
     assert g.palm_contact

@@ -47,7 +47,7 @@
 | `three_export.py` | Pose JSON for private Three.js consumer (same CRS) | WebGL itself |
 | `poc.py` | Headless evidence + SVG package + Three compare package | Produce pipeline |
 
-**Private Three.js renderer:** `~/storypipe-private/procedural-hand-three/` — skinned hand + bottle in **one** WebGL scene (true depth), flat Katulu toon + outlines; consumes `three_poses.json`. Reuses Playwright/three from the Katulu EP001 PoC renderer.
+**Experimental Three.js renderer (in-repo):** `experimental/procedural-hand-three/` — continuous palm/thenar/fingers + bottle in **one** WebGL scene (true depth), flat Katulu toon + outlines; consumes `three_poses.json`. Private checkout under `~/storypipe-private/procedural-hand-three/` remains a mirror for local Playwright browsers; prefer the in-repo module.
 
 ## 3. Contract extensions (proposed, not implemented)
 

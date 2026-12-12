@@ -101,8 +101,11 @@ def export_clip_json(
             "fill": "#a8b78f",
             "stroke": "#302c32",
             "stroke_width_px": 2.5,
-            "bottle_body": "#e8e4dc",
-            "bottle_cap": "#c45c4a",
+            # Match series medicine_bottle.svg tokens (amber body, cream cap/label, red cross).
+            "bottle_body": "#c98e4d",
+            "bottle_cap": "#ede5d7",
+            "bottle_label": "#f3eddf",
+            "bottle_cross": "#ab4545",
         },
         "proportions": props.source,
         "grasp": grasp_to_dict(grasp),

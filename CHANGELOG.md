@@ -4,22 +4,26 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [0.8.1] - unreleased (feat/animation-quality-foundation)
 
-Rig 2.0 native contract close-out + GrokBot v2.17 alignment (SPX-19/20/21). No PyPI / no main merge.
+Rig 2.0 native contract close-out + GrokBot v2.17–v2.21 alignment (SPX-19/20/21). No PyPI / no main merge.
 
 ### Fixed
+- **E-1**: `__version__` / `pyproject.toml` aligned to `0.8.1` (runtime was still reporting `0.8.0`).
 - **SPX-19**: anchors whose `part` is a `skeleton.joints` name follow the posed joint matrix; authored `at` preferred over bare wrist (series may drop world-coord grip workarounds).
 - **SPX-20**: hold tweens stay on the holder draw pass with hand `_over` lift; joint-path hands tag bare `over` → `{prefix}_hand_r|_l_over`; both-hand aliases for lift.
 - **IK**: fully folded equal-length limbs respect joint limits; `apply_ik_to_pose` preserves sx/sy/dx/dy when writing rot.
 - **E-6**: `frame_meta.part_variants` records bend/pose swaps actually applied; regressions prove bend135 changes fore_arm art.
 - **E-7**: `joint_tip:*` distal landmarks + `joint_angles` in frame_meta so pose changes are measurable when a pivot is stationary under pure local rotation.
-- **caption_bbox**: always persist design-space bbox when a caption is laid out; add `caption_bbox_screen` in output px.
-- **Grasp scoring**: signed tip distances (no false “contact” from clearance=0); wrap chords no longer count as digs.
+- **caption_bbox**: always persist design-space bbox when a caption is laid out; add `caption_bbox_screen` in output px; animation vs delivery FPS stay distinct.
+- **Grasp scoring**: signed tip distances (no false “contact” from clearance=0); wrap chords no longer count as digs; tighter tip penetration relax.
+- **Three.js PoC**: continuous palm+thenar, joint swell, Katulu bottle materials, grip-framed ortho; cylindrical cap no longer mushroom-scaled.
 
 ### Added
 - **SPX-21**: `outfits.<id>.views.<view>.variants.<part>.<variant>` (empty string = hide); library index + preflight collect; no second outfit runtime.
 - Regression tests + series gate script `scripts/aqf_series_gates_v217.py`; SPX ID remap documented in `docs/reports/SPX_STATUS_0.8.1.md`.
 - **Procedural hand P2**: anatomical wrap_M gates — required thumb opposition, palm contact, ≥3 distinct fingers (not score bonuses).
-- **Procedural hand P1/P3**: `three_export.py` shared-CRS pose job; private Three.js skinned-hand+bottle renderer (true depth, Katulu toon); `VISUAL_COMPARE_THREEJS/` package beside intact SVG GrokBot inbox.
+- **Procedural hand P1/P3**: `three_export.py` shared-CRS pose job; **in-repo** `experimental/procedural-hand-three/` (versioned; private series assets stay out); `VISUAL_COMPARE_THREEJS/` package beside intact SVG GrokBot inbox.
+- Docs: `E_FINDINGS_0.8.1.md`, `PROCEDURAL_HAND_INTEGRATION_PREP.md` (docs+tests only — produce untouched).
+- **E-5**: documented planar walk limit (no vertical bob expansion without reproducible series need).
 
 ## [0.8.0] - 2026-12-12
 

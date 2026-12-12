@@ -74,14 +74,15 @@ class HandProportions:
         hand_length_px: float = 41.25,
         bottle_diameter_px: float = 23.0,
         bottle_diameter_m: float = 0.046,
-        series_pin: str = "v2.12.0-candidate",
-        series_commit: str = "154012d3fbcec7a965c86da53b2c753c96dd19d6",
+        series_pin: str = "v2.21.0-candidate",
+        series_commit: str = "9f6ae4bbaf98b0e511a2560b8264b824635bd39e",
     ) -> "HandProportions":
         """Katulu actual character proportions from series measurements.
 
         Sources (private series ``katulu-series-rig2``):
         - ``rig2/sequences/hand_length_check.json`` — ``ref_relaxed`` = 41.25 px
-          (pin ``v2.12.0-candidate``; series tip also carries later candidates).
+          (measurement pin historically ``v2.12.0-candidate``; series tip
+          ``v2.21.0-candidate`` keeps the same L/D ratio).
         - ``library/manifest.json`` ``props.medicine_bottle.views.front.grips.wrap_M``
           — ``diameter_px`` = 23.
         - Hand glyph art: ``library/hd/katulu_hd/hands_r4/open_palm.svg`` /
