@@ -52,9 +52,11 @@ def storyboard(tiles: list[tuple[Path, str]], out: Path, cols=4, width=270, titl
     return out
 
 
-def geometric_checks(tl, plan, frame_meta, safe, cameras=None) -> list[dict]:
-    """frame_meta[f] = {caption_bbox, heads{iid: box}}"""
+def geometric_checks(tl, plan, frame_meta, safe, cameras=None, frame_w: int | None = None, frame_h: int | None = None) -> list[dict]:
+    """frame_meta[f] = {caption_bbox, heads{iid: box}, frame_w?, frame_h?}. Uses actual resolution — never hardcodes 1080×1920."""
     res = []
+    if not frame_meta:
+        return [{"id": "geometric_meta", "status": "not_evaluated", "reason": "no frame_meta — refuse geometric PASS"}]
     cap_box, crit = safe["caption_box"], safe["critical_box"]
     over_face, out_box = [], []
     for f, m in frame_meta.items():
@@ -72,9 +74,13 @@ def geometric_checks(tl, plan, frame_meta, safe, cameras=None) -> list[dict]:
                 "frames": [f"{f}:{i}" for f, i in over_face[:20]], "method": "caption bbox vs head boxes from rig metadata"})
     crop = []
     for f, m in frame_meta.items():
+        fw = int(m.get("frame_w") or frame_w or 0)
+        fh = int(m.get("frame_h") or frame_h or 0)
+        if not fw or not fh:
+            continue
         for iid, hb in m.get("heads", {}).items():
             allow = (cameras or {}).get((m.get("camera") or {}).get("preset"), {}).get("allow_head_crop", False)
-            if not allow and m.get("focus_ids") and iid in m["focus_ids"] and (hb[0] < 0 or hb[2] > 1080 or hb[1] < 0):
+            if not allow and m.get("focus_ids") and iid in m["focus_ids"] and (hb[0] < 0 or hb[2] > fw or hb[1] < 0 or hb[3] > fh):
                 crop.append(f"{f}:{iid}")
     res.append({"id": "focus_heads_fully_in_frame", "status": "pass" if not crop else "warn", "frames": crop[:20]})
     # (0.3) bodies cut off by the frame edge (world/group shots), body overlap, busy captions without plate
@@ -82,10 +88,12 @@ def geometric_checks(tl, plan, frame_meta, safe, cameras=None) -> list[dict]:
     for f, m in frame_meta.items():
         mode = (m.get("camera") or {}).get("mode")
         bodies = m.get("bodies") or {}
-        if mode in ("world", "group"):
+        fw = int(m.get("frame_w") or frame_w or 0)
+        fh = int(m.get("frame_h") or frame_h or 0)
+        if mode in ("world", "group") and fw and fh:
             for iid, b in bodies.items():
                 w = b[2] - b[0]
-                if w > 0 and (min(b[2], 1080) - max(b[0], 0)) / w < 0.9 and (min(b[2], 1080) - max(b[0], 0)) > 0:
+                if w > 0 and (min(b[2], fw) - max(b[0], 0)) / w < 0.9 and (min(b[2], fw) - max(b[0], 0)) > 0:
                     cut.append(f"{m['shot_id']}:{iid}")
             ids = sorted(bodies)
             for i in range(len(ids)):

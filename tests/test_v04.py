@@ -212,7 +212,8 @@ def test_prop_hold_tweens_from_layout_to_hand(rig4):
     plan = {"shots": [shot], "director": {"prop_tween_frames": 3}}
     from storypipe.compose import camera, compose_svg
     cam = camera(shot, p, lib)
-    xs = [_prop_xy(compose_svg(shot, frame_state(tl, plan, f), cam, p, lib, None), "pf" if f < 8 else "ph") for f in (5, 6, 7, 9)]
+    # (SPX-20) hold tweens are drawn on the held path (ph*) so hand overs stay in front — not the free pf* pass.
+    xs = [_prop_xy(compose_svg(shot, frame_state(tl, plan, f), cam, p, lib, None), "ph") for f in (5, 6, 7, 9)]
     assert xs[0] is not None and xs[-1] is not None
     d = [abs(xs[i + 1][0] - xs[i][0]) + abs(xs[i + 1][1] - xs[i][1]) for i in range(3)]
     assert all(x < 0.8 * sum(d) for x in d)  # spread over the tween, not one jump
@@ -247,7 +248,7 @@ def test_contract_33_validates_new_fields(rig4):
     assert ep["schema_version"] == "3.3"
     caps = capabilities()
     assert {"prop", "look", "clip", "sfx"} <= set(caps["event_channels"]) and "walk" in caps["body_motions"]
-    assert caps["contract"]["episode_plan"]["schema_version"] == "3.5"  # 0.5.0: contract 3.5 (visual_review, action components)
+    assert caps["contract"]["episode_plan"]["schema_version"] == "3.7"  # 0.7: contract 3.7 (grips, contact phases); 3.3 plans stay valid
     assert "cuts" in load_schema("episode_plan")["properties"]["blocks"]["items"]["properties"]["shots"]["items"]["properties"]
 
 

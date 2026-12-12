@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .errors import StoryPipeError
 from .svgsafe import NS, append_parts, read_svg, sanitize_text, svg_ids, tag
-from .util import check_id, inside, load_json, require_major, save_json, sha_bytes, sha_file, utc_now
+from .util import check_id, inside, load_json, require_major, save_json, sha_bytes, sha_file, sha_json, utc_now
 
 SUPPORTED_LIBRARY_MAJORS = {1}
 ANGLES = ("front", "three_quarter_left", "three_quarter_right", "profile_left", "profile_right", "back")
@@ -43,9 +43,9 @@ class Library:
             p = self.file(rel)
             if kind == "sfx":
                 _check_wav(p)
-            else:
+            elif "raster" not in meta:
                 read_svg(p)
-            h = sha_file(p)
+            h = sha_file(p) if "raster" not in meta else sha_json([f["sha256"] for f in meta["raster"]["frames"]])
             status = meta.pop("status", "draft")
             entries[aid] = {"id": aid, "kind": kind, "description": description, "path": rel, "sha256": h,
                             "version": f"{meta.pop('revision', 'r1')}+{h[:12]}", "status": status,
@@ -82,6 +82,19 @@ class Library:
                         add(f"character/{rig}/outfit/{oname}/{angle}/{nm}", rel, "outfit", f"{rig} outfit '{oname}' layer {nm} at {angle}",
                             layer=11, rig=rig, angle=angle, outfit=oname, viewBox=r.get("canvas", [0, 0, 300, 460]),
                             status=o.get("status", r.get("status", "draft")), source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
+                    # (0.8.1 / SPX-21) pose/sit/bend variants scoped to the selected outfit
+                    for part, table in (vs.get("variants") or {}).items():
+                        if not isinstance(table, dict):
+                            continue
+                        for variant, rel in table.items():
+                            if not rel:
+                                continue
+                            add(f"character/{rig}/outfit/{oname}/{angle}/variant/{part}/{variant}", rel, "outfit_variant",
+                                f"{rig} outfit '{oname}' {part}/{variant} at {angle}",
+                                layer=11, rig=rig, angle=angle, outfit=oname, part=part, variant=variant,
+                                viewBox=r.get("canvas", [0, 0, 300, 460]),
+                                status=o.get("status", r.get("status", "draft")),
+                                source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
             for part, variants in (r.get("parts") or {}).items():  # (0.4) drawing variants of a part (pose/cycle swaps)
                 for variant, by_angle in variants.items():
                     for angle, rel in (by_angle.items() if isinstance(by_angle, dict) else [("*", by_angle)]):
@@ -92,16 +105,38 @@ class Library:
             for k, rel in (r.get("hands") or {}).items():  # (0.3) hand glyphs in hand-local coordinates
                 add(f"character/{rig}/hand/{k}", rel, "hand", f"{rig} hand shape '{k}'", layer=15, rig=rig, hand_shape=k,
                     viewBox=[-30, -30, 60, 60], status=r.get("status", "draft"), source=r.get("source", m.get("default_source", "unspecified")))
+        from . import raster as _raster
         for pid, pr in m.get("props", {}).items():
             for view, v in pr["views"].items():
+                if v.get("raster"):  # (0.8) typed raster prop: RGBA PNG or PNG sequence; viewBox = image px
+                    rm_ = _raster.index_meta(self.root, v, "prop")
+                    f0 = rm_["frames"][0]
+                    extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
+                             **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {})}
+                    add(f"prop/{pid}/{view}", f0["path"], "prop", pr.get("description", pid), angle=view, viewBox=[0, 0, f0["w"], f0["h"]],
+                        pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
+                        raster=rm_, **extra)
+                    continue
+                extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
+                         **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {})}
                 add(f"prop/{pid}/{view}", v["path"], "prop", pr.get("description", pid), angle=view, viewBox=v["viewBox"],
-                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")))
+                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
+                    **extra)
         for bid, b in m.get("backgrounds", {}).items():
             for view, layers in b["views"].items():
                 for layer, rel in layers.items():
+                    if isinstance(rel, dict) or str(rel).lower().endswith(".png"):  # (0.8) raster background / foreground layer
+                        rm_ = _raster.index_meta(self.root, rel, "background_back" if layer == "back" else "foreground")
+                        f0 = rm_["frames"][0]
+                        add(f"background/{bid}/{view}/{layer}", f0["path"], "background", f"{b.get('description', bid)} {view} {layer}",
+                            angle=view, layer_name=layer, viewBox=[0, 0, f0["w"], f0["h"]], raster=rm_,
+                            status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")),
+                            **({"contacts": b["contacts"][view]} if (b.get("contacts") or {}).get(view) and layer == "back" else {}))
+                        continue
                     add(f"background/{bid}/{view}/{layer}", rel, "background", f"{b.get('description', bid)} {view} {layer}",
                         angle=view, layer_name=layer, viewBox=b.get("viewBox", [0, 0, 1080, 1920]),
-                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")))
+                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")),
+                        **({"contacts": b["contacts"][view]} if (b.get("contacts") or {}).get(view) and layer == "back" else {}))
         for fid, fx in m.get("effects", {}).items():
             add(f"effect/{fid}", fx["path"], "effect", fx.get("description", fid), viewBox=fx.get("viewBox", [0, 0, 1080, 1920]),
                 status=fx.get("status", "draft"), source=fx.get("source", m.get("default_source", "unspecified")))
@@ -141,6 +176,10 @@ class Library:
         """Return (entry, path) after verifying the on-disk hash equals the indexed version (immutability)."""
         e = self.get(aid)
         p = self.file(e["path"])
+        if e.get("raster"):  # (0.8) every frame of a raster sequence is verified
+            if sha_json([sha_file(self.file(f["path"])) for f in e["raster"]["frames"]]) != e["sha256"]:
+                raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
+            return e, p
         if sha_file(p) != e["sha256"]:
             raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
         return e, p
@@ -234,7 +273,31 @@ class Library:
         visible = set(fr.get("fang_visible_visemes", "BCDEGH"))
         from . import rigmotion
         for rig, r in self.manifest.get("rigs", {}).items():
-            errors += [f"{rig}: {e}" for e in rigmotion.validate_rig(r)]
+            status = r.get("status") or "draft"
+            candidate = status in ("draft", "candidate")
+            # (0.8.1) incomplete candidates may diagnose; missing joint art / hand glyphs are warnings that
+            # keep status≠approved (final blocked) but do not hard-fail preview validation.
+            buck = warnings if candidate else errors
+            for e in rigmotion.validate_rig(r):
+                # Hand-shape gaps on candidate poses are warnings; structural skeleton errors stay hard.
+                if candidate and ("hand shape" in e or "not in rig hands" in e):
+                    warnings.append(f"{rig}: {e}")
+                else:
+                    errors.append(f"{rig}: {e}")
+            joints = ((r.get("skeleton") or {}).get("joints") or {}) if isinstance(r.get("skeleton"), dict) else {}
+            if joints:  # (0.6) a joint's part must exist in every view that gives it a pivot
+                for ang, av in r["angles"].items():
+                    ids = set(svg_ids(self.file(av["base"])))
+                    al = ((r["skeleton"].get("aliases") or {}).get(ang) or {})
+                    for jn, jd in joints.items():
+                        part = al.get(jd.get("part", jn), jd.get("part", jn))
+                        if rigmotion.joint_pivot(jd, ang) is not None and part not in ids:
+                            msg = f"{rig}/{ang}: joint {jn} part {part} missing in base art"
+                            buck.append(msg)
+            for body_v, heads in (r.get("view_combinations") or {}).items():  # (0.6) independent head / body views
+                for hv in [body_v] + list(heads or []):
+                    if hv not in r["angles"]:
+                        errors.append(f"{rig}: view_combinations uses unknown view {hv}")
             if r.get("attachments"):
                 roots = {ang: read_svg(self.file(av["base"])) for ang, av in r["angles"].items()}
                 errors += [f"{rig}: {e}" for e in rigmotion.validate_attachments(r, roots)]

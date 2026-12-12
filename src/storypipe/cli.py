@@ -127,7 +127,8 @@ def _production(args, until=None, preview=False):
     from .produce import Production
     allow = getattr(args, "allow_remote", False)
     pr = Production(getattr(args, "project", "."), Path(args.episode), local_only=not allow, preview=preview,
-                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow)
+                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow,
+                    review_profile="draft" if getattr(args, "draft", False) else "final")
     res = pr.run(until=until)
     return emit(args, res, lambda r: "\n".join(f"{k}: {v}" for k, v in r.items() if v is not None))
 
@@ -180,9 +181,14 @@ def cmd_contract(args):
 
 
 def cmd_import(args):
+    from .util import load_json, save_json
+    out = Path(args.out)
+    if args.format == "katulu-rig2-library":
+        from .rig2import import from_katulu_rig2_library
+        report, notes = from_katulu_rig2_library(Path(args.source), out, rig_id=getattr(args, "rig_id", None))
+        return emit(args, {"status": "ok", "out": str(out), "import_report": report, "notes": notes})
     from .episode import validate_plan_doc
     from .importers import from_episode_v2, from_katulu_authoring_v1
-    from .util import load_json, save_json
     src = load_json(Path(args.source))
     if args.format == "episode-v2":
         plan, report = from_episode_v2(src)
@@ -191,7 +197,6 @@ def cmd_import(args):
             raise StoryPipeError("USAGE", "katulu-authoring-v1 needs --episode <episode.json> for the dialogue")
         plan, report = from_katulu_authoring_v1(src, load_json(Path(args.episode)))
     errs, _ = validate_plan_doc(plan)
-    out = Path(args.out)
     if not errs:
         save_json(out, plan)
     return emit(args, {"status": "fail" if errs else "ok", "out": str(out) if not errs else None, "errors": errs, "import_report": report})
@@ -217,6 +222,29 @@ def cmd_review(args):
     if not rp.is_file():
         raise StoryPipeError("NO_REVIEW", f"{rp} missing; run 'storypipe produce' first")
     return emit(args, {"status": "ok", **load_json(rp)})
+
+
+def cmd_animqa(args):
+    """(0.5.1) Animation Quality Suite — evidence only, never artistic approval."""
+    from .animqa import analyze_run, regression_compare
+    from .util import load_json
+    if args.compare:
+        other = _resolve_run(args, args.compare)
+        out = regression_compare(_resolve_run(args, args.run), other)
+        return emit(args, {"status": "ok", **out})
+    landmarks = load_json(args.landmarks) if args.landmarks else None
+    contacts = load_json(args.contacts) if args.contacts else None
+    fr = tuple(int(x) for x in args.frames.split(":")) if args.frames else None
+    rep = analyze_run(_resolve_run(args, args.run), landmarks=landmarks, contacts=contacts,
+                      out_dir=Path(args.out) if args.out else None, contact_sheet=args.contact_sheet,
+                      shot=args.shot, frames=fr, event=args.event, onion_before=args.onion_before, onion_after=args.onion_after,
+                      onion_limit=args.limit, flip=args.flip, register=args.register, register2=args.register2,
+                      compare_with=_resolve_run(args, args.sbs) if args.sbs else None)
+    return emit(args, {"status": "ok", "animqa": {k: rep[k] for k in ("schema_version", "run", "disclaimer", "outputs",
+                                                                        "frames", "onion", "motion", "contact", "staging", "selection",
+                                                                        "grips", "contacts", "foot_slide", "laterality")
+                                                   if k in rep}},
+                lambda p: f"animqa written: {rep['outputs'].get('json')} (+ {rep['outputs'].get('md')})")
 
 
 def cmd_log(args):
@@ -465,6 +493,24 @@ def cmd_character(args):
     raise StoryPipeError("USAGE", c)
 
 
+def cmd_procedural_hand(args):
+    """Isolated procedural hand PoC. Gated by --experimental; never called from produce."""
+    from .procedural.poc import require_experimental, run_poc
+    require_experimental(bool(getattr(args, "experimental", False)))
+    out = Path(args.out).expanduser() if getattr(args, "out", None) else None
+    man = run_poc(
+        out_dir=out,
+        n_frames=int(args.frames),
+        fps=int(args.fps),
+        side=args.side,
+        make_mp4=not bool(getattr(args, "no_mp4", False)),
+    )
+    return emit(args, {"status": "ok", "poc": man},
+                human=lambda p: f"procedural-hand PoC ok\n  run={p['poc'].get('frames_dir')}\n"
+                                f"  grasp_holds={p['poc']['acceptance'].get('grasp_holds')}\n"
+                                f"  mp4={p['poc'].get('mp4')}")
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="storypipe", description="Deterministic 2D episode production engine (data-driven).")
     ap.add_argument("--version", action="version", version=f"storypipe {__version__}")
@@ -506,6 +552,7 @@ def build_parser():
         s.add_argument("episode")
         s.add_argument("--local-only", action="store_true", default=True, help="block remote/paid providers (default and enforced)")
         s.add_argument("--preview", action="store_true", help="half-resolution render")
+        s.add_argument("--draft", action="store_true", help="(0.8) draft review profile: skip the visibility counterfactual and Whisper (not_evaluated, never final)")
         s.add_argument("--lang", help="produce this language from the plan's localization layer (default: base language)")
         s.add_argument("--allow-remote", action="store_true", help="explicitly allow remote/paid providers (also needs project voice_policy.allow_remote)")
         s.set_defaults(fn=cmd_validate if name == "validate" else cmd_stage(until))
@@ -515,9 +562,12 @@ def build_parser():
     csub.add_parser("capabilities", parents=[nested])
     x = csub.add_parser("validate", parents=[nested]); x.add_argument("plan")
     c.set_defaults(fn=cmd_contract)
-    x = sub.add_parser("import", parents=[common], help="convert an older/authoring format into an episode_plan v3")
-    x.add_argument("source"); x.add_argument("--format", required=True, choices=["episode-v2", "katulu-authoring-v1"])
-    x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1"); x.add_argument("--out", "-o", required=True)
+    x = sub.add_parser("import", parents=[common], help="convert an older/authoring format into an episode_plan v3 (or rig2 → native library)")
+    x.add_argument("source")
+    x.add_argument("--format", required=True, choices=["episode-v2", "katulu-authoring-v1", "katulu-rig2-library"])
+    x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1")
+    x.add_argument("--rig-id", help="native rig id for katulu-rig2-library (default katulu_rig2)")
+    x.add_argument("--out", "-o", required=True, help="episode plan path, or library/ directory for katulu-rig2-library")
     x.set_defaults(fn=cmd_import)
     x = sub.add_parser("preflight", parents=[common], help="per-asset readiness: approved|present|compatible|missing")
     x.add_argument("plan"); x.add_argument("--out"); x.add_argument("--lang"); x.add_argument("--allow-remote", action="store_true")
@@ -576,11 +626,41 @@ def build_parser():
     chs.add_parser("list", parents=[nested])
     ch.set_defaults(fn=cmd_character)
     s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
+    s = sub.add_parser("animqa", parents=[common], help="(0.5.1/0.7) animation quality diagnostics (JSON+MD; never artistic approval)")
+    s.add_argument("run"); s.add_argument("--out", help="output directory (default: runs/<episode>/annotations/<run_id>/animqa)")
+    s.add_argument("--landmarks", help="optional landmarks JSON {frame:{name:[x,y]}}")
+    s.add_argument("--contacts", help="optional contact phases JSON")
+    s.add_argument("--compare", help="second run for regression comparison")
+    s.add_argument("--contact-sheet", action="store_true", help="also write a keyframe contact sheet when PNGs exist")
+    s.add_argument("--shot", help="(0.7) select one shot")
+    s.add_argument("--frames", help="(0.7) select a frame range a:b (inclusive)")
+    s.add_argument("--event", help="(0.7) select an event window <shot>#<index>")
+    s.add_argument("--onion-before", type=int, default=1); s.add_argument("--onion-after", type=int, default=1)
+    s.add_argument("--limit", type=int, default=24, help="max onion / off-peg images")
+    s.add_argument("--flip", action="store_true", help="(0.7) ordered PNG sequence + looping GIF per set-up")
+    s.add_argument("--register", help="(0.7) off-peg: register frames on this landmark (e.g. h:hip)")
+    s.add_argument("--register2", help="second landmark (adds rotation + scale to the registration)")
+    s.add_argument("--sbs", help="(0.7) second run: side-by-side sheets aligned on word anchors")
+    s.set_defaults(fn=cmd_animqa)
     s = sub.add_parser("log", parents=[common], help="execution log of a run"); s.add_argument("run")
     s.add_argument("--steps", action="store_true", help="include every step event"); s.add_argument("--stage")
     s.add_argument("--all", action="store_true", help="all invocations in the trace, not just the last")
     s.add_argument("--write-md", action="store_true", help="regenerate production_log.md")
     s.set_defaults(fn=cmd_log)
+    # Gated PoC — not on produce path; requires --experimental
+    s = sub.add_parser(
+        "procedural-hand",
+        parents=[common],
+        help="(experimental PoC) procedural grasp+motion SVG evidence; OFF produce path",
+    )
+    s.add_argument("--experimental", action="store_true",
+                   help="required gate; without it the command fails closed")
+    s.add_argument("--out", help="evidence directory (default: ~/storypipe-private/evidence-procedural-hand)")
+    s.add_argument("--frames", type=int, default=48)
+    s.add_argument("--fps", type=int, default=24)
+    s.add_argument("--side", choices=["right", "left"], default="right")
+    s.add_argument("--no-mp4", action="store_true")
+    s.set_defaults(fn=cmd_procedural_hand)
     return ap
 
 

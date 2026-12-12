@@ -1,0 +1,95 @@
+"""(0.8) Typed raster assets: approved local RGBA PNGs and ordered PNG sequences as props, backgrounds and foreground layers.
+
+Rasters are library data, never authored SVG: the SVG sanitizer still rejects <image> in art files. The engine itself places a
+validated raster as an <image> with an embedded data URI, so the frame key (hash of the SVG bytes) covers the pixels and no
+file or network lookup happens at render time. Checks: inside the library root (symlinks resolved), PNG signature, size and
+pixel limits, RGBA where the layer needs transparency, hashes in the index and re-verified on use.
+"""
+from __future__ import annotations
+
+import base64
+import xml.etree.ElementTree as ET
+from functools import lru_cache
+from pathlib import Path
+
+from .errors import StoryPipeError
+from .svgsafe import tag
+from .util import inside, sha_file
+
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+MAX_BYTES = 64 * 1024 * 1024
+MAX_SIDE = 8192
+MAX_FRAMES = 2000
+
+
+def inspect_png(root: Path, rel: str, need_alpha: bool) -> dict:
+    """Validate one PNG of the library; returns {path, sha256, w, h, mode, has_alpha}."""
+    p = inside(root, rel, "raster path")
+    if not p.is_file():
+        raise StoryPipeError("ASSET_MISSING", f"raster missing: {rel}")
+    if p.stat().st_size > MAX_BYTES:
+        raise StoryPipeError("RASTER_INVALID", f"{rel}: larger than {MAX_BYTES} bytes")
+    with open(p, "rb") as fh:
+        if fh.read(8) != PNG_SIG:
+            raise StoryPipeError("RASTER_INVALID", f"{rel}: not a PNG file")
+    from PIL import Image
+    with Image.open(p) as im:
+        w, h = im.size
+        if w > MAX_SIDE or h > MAX_SIDE:
+            raise StoryPipeError("RASTER_INVALID", f"{rel}: {w}x{h} exceeds {MAX_SIDE} px")
+        mode = im.mode
+        has_alpha = mode in ("RGBA", "LA") or "transparency" in im.info
+        if need_alpha and mode != "RGBA":
+            raise StoryPipeError("RASTER_ALPHA", f"{rel}: needs straight-alpha RGBA (mode {mode})")
+        im.load()
+    return {"path": rel, "sha256": sha_file(p), "w": w, "h": h, "mode": mode, "has_alpha": has_alpha}
+
+
+def index_meta(root: Path, spec, kind: str) -> dict:
+    """Manifest raster spec -> index fields. spec = "<file>.png" or {raster: path | [paths], exposure?, loop?, source?}.
+    Props and foreground layers need RGBA; a background back layer may be opaque."""
+    if isinstance(spec, str):
+        spec = {"raster": spec}
+    files = spec["raster"] if isinstance(spec["raster"], list) else [spec["raster"]]
+    if not files or len(files) > MAX_FRAMES:
+        raise StoryPipeError("RASTER_INVALID", f"raster sequence needs 1-{MAX_FRAMES} frames")
+    need_alpha = kind != "background_back"
+    frames = [inspect_png(root, f, need_alpha) for f in files]
+    if len({(f["w"], f["h"]) for f in frames}) != 1:
+        raise StoryPipeError("RASTER_INVALID", f"raster sequence {files[0]}: frames differ in size")
+    exp = int(spec.get("exposure", 1))
+    if not 1 <= exp <= 24:
+        raise StoryPipeError("RASTER_INVALID", f"raster exposure must be 1-24, got {exp}")
+    fg = spec.get("frame_grips")  # rotating sequences: grip points per image (raster px), aligned with the frame list
+    if fg is not None:
+        if len(fg) != len(frames):
+            raise StoryPipeError("RASTER_INVALID", f"frame_grips has {len(fg)} entries for {len(frames)} frames")
+        for f, g in zip(frames, fg):
+            f["grips"] = g
+    out = {"frames": frames, "exposure": exp, "loop": bool(spec.get("loop", True)), "alpha": "straight"}
+    if spec.get("source"):  # provenance of a rendered raster (model hash, renderer id); informational
+        out["source_model"] = spec["source"]
+    return out
+
+
+@lru_cache(maxsize=256)
+def _data_uri(path: str, sha: str) -> str:
+    return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
+
+
+def frame_for(entry: dict, frame: int) -> dict:
+    """Sequence frame shown at a frame number (exposure n holds each image n frames; loop or hold the last)."""
+    r = entry["raster"]
+    n = len(r["frames"])
+    i = frame // max(1, int(r.get("exposure", 1)))
+    return r["frames"][i % n if r.get("loop", True) else min(i, n - 1)]
+
+
+def image_element(library, entry: dict, frame: int, prefix: str) -> ET.Element:
+    """<image> of the raster frame in asset px (viewBox = 0 0 w h); the file hash is re-verified before embedding."""
+    fr = frame_for(entry, frame)
+    p = library.file(fr["path"])
+    if sha_file(p) != fr["sha256"]:
+        raise StoryPipeError("ASSET_HASH_MISMATCH", f"{entry['id']}: raster {fr['path']} changed on disk; reindex")
+    return ET.Element(tag("image"), {"id": f"{prefix}_raster", "x": "0", "y": "0", "width": str(fr["w"]), "height": str(fr["h"]),
+                                     "href": _data_uri(str(p), fr["sha256"]), "preserveAspectRatio": "none"})

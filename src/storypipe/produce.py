@@ -10,6 +10,7 @@ provenance. 'until' stops after a stage (used by plan/voice/align/compile/previe
 """
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shutil
@@ -74,13 +75,30 @@ def new_run_id() -> str:
     return "R" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 
 
+VISIBILITY_VERSION = "vis-0.8"  # bump when the visibility / on-target method changes (invalidates the QA cache)
+
+FRAME_META_COORDS = {
+    "landmarks": "world px of the project design space (format width x height, y down) before camera; hands carry [x, y, rot_deg]; joint:name = pivot; joint_tip:name = distal child pivot (or short offset)",
+    "landmarks_screen": "landmarks through the frame camera (zoom/translate, tilt, low/high warp), in output px of this run",
+    "caption_bbox": "laid-out caption glyph box in design-space px (same space as heads for geometric_checks)",
+    "caption_bbox_screen": "caption_bbox scaled to this run's output resolution (delivery overlay / crop sheets)",
+    "part_variants": "<actor> -> {part: variant} actually swapped this frame (bend_drawings / pose parts)",
+    "joint_angles": "<actor>:<joint> -> {rot,dx,dy,sx,sy} channels applied this frame",
+    "hands / props / bodies / heads": "screen boxes [x0, y0, x1, y1]; props from the drawn prop placement",
+    "prop_states": "per prop: mode, grip_world, rot_deg, scale, box_world, box_screen, actor/anchor/grip when held",
+    "hand_shapes": "<actor>:<hand> -> hand glyph shown in this frame (pose or hand event)",
+    "planted": "<actor> -> foot planted by the walk drawing shown (rig cycles.walk.plant)",
+}
+
+
 def _frame_png(cache: Path, key: str) -> Path:
     return cache / key[:2] / f"{key}.png"
 
 
 class Production:
     def __init__(self, project_root, episode: Path, local_only=True, preview=False, argv=None, lang: str | None = None,
-                 allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None):
+                 allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None,
+                 seed_parent: Path | None = None, skip_stages: tuple | list | None = None, review_profile: str = "final"):
         self.project = Project.load(project_root, snapshot=snapshot)
         self.ep_path = Path(episode).resolve()
         self.library = Library(self.project.path("library"), self.project)
@@ -104,12 +122,18 @@ class Production:
         self.force_shots = set(force_shots or ())
         self.force_stages = set(force_stages or ())
         self.lineage = lineage
+        self.seed_parent = Path(seed_parent).resolve() if seed_parent else None
+        self.skip_stages = set(skip_stages or ())
         self.registry = Registry(self.project)
         fm = self.project.fmt
         self.W = fm["preview_width"] if preview else fm["width"]
         self.H = int(round(fm["height"] * self.W / fm["width"]))
         self.scale = self.W / fm["width"]
         self.state: dict = {}
+        self.skipped_checks: list[dict] = []
+        if review_profile not in ("final", "draft"):
+            raise StoryPipeError("BAD_PROFILE", f"review profile must be final or draft, got {review_profile!r}")
+        self.review_profile = review_profile  # (0.8) draft: skip the slow QA (visibility counterfactual, Whisper); never final
 
     # ---------------------------------------------------------------- helpers
     def out(self, rel) -> Path:
@@ -299,37 +323,43 @@ class Production:
         import cairosvg
         import numpy as np
         from PIL import Image
-        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS
-        ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body"}
+        import time
+        from .compose import screen_body_boxes, screen_head_boxes
+        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share, figure_on_target_share, figure_states
+        ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body", "view"}
         tl, plan = self.state["tl"], self.state["plan"]
         W, H = self.project.fmt["width"], self.project.fmt["height"]
         cams = self.state.setdefault("cams", {})
 
         last = {}
+        mask_cost = {"rasters": 0, "seconds": 0.0, "fallbacks": 0}
 
         def raster(sh, st):
             es, cam = frame_camera(sh, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            svg = compose_svg(es, st, cam, self.project, self.library, None)
+            posed, layers = {}, {}
+            svg = compose_svg(es, st, cam, self.project, self.library, None, posed_out=posed, layers_out=layers)
             png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
-            last["es"], last["cam"] = es, cam
+            last.update(es=es, cam=cam, posed=posed, state=st, layers=layers)
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
 
-        from .compose import screen_body_boxes
+        def boxes_of(f_):
+            return screen_body_boxes(f_["es"], f_["cam"], self.library, W, H, state=f_["state"], project=self.project, posed=f_["posed"])
 
-        def on_target_share(d, es, cam, target):
-            """(0.5) share of the changed pixels that lie inside the target's on-screen body box (+15% margin)."""
-            box = screen_body_boxes(es, cam, self.library, W, H).get(target)
-            m = d > 12
-            n = int(m.sum())
-            if not box or n == 0:
-                return None
-            kx, ky = 216 / W, 384 / H
-            bw, bh = box[2] - box[0], box[3] - box[1]
-            x0, x1 = int(max(0, (box[0] - 0.15 * bw) * kx)), int(min(216, (box[2] + 0.15 * bw) * kx + 1))
-            y0, y1 = int(max(0, (box[1] - 0.15 * bh) * ky)), int(min(384, (box[3] + 0.15 * bh) * ky + 1))
-            return float(m[y0:y1, x0:x1].sum()) / n
-
-        from .compose import screen_head_boxes
+        def on_target_share(d, target, f1, f0):
+            """(0.5.1) share of the changed pixels on the target's own visible figure in either compared state (alpha of the
+            figure cut from the composed frames, see coverage.figure_on_target_share). Falls back to the posed-box exclusive
+            share only if a figure cannot be rendered."""
+            t0_ = time.perf_counter()
+            try:
+                states, n = figure_states(target, (f1, f0), boxes_of, W, H)
+                mask_cost["rasters"] += n
+                return figure_on_target_share(d, states), "figure_alpha"
+            except Exception as ex:  # noqa: BLE001 - recorded; the fallback is still a geometric check, never a PASS by default
+                mask_cost["fallbacks"] += 1
+                self.tr.emit(kind="warning", code="COVERAGE_MASK_FALLBACK", message=f"{target}: {ex}")
+                return exclusive_on_target_share(d, boxes_of(f1), target, W, H), "posed_box_exclusive"
+            finally:
+                mask_cost["seconds"] += time.perf_counter() - t0_
 
         def actor_ratio(sh, st, sh0, st0, target):
             """(0.4.4) actor-level events: pixels changed anywhere in the frame (half resolution) relative to the target's
@@ -373,11 +403,20 @@ class Production:
             end = min(nxt + [tshots[c["shot_id"]]["end_frame"]])
             jobs.append((c["shot_id"], CUT_INDEX_BASE + c["index"], {"start_frame": c["start_frame"], "end_frame": end, "channel": "cut",
                                                                      "value": c["camera"]}))
+        qcache = self.cache / "qa" / "visibility"
+        qstat = {"hits": 0, "misses": 0, "corrupt": 0}
+        import cairosvg as _cs
+        from importlib import metadata as _md
+
+        def svg_sha(sh_, st_):
+            es, cam = frame_camera(sh_, st_, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
+            return sha_bytes(compose_svg(es, st_, cam, self.project, self.library, None))
         for sid, idx, e in jobs:
             sh = shots[sid]
             a, b = e["start_frame"], max(e["start_frame"] + 1, e["end_frame"])
             frames = sorted({a, (a + b - 1) // 2, max(a, b - 2)})
             best = {"visible": False, "changed_ratio": 0.0, "frame": None}
+            samples = []
             for f in frames:
                 st = frame_state(tl, plan, f)
                 if st.get("black"):
@@ -392,18 +431,44 @@ class Production:
                     tl0 = tl
                     sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
                 st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
+                samples.append((f, st, sh0, st0))
+            # (0.8) QA cache: the result is a pure function of the SVGs it rasterises (actual + counterfactual per sample frame),
+            # the method version, thresholds and renderer; composing is cheap, rasterising is the cost
+            qkey = sha_json({"v": VISIBILITY_VERSION, "thr": [threshold, actor_threshold, ON_TARGET_MIN], "cairosvg": _md.version("cairosvg"),
+                             "channel": e["channel"], "target": actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None,
+                             "samples": [[f, svg_sha(sh, st), svg_sha(sh0, st0)] for f, st, sh0, st0 in samples]})
+            qf = qcache / qkey[:2] / f"{qkey}.json"
+            if qf.is_file():
+                try:
+                    cached = json.loads(qf.read_text())
+                    if cached.get("key") != qkey:
+                        raise ValueError("key mismatch")
+                    out[(sid, idx)] = cached["result"]
+                    qstat["hits"] += 1
+                    continue
+                except (ValueError, KeyError, OSError) as ex:
+                    qstat["corrupt"] += 1
+                    self.tr.emit(kind="warning", code="QA_CACHE_CORRUPT", message=f"{qf.name}: {ex}; recomputed")
+            qstat["misses"] += 1
+            for f, st, sh0, st0 in samples:
                 img1 = raster(sh, st)
-                es1, cam1 = last["es"], last["cam"]
+                f1 = dict(last)
                 d = np.abs(img1 - raster(sh0, st0))
+                f0 = dict(last)
                 ratio = float(np.mean(d > 12))
                 tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
                 if ratio > best["changed_ratio"]:
                     best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
                     if tgt and e["channel"] != "prop":
-                        sh_ = on_target_share(d, es1, cam1, tgt)
+                        sh_, method = on_target_share(d, tgt, f1, f0)
+                        best["on_target_method"] = method
                         if sh_ is not None:
                             best["on_target_share"] = round(sh_, 3)
                             best["on_target"] = sh_ >= ON_TARGET_MIN
+                        else:
+                            # missing geometry / no assignable change → never invent a correct_target PASS
+                            best["on_target"] = False
+                            best["on_target_share"] = None
                 if tgt and not best["visible"]:
                     hr = actor_ratio(sh, st, sh0, st0, tgt)
                     if hr >= best.get("actor_changed_ratio", 0.0):
@@ -414,6 +479,15 @@ class Production:
             best["channel"] = e["channel"]
             best["value"] = e.get("value")
             out[(sid, idx)] = best
+            qf.parent.mkdir(parents=True, exist_ok=True)
+            tmp = qf.with_suffix(f".tmp{os.getpid()}")
+            tmp.write_text(json.dumps({"key": qkey, "result": best}))
+            tmp.replace(qf)  # atomic: a reader never sees a half-written entry
+        self.tr.emit(kind="metric", code="QA_VISIBILITY_CACHE", **qstat)
+        self.state["qa_visibility_cache"] = qstat
+        self.tr.emit(kind="metric", code="COVERAGE_FIGURE_MASKS", rasters=mask_cost["rasters"],
+                     seconds=round(mask_cost["seconds"], 3), fallbacks=mask_cost["fallbacks"])
+        self.state["coverage_mask_cost"] = {**mask_cost, "seconds": round(mask_cost["seconds"], 3)}
         out.update(self._event_audibility())
         return out
 
@@ -512,7 +586,8 @@ class Production:
                 continue
             sh0 = plan["shots"][st["shot_index"]]
             sh, cam = frame_camera(sh0, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            svg = compose_svg(sh, st, cam, self.project, self.library, used)
+            posed, placed = {}, {}
+            svg = compose_svg(sh, st, cam, self.project, self.library, used, posed_out=posed, props_out=placed)
             post = post_ops(cam, self.project.fmt["width"], self.project.fmt["height"])
             heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])
             choice = self._caption_choice(st["caption"], sh0) if st["caption"] else None
@@ -528,10 +603,64 @@ class Production:
             png = _frame_png(fcache, key)
             png.parent.mkdir(parents=True, exist_ok=True)
             jobs[f] = (str(png), svg, cap, self.W, self.H, post)
-            meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap and cap["bbox"], "heads": heads, "camera": cam,
-                       "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"]),
+            # (0.7) production landmarks from the pose matrices of this compose (no second compose): world px, plus their
+            # projection through the frame's camera (tilt, warp) in output px
+            from .compose import actor_landmarks, planted_foot, to_screen
+            DW, DH = self.project.fmt["width"], self.project.fmt["height"]
+            landmarks, planted, shapes = {}, {}, {}
+            for iid, info in posed.items():
+                for name, v in actor_landmarks(info).items():
+                    landmarks[f"{iid}:{name}"] = v
+                pf = planted_foot(info)
+                if pf:
+                    planted[iid] = pf
+                for hid, shape in ((info.get("res") or {}).get("hand_shapes") or {}).items():
+                    shapes[f"{iid}:{hid}"] = shape
+            for pid, rec in placed.items():
+                landmarks[f"prop:{pid}"] = rec["grip_world"]
+                if rec.get("seat_world"):
+                    landmarks[f"prop:{pid}:seat"] = rec["seat_world"]
+            scr = lambda x, y: [round(v * self.scale, 2) for v in to_screen(cam, DW, DH, x, y)]
+            landmarks_screen = {k: scr(v[0], v[1]) for k, v in landmarks.items()}
+            props_meta = {pid: {**rec, "box_screen": [round(min(a, b), 1) for a, b in zip(
+                scr(rec["box_world"][0], rec["box_world"][1]), scr(rec["box_world"][2], rec["box_world"][3]))] +
+                [round(max(a, b), 1) for a, b in zip(scr(rec["box_world"][0], rec["box_world"][1]), scr(rec["box_world"][2], rec["box_world"][3]))]}
+                for pid, rec in placed.items()}
+            # prop placements + hand boxes for staging crop notes
+            hands_xy = {}
+            from .compose import anchor_world as _aw
+            for iid, info in posed.items():
+                for name in (info.get("res") or {}).get("hands") or {}:
+                    aw = _aw(info, name)
+                    if aw is not None:
+                        pad = 40.0 * float(info["A"][0])
+                        sx0, sy0 = aw[0] * cam["zoom"] + cam["tx"], aw[1] * cam["zoom"] + cam["ty"]
+                        hands_xy[f"{iid}:{name}"] = [sx0 - pad, sy0 - pad, sx0 + pad, sy0 + pad]
+            # Part variants actually swapped this frame (bend/foreshorten / pose parts) — E-6 evidence.
+            part_variants = {}
+            joint_angles = {}
+            for iid, info in posed.items():
+                swapped = ((info.get("res") or {}).get("swapped") or {})
+                if swapped:
+                    part_variants[iid] = dict(swapped)
+                for jn, ch in (((info.get("res") or {}).get("joint_angles")) or {}).items():
+                    joint_angles[f"{iid}:{jn}"] = ch
+            # caption_bbox: design-space (geometric_checks vs heads). caption_bbox_screen: output px
+            # for delivery overlays (E-6/E-7 handoff — never omit when a caption was laid out).
+            cap_bbox = cap["bbox"] if cap else None
+            cap_bbox_screen = [round(v * self.scale, 1) for v in cap_bbox] if cap_bbox else None
+            meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap_bbox, "caption_bbox_screen": cap_bbox_screen,
+                       "heads": heads, "camera": cam,
+                       "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"],
+                                                   state=st, project=self.project, posed=posed),
+                       "hands": hands_xy, "landmarks": landmarks, "landmarks_screen": landmarks_screen,
+                       "props": {pid: m_["box_screen"] for pid, m_ in props_meta.items()}, "prop_states": props_meta,
+                       "hand_shapes": shapes, "part_variants": part_variants, "joint_angles": joint_angles,
+                       **({"planted": planted} if planted else {}),
+                       "frame_w": self.W, "frame_h": self.H,
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
-                       "caption": st["caption"] and " ".join(st["caption"]["words"])}
+                       "caption": st["caption"] and " ".join(st["caption"]["words"]),
+                       "cut_index": st.get("cut")}
             if choice:
                 meta[f]["caption_box"] = choice["box"]
                 meta[f]["caption_choice"] = {k: choice[k] for k in ("index", "scores", "plate_reason") if k in choice}
@@ -565,14 +694,17 @@ class Production:
                 jobs, meta = self._jobs(fr)
                 uniq = {j[0]: j for j in jobs.values()}
                 before = {p: sha_file(Path(p)) for p in uniq if forced and Path(p).is_file()}
-                n = render_frames(list(uniq.values()), force=forced)
+                diverged = []
+                n = render_frames(list(uniq.values()), force=forced, diverged=diverged)
                 if forced:
-                    same = sum(1 for p, h in before.items() if sha_file(Path(p)) == h)
+                    same = len(before) - len(diverged)  # (0.8) a differing re-render never overwrites the cached reference
                     r["reason"], r["status"] = "forced", "ok"
                     r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": 0,
                                    "identical_to_cached": same, "previously_cached": len(before), "camera": self.state["cams"].get(s["shot_id"])}
-                    if before and same != len(before):
-                        r["warnings"] = [f"forced re-render differs from cache for {len(before) - same} image(s) (non-deterministic renderer?)"]
+                    if diverged:
+                        r["result"]["diverged"] = [d["diverged"] for d in diverged][:20]
+                        r["warnings"] = [f"forced re-render differs from cache for {len(diverged)} image(s) (non-deterministic renderer?); "
+                                         "the cached reference is kept, the new bytes are under cache/frames_diverged/"]
                 else:
                     r["reason"] = "cache_hit" if n == 0 else "cache_miss"
                     r["status"] = "cached" if n == 0 else "ok"
@@ -590,9 +722,18 @@ class Production:
             all_meta.update(meta)
         frames = [Path(all_jobs[f][0]) for f in range(tl["total_frames"])]
         lst = self.out("frames.json")
-        save_json(lst, {"frames": [str(p.relative_to(self.cache)) for p in frames], "width": self.W, "height": self.H})
+        save_json(lst, {"frames": [str(p.relative_to(self.cache)) for p in frames], "width": self.W, "height": self.H,
+                        "animation_fps": tl.get("fps"), "delivery_fps": self.project.fmt.get("delivery_fps"),
+                        "cache_root": "project_cache"})
         self.state["frames"] = frames
         self.state["frame_meta"] = all_meta
+        # Persist frame geometry for animqa / transferred packages (deterministic reconstruct if missing later)
+        meta_out = {str(f): {k: v for k, v in m.items() if k != "state"} for f, m in all_meta.items()}
+        save_json(self.out("review/frame_meta.json"), {"schema_version": "1.1", "width": self.W, "height": self.H,
+                                                       "coordinates": FRAME_META_COORDS,
+                                                       "animation_fps": tl.get("fps"),
+                                                       "delivery_fps": self.project.fmt.get("delivery_fps"),
+                                                       "frames": meta_out})
 
     def s_mix(self):
         tl, fm, ld = self.state["tl"], self.project.fmt, self.project.data["loudness"]
@@ -653,7 +794,7 @@ class Production:
     def s_encode(self):
         frames = self.state["frames"]
         key = sha_json({"frames": [p.name for p in frames], "audio": sha_file(self.state["mix"]), "enc": self.project.data["encode"],
-                        "fmt": self.project.fmt, "w": self.W})
+                        "fmt": self.project.fmt, "w": self.W, "encoder": "image2-0.8"})
         out = self.deliverable("mp4")
         cached = self.cache / "encode" / f"{key}.mp4"
         with self.tr.step("encode", "h264_aac_faststart", encode, inputs={"key": key}, params=self.project.data["encode"]) as r:
@@ -663,7 +804,9 @@ class Production:
             else:
                 info = encode(frames, self.state["mix"], out, self.project, self.W, self.H)
                 cached.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(out, cached)
+                part = cached.with_suffix(f".part{os.getpid()}")
+                shutil.copyfile(out, part)
+                part.replace(cached)  # atomic: a parallel produce never reads a half-copied MP4
                 r["reason"] = "forced" if "encode" in self.force_stages else "cache_miss"
                 r["result"] = {"command": " ".join(info["command"][:6]) + " ...", "frames_in": info["frames_in"]}
             r["outputs"] = [out]
@@ -721,15 +864,49 @@ class Production:
                             title=f"{self.ep_id} key frames (first/mid/last per shot) - draft art")
             r["outputs"] = [cs]
         with self.tr.step("review", "geometric_checks", geometric_checks) as r:
-            checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"])
+            checks = geometric_checks(tl, plan, meta, self.safe(), self.project.data["director"]["cameras"],
+                                      frame_w=self.W, frame_h=self.H)
             r["result"] = {c["id"]: c["status"] for c in checks}
             r["warnings"] = [f"{c['id']}: {c['status']}" for c in checks if c["status"] != "pass"]
+        with self.tr.step("review", "construction_hand_prop", "storypipe.construction") as r:
+            from .construction import evaluate_held_event, validate_construction
+            c_items = []
+            for sh in plan.get("shots", []):
+                for act in sh.get("actors", []):
+                    rig = self.library.rig(act["rig"])
+                    c_items.append({"shot_id": sh["shot_id"], "actor": act["instance_id"], "rig": act["rig"],
+                                    **validate_construction(rig)})
+                for p in sh.get("props", []):
+                    hb = p.get("held_by") or {}
+                    if not hb:
+                        continue
+                    holder = next((a for a in sh["actors"] if a["instance_id"] == hb.get("actor")), None)
+                    if not holder:
+                        continue
+                    prop_ent = self.library.get(p["asset_id"])
+                    c_items.append({"shot_id": sh["shot_id"], "prop": p.get("prop_id") or p["requested"],
+                                    "anchor": hb.get("anchor"),
+                                    **evaluate_held_event(self.library.rig(holder["rig"]), prop_ent,
+                                                          anchor=hb.get("anchor") or "right_hand")})
+            save_json(self.out("review/construction.json"), {"schema_version": "1.0", "items": c_items})
+            r["result"] = {"items": len(c_items),
+                           "statuses": {s: sum(1 for i in c_items if i.get("status") == s)
+                                        for s in ("pass", "fail", "not_evaluated")}}
+            r["outputs"] = [self.out("review/construction.json")]
+            if self.skipped_checks:
+                r["warnings"] = [f"skipped:{s['stage']}:{s['reason']}" for s in self.skipped_checks]
         with self.tr.step("review", "action_coverage_visible", "counterfactual render per event (with vs without)") as r:
             from .coverage import apply_visibility, planned_coverage
             ac = self.state.get("action_coverage") or planned_coverage(self.state["episode"], plan)
-            vis = self._event_visibility()
+            if self.review_profile == "draft":  # (0.8) draft: no counterfactual renders; every visibility stage not_evaluated
+                vis = {}
+                r["reason"] = "not_evaluated"
+                self.skipped_checks.append({"stage": "review", "reason": "draft_profile", "skipped": ["visibility_counterfactual"]})
+            else:
+                vis = self._event_visibility()
             ac = apply_visibility(ac, vis, self.state["episode"].get("visual_review"))
             ac["event_visibility"] = [{"shot_id": k[0], "index": k[1], **v} for k, v in sorted(vis.items())]
+            ac["on_target_check"] = {"method": "figure_alpha", **(self.state.get("coverage_mask_cost") or {})}
             p_ = self.out("review/action_coverage.json")
             save_json(p_, ac)
             r["outputs"] = [p_]
@@ -737,42 +914,63 @@ class Production:
                            "events_not_visible": sum(not v["visible"] for v in vis.values())}
             r["warnings"] = ac["blocking"]
             self.state["action_coverage"] = ac
-        checks.append({"id": "action_coverage", "status": ac["status"], "blocking": ac["blocking"][:20], "counts": ac["counts"],
-                       "uncovered_direction_blocks": [u["block"] for u in ac["uncovered_direction_text"]]})
-        checks.append({"id": "events_have_visible_effect", "status": "pass" if all(v["visible"] for v in vis.values()) else "fail",
+        draft = self.review_profile == "draft"
+        checks.append({"id": "action_coverage", "status": "not_evaluated" if draft else ac["status"], "blocking": ac["blocking"][:20],
+                       "counts": ac["counts"], "uncovered_direction_blocks": [u["block"] for u in ac["uncovered_direction_text"]],
+                       **({"reason": "draft profile: visibility not checked"} if draft else {})})
+        checks.append({"id": "events_have_visible_effect", "status": "not_evaluated" if draft else ("pass" if all(v["visible"] for v in vis.values()) else "fail"),
                        "not_visible": [f"{k[0]}#{k[1]}" for k, v in vis.items() if not v["visible"]][:20], "checked": len(vis)})
+        if draft:
+            checks.append({"id": "review_profile", "status": "not_evaluated", "profile": "draft",
+                           "note": "draft run: slow QA skipped, never a final candidate; produce again without --draft"})
         wmodel = self.project.data["tools"].get("whisper_model", "small")
         lang = self.state["episode"].get("language") or "en"
+        speech_skipped = any("speech_model" in (s.get("skipped") or []) for s in self.skipped_checks) or self.review_profile == "draft"
         with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang, "decoding": dict(WHISPER_DECODING), "cpu_threads": WHISPER_THREADS, "compute_type": WHISPER_COMPUTE_TYPE,
-                          "mode": "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
-            import tempfile
-            words = transcribe(self.state["mix"], wmodel, prompt=None, language=lang)
-            heard_whole = " ".join(w["word"] for w in words)
-            script = " ".join(l["text"] for l in tl["lines"])
-            mixa, msr = read_mono(self.state["mix"])
-            pad = int(0.15 * msr)
-            parts = []
-            with tempfile.TemporaryDirectory() as td:
-                for ln in tl["lines"]:
-                    seg = mixa[max(0, ln["start_sample"] - pad): ln["end_sample"] + pad]
-                    wp = Path(td) / f"{ln['line_id']}.wav"
-                    write_pcm16(wp, seg, msr)
-                    parts.append(" ".join(w["word"] for w in transcribe(wp, wmodel, prompt=None, language=lang)))
-            heard = " ".join(parts)
-            tc = transcript_check(script, heard)
-            tc["heard"] = heard
-            tc["heard_per_line"] = {ln["line_id"]: p_ for ln, p_ in zip(tl["lines"], parts)}
-            whole = transcript_check(script, heard_whole)
-            tc["whole_mix"] = {"heard": heard_whole, "wer": whole["wer"], "status": whole["status"],
-                               "note": "single long-form pass; Whisper can stop early on long non-English audio, so it is informational"}
-            r["result"] = {"wer": tc["wer"], "status": tc["status"], "whole_mix_wer": whole["wer"]}
-            if tc["status"] != "pass":
-                r["warnings"] = [f"transcript WER {tc['wer']}: {tc['diffs'][:6]}"]
+                          "mode": "not_evaluated (model-free seed)" if speech_skipped else "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
+            if speech_skipped:
+                # Model-free render regression: do not load Whisper; mark speech checks explicitly.
+                tc = {"status": "not_evaluated", "wer": None, "heard": None, "diffs": [],
+                      "reason": "speech_check_skipped_draft_profile" if self.review_profile == "draft" else "speech_check_skipped_model_free_seed",
+                      "note": "Whisper not run (draft profile)" if self.review_profile == "draft" else "Whisper not run; parent voice/align artifacts were seeded"}
+                r["reason"] = "not_evaluated"
+                r["status"] = "cached"
+                r["result"] = {"status": "not_evaluated", "wer": None, "reason": tc["reason"]}
+                self.skipped_checks.append({"stage": "review", "reason": "draft_profile" if self.review_profile == "draft" else "model_free_seed",
+                                            "skipped": ["whisper_transcript", "speech_model"]})
+            else:
+                import tempfile
+                words = transcribe(self.state["mix"], wmodel, prompt=None, language=lang)
+                heard_whole = " ".join(w["word"] for w in words)
+                script = " ".join(l["text"] for l in tl["lines"])
+                mixa, msr = read_mono(self.state["mix"])
+                pad = int(0.15 * msr)
+                parts = []
+                with tempfile.TemporaryDirectory() as td:
+                    for ln in tl["lines"]:
+                        seg = mixa[max(0, ln["start_sample"] - pad): ln["end_sample"] + pad]
+                        wp = Path(td) / f"{ln['line_id']}.wav"
+                        write_pcm16(wp, seg, msr)
+                        parts.append(" ".join(w["word"] for w in transcribe(wp, wmodel, prompt=None, language=lang)))
+                heard = " ".join(parts)
+                tc = transcript_check(script, heard)
+                tc["heard"] = heard
+                tc["heard_per_line"] = {ln["line_id"]: p_ for ln, p_ in zip(tl["lines"], parts)}
+                whole = transcript_check(script, heard_whole)
+                tc["whole_mix"] = {"heard": heard_whole, "wer": whole["wer"], "status": whole["status"],
+                                   "note": "single long-form pass; Whisper can stop early on long non-English audio, so it is informational"}
+                r["result"] = {"wer": tc["wer"], "status": tc["status"], "whole_mix_wer": whole["wer"]}
+                if tc["status"] != "pass":
+                    r["warnings"] = [f"transcript WER {tc['wer']}: {tc['diffs'][:6]}"]
         for c in checks:
             self.tr.qa(c["id"], c["status"], how="automated geometric")
-        self.tr.qa("transcript_matches_script", tc["status"], wer=tc["wer"], how="faster-whisper on final mix")
+        if speech_skipped:
+            self.tr.qa("transcript_matches_script", "not_evaluated", how="skipped (model-free seed; Whisper not run)")
+        else:
+            self.tr.qa("transcript_matches_script", tc["status"], wer=tc["wer"], how="faster-whisper on final mix")
         checklist = [{"id": c["id"], "status": c["status"], "how": "automated"} for c in checks]
-        checklist.append({"id": "transcript_matches_script", "status": tc["status"], "how": "automated (faster-whisper on final mix)"})
+        checklist.append({"id": "transcript_matches_script", "status": tc["status"],
+                          "how": "not_evaluated (model-free seed)" if speech_skipped else "automated (faster-whisper on final mix)"})
         checklist += [{"id": i, "status": "needs_visual_review", "how": "inspect frames/contact sheet"} for i in
                       self.project.data.get("review_checklist", [])]
         timings = [{"shot_id": s["shot_id"], "line_id": s["line_id"], "start_frame": s["start_frame"], "end_frame": s["end_frame"],
@@ -883,6 +1081,116 @@ class Production:
                 n += 1
         return n
 
+    def _hydrate_voices_contract(self, short_voices: dict) -> tuple[dict, dict]:
+        """Expand shortened utterances.json voice refs into full registry records for provenance.
+
+        utterances.json stores ``{role: {voice_id, version}}``; ``s_provenance`` needs provider /
+        language / approval. Fail closed when a voice_id cannot be loaded from the registry.
+        """
+        voices, chars = {}, {}
+        ep = self.state.get("episode") or {}
+        for role, meta in (short_voices or {}).items():
+            if isinstance(meta, dict) and meta.get("provider") and isinstance(meta.get("approval"), dict):
+                voices[role] = meta
+                continue
+            vid = meta.get("voice_id") if isinstance(meta, dict) else meta
+            if not vid:
+                raise StoryPipeError("SEED_VOICE_INCOMPLETE", f"role {role}: utterances voices entry missing voice_id",
+                                     stage="voice")
+            try:
+                voices[role] = self.registry.voice(vid)
+            except StoryPipeError as e:
+                raise StoryPipeError("SEED_VOICE_MISSING", f"role {role}: cannot resolve voice_id {vid} from registry ({e.message})",
+                                     stage="voice") from e
+            if isinstance(meta, dict) and meta.get("version") is not None and voices[role].get("version") != meta["version"]:
+                self.tr.emit(kind="warning", code="SEED_VOICE_VERSION_DRIFT",
+                             message=f"role {role}: registry version {voices[role].get('version')} != seeded {meta['version']}")
+            if ep:
+                rv = resolve_role_voice(ep, role, self.registry)
+                if rv.get("character"):
+                    ch = self.registry.character(rv["character"]["id"])
+                    chars[role] = {"character_id": ch["character_id"], "version": ch["version"],
+                                   "approval": ch["approval"]["status"], "rig": ch["rig"], "species": ch["species"],
+                                   "sha256": sha_json(ch)}
+        return voices, chars
+
+    def _hydrate_stage(self, stage: str) -> bool:
+        """Seed voice/align/compile artifacts from a parent run (model-free render regression).
+
+        Copies saved WAVs + utterances / alignment / timeline into the new run and state so ML
+        voice/align are not required. Returns True when hydration succeeded and the stage can be skipped.
+        Voice WAV paths must exist and match ``wav_sha256`` when recorded (fail closed).
+        """
+        parent = self.seed_parent
+        if parent is None or not parent.is_dir():
+            return False
+        mapping = {
+            "voice": ("utterances.json", "utts", "voice"),
+            "align": ("alignment.json", "aligns", None),
+            "compile": ("timeline.json", "tl", None),
+        }
+        if stage not in mapping:
+            return False
+        fname, state_key, voice_dir = mapping[stage]
+        src = parent / fname
+        if not src.is_file():
+            self.tr.emit(kind="warning", code="SEED_MISSING", message=f"cannot seed {stage}: {src} missing")
+            return False
+        with self.tr.span(stage, kind="stage"):
+            with self.tr.step(stage, f"seed_from_parent_{fname}", "storypipe.produce._hydrate_stage") as r:
+                data = load_json(src)
+                dst = self.out(fname)
+                save_json(dst, data)
+                if stage == "voice":
+                    utts = data.get("utterances") or {}
+                    for lid, u in utts.items():
+                        wp = Path(u.get("wav") or "")
+                        if not wp.is_file():
+                            cand = parent / "voice" / (wp.name if wp.name else f"{lid}.wav")
+                            if cand.is_file():
+                                wp = cand
+                            else:
+                                # also try any wav under parent/voice matching line id prefix
+                                alt = parent / "voice"
+                                hits = sorted(alt.glob(f"{lid}*.wav")) if alt.is_dir() else []
+                                wp = hits[0] if hits else wp
+                        if not wp.is_file():
+                            raise StoryPipeError("SEED_WAV_MISSING",
+                                                 f"cannot seed voice: WAV for {lid} missing (looked at {u.get('wav')})",
+                                                 stage="voice", details=[{"line_id": lid}])
+                        got = sha_file(wp)
+                        expect = u.get("wav_sha256")
+                        if expect and got != expect:
+                            raise StoryPipeError("SEED_WAV_HASH_MISMATCH",
+                                                 f"WAV hash mismatch for {lid}: file {got[:12]}… != recorded {expect[:12]}…",
+                                                 stage="voice", details=[{"line_id": lid, "path": str(wp)}])
+                        dest = self.out(f"voice/{wp.name}")
+                        if not dest.is_file():
+                            shutil.copyfile(wp, dest)
+                        # re-hash after copy (fail closed if copy truncated)
+                        if sha_file(dest) != got:
+                            raise StoryPipeError("SEED_WAV_HASH_MISMATCH",
+                                                 f"copied WAV hash mismatch for {lid}", stage="voice")
+                        utts[lid] = {**u, "wav": str(dest), "wav_sha256": got}
+                    voices, chars = self._hydrate_voices_contract(data.get("voices") or {})
+                    # rewrite utterances voices as short refs (stable on-disk contract) but keep full in state
+                    short = {role: {"voice_id": v["voice_id"], "version": v["version"]} for role, v in voices.items()}
+                    save_json(dst, {**data, "voices": short or data.get("voices") or {}, "utterances": utts})
+                    self.state["utts"] = utts
+                    self.state["voices"] = voices
+                    self.state["characters"] = chars
+                elif stage == "align":
+                    self.state["aligns"] = data.get("lines") or data
+                elif stage == "compile":
+                    self.state["tl"] = data
+                r["reason"] = "seeded_from_parent"
+                r["status"] = "cached"
+                r["result"] = {"parent": str(parent), "file": fname}
+                r["outputs"] = [dst]
+                self.skipped_checks.append({"stage": stage, "reason": "seeded_from_parent", "skipped": ["speech_model"]})
+                self.tr.emit(kind="stage_seeded", stage=stage, parent=str(parent), note="model-free path; speech/review ML checks skipped")
+        return True
+
     def run(self, until: str | None = None) -> dict:
         from . import envinfo
         from .runs import finalize_run
@@ -896,6 +1204,8 @@ class Production:
                          local_only=self.local_only, allow_remote=self.allow_remote, preview=self.preview, inputs=self.input_hashes,
                          language=self.lang, base_language=self.base_lang, fingerprint=self.fp, lineage=self.lineage,
                          force_shots=sorted(self.force_shots), force_stages=sorted(self.force_stages),
+                         seed_parent=str(self.seed_parent) if self.seed_parent else None,
+                         skip_stages=sorted(self.skip_stages),
                          cache=str(self.cache), stages=stages, cwd=os.getcwd())
             with self.tr.span("setup", kind="stage"):
                 env = envinfo.collect(self.project)
@@ -916,6 +1226,9 @@ class Production:
                 self.ingest_decisions()
             self._code0 = env["code_integrity"].get("tree_sha256")
             for s in stages:
+                if s in self.skip_stages and self._hydrate_stage(s):
+                    done.append(s)
+                    continue
                 with self.tr.span(s, kind="stage"):
                     getattr(self, f"s_{s}")()
                 done.append(s)
