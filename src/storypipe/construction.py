@@ -105,3 +105,39 @@ def evaluate_held_event(rig: dict, prop_entry: dict, *, anchor: str, hand_shape:
     prop_meta = prop_entry.get("grip") or prop_entry.get("hand_prop") or prop_entry.get("construction")
     return hand_prop_compatibility(hand_meta, prop_meta, hand_side=("left" if "left" in anchor else "right" if "right" in anchor else None),
                                    hand_shape=hand_shape)
+
+
+def laterality_checks(rigs: dict, plan: dict, frame_meta: dict) -> dict:
+    """(0.7) anatomical sides from measured landmarks: rig construction.sides {landmark: left|right} (e.g. an earring anchor
+    on the anatomical left). Front view: the actor's left is the viewer's right (+x of the neck); back view: the viewer's
+    left. 3/4 and profile views, missing landmarks or missing rules -> not_evaluated (no guessed side)."""
+    items = []
+    seen = set()
+    for f, m in sorted(frame_meta.items(), key=lambda kv: int(kv[0])):
+        sh = next((s for s in plan.get("shots", []) if s["shot_id"] == m.get("shot_id")), None)
+        if sh is None:
+            continue
+        lm = m.get("landmarks") or {}
+        for a in sh["actors"]:
+            rules = ((rigs.get(a["rig"]) or {}).get("construction") or {}).get("sides") or {}
+            for name, side in rules.items():
+                key = (sh["shot_id"], a["instance_id"], name)
+                if key in seen:
+                    continue
+                seen.add(key)
+                p, neck = lm.get(f"{a['instance_id']}:{name}"), lm.get(f"{a['instance_id']}:neck")
+                row = {"shot_id": sh["shot_id"], "actor": a["instance_id"], "rig": a["rig"], "view": a["angle"], "landmark": name,
+                       "expected": side, "frame": int(f)}
+                if a["angle"] not in ("front", "back") or not p or not neck:
+                    items.append({**row, "status": "not_evaluated",
+                                  "reason": "view is not front/back" if a["angle"] not in ("front", "back") else "landmark or neck missing"})
+                    continue
+                viewer_right = p[0] > neck[0]
+                measured = ("left" if viewer_right else "right") if a["angle"] == "front" else ("right" if viewer_right else "left")
+                items.append({**row, "measured": measured, "dx_px": round(p[0] - neck[0], 2),
+                              "status": "pass" if measured == side else "fail"})
+    st = [i["status"] for i in items]
+    agg = "not_evaluated" if not st or all(s == "not_evaluated" for s in st) else "fail" if "fail" in st else \
+        "partial" if "not_evaluated" in st else "pass"
+    return {"status": agg, "items": items,
+            "note": "partial checks are reported per item; a partial result is never aggregated to pass"}

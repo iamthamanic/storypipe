@@ -211,8 +211,13 @@ def _env(t, dur, attack=3, release=3):
     return x * x * (3 - 2 * x)
 
 
-def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | None = None) -> dict:
-    """events: [{value, t, dur, intensity}] active body motions; returns local deltas."""
+def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | None = None, walk_cfg: dict | None = None) -> dict:
+    """events: [{value, t, dur, intensity}] active body motions; returns local deltas.
+    (0.7) walk_cfg = rig cycles.walk: phase_frames (default 3) and, with travel 'stepped' + stride_px, the body advances one
+    stride per drawing phase (on the contact), so a planted foot does not slide; default = legacy continuous travel."""
+    wc = walk_cfg or {}
+    phase = max(1, int(wc.get("phase_frames", 3)))
+    stepped = wc.get("travel") == "stepped" and wc.get("stride_px")
     dx = dy = torso = head = 0.0
     sc = sx = sy = 1.0
     walk_phase = None
@@ -252,6 +257,14 @@ def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | 
             sc *= 1 + 0.06 * en * k; torso -= (f or 0) * 3 * en * k; dy -= 4 * en * k
         elif v == "slump":
             dy += 6 * en * k; torso += (f or 0) * 5 * en * k; head += (f or 1) * 10 * en * k; sc *= 1 - 0.02 * en * k
+        elif v == "walk" and stepped:  # (0.7) stride-locked travel: whole strides per drawing phase
+            steps = ((dur - 1) if e.get("done") else t) // phase  # arrival = the last walking frame (no extra step at the end)
+            if f:
+                dx += f * float(wc["stride_px"]) * k * steps
+            else:
+                sc *= 1 + 0.012 * k * steps
+            if not e.get("done"):
+                walk_phase = t // phase  # index into all cycle variants (apply_pose wraps it)
         elif v == "walk" and e.get("done"):  # (0.4) finished walk: stay at the arrival point, standing
             if f:
                 dx += f * 90 * k
@@ -265,7 +278,7 @@ def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | 
                 sc *= 1 + 0.12 * k * prog
             dy -= 3.0 * abs(math.sin(math.pi * t / 3.0))
             torso += (f or 0) * 2.5
-            walk_phase = (t // 3) % 2
+            walk_phase = (t // phase) % 2
         elif v == "weight_shift":
             dx += (f or 1) * 5 * en * k; torso -= (f or 1) * 3 * en * k; head += (f or 1) * 2 * en * k
         elif v == "anticipate":
@@ -387,7 +400,7 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     # (0.4) drawing changes: pose 'parts' {part: variant} and the walk cycle (rig 'cycles.walk': {part, variants[]})
     swaps = dict(spec.get("parts") or {})
     cyc = (rig.get("cycles") or {}).get("walk")
-    if cyc and mot.get("walk_phase") is not None and cyc.get("variants"):
+    if cyc and mot.get("walk_phase") is not None and cyc.get("variants"):  # phase index into the variants (2-phase default)
         swaps[cyc.get("part", "legs")] = cyc["variants"][mot["walk_phase"] % len(cyc["variants"])]
     swapped = {}
     if swaps and part_art is not None:
@@ -405,7 +418,7 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         head = mul(head, S(float(hs[0]), float(hs[1]), neck[0], neck[1]))
     limbs = sk.get("limbs", {})
     hands_done = set()
-    hand_m, wrists = {}, {}
+    hand_m, wrists, shapes = {}, {}, {}
     for lid, ld in limbs.items():
         el = by_id.get(pid(lid))
         if el is None:
@@ -431,6 +444,8 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
             wrists[hid] = _wrist_of(el)
         hand_m[hid] = hm
         shape = (hand_override or {}).get(hid) or (spec.get("hands") or {}).get(hid)
+        if shape:
+            shapes[hid] = shape
         if shape and hand_glyph is not None:
             inner = next((c for c in hel if c.tag == tag("g")), None)
             src = hand_glyph(shape)
@@ -466,7 +481,7 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if top is not None:
             top.remove(node)
             top.append(node)
-    out = {"root": root, "head": head, "upper": upper, "hands": hand_m, "wrists": wrists, "swapped": swapped}
+    out = {"root": root, "head": head, "upper": upper, "hands": hand_m, "wrists": wrists, "swapped": swapped, "hand_shapes": shapes}
     if joint_m:
         out["joints"] = joint_m
     return out

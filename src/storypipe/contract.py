@@ -9,7 +9,7 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.6", "the one production input (authored episode/director plan + localization layer)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.7", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
     "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
     "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
@@ -30,6 +30,7 @@ EVENT_CHANNELS = {
     "clip": "(3.3) interaction clip of target actor from the rig's 'clips' (pose key sequence, optional loop), e.g. scroll_phone",
     "sfx": "(3.3) sound effect from the library (sfx/<id>, PCM WAV) mixed on the sfx bus at the anchor; intensity = linear gain factor",
     "view": "(3.6) view change of target actor: <view> (head and body) | head:<view> | body:<view>; combinations from rig view_combinations",
+    "contact": "(3.7) declared contact phase of target actor: '<anchor>@<target>' (target prop:<id> | bg:<point> | ground | <actor>:<landmark>), tolerance_px, kind; measured per frame by animqa, no solver",
     "hold": "(3.6) exact hold: body | face | camera | all (target actor, or none for camera/all actors) keep their start-frame state for the window",
 }
 COMMANDS = ["version", "doctor", "contract schema|capabilities|validate", "import", "preflight [--lang]",
@@ -99,6 +100,11 @@ def capabilities(project=None, library=None) -> dict:
             "rig_joints": "skeleton.joints {name: {part, parent: root|upper|head|<hand>|<joint>, pivot [x,y] | {view: [x,y]}, secondary?}}; pose joints {name: deg | {rot, sx, sy, dx, dy}}; nested parts get relative matrices",
             "secondary": "animation.secondary + joint secondary {driver: torso|head|root_x|root_y, gain, delay, decay, max_deg}: follow-through against the driver's velocity, settles to rest; hands cannot be secondary",
             "head_scale": "pose head_scale [sx, sy] (0.5-1.6): local head squash / stretch about the neck"},
+        "contacts_and_grips": {
+            "contract": "(0.7, 3.7) prop grips (library props.<id>.views.<view>.grips {name: {at, type, hand_shapes, sides, rot_range, over}}), hold:<actor>:<anchor>:<grip>, held_by.grip, channel contact",
+            "landmarks": "review/frame_meta.json 1.1: world + screen landmarks (hands, anchors, hip, neck, ground, joints, walk feet, prop grips), prop_states, hand_shapes, planted; coordinate spec in 'coordinates'",
+            "walk": "rig cycles.walk {part, variants, phase_frames, travel: stepped, stride_px, feet {variant: {foot: [x, y]}}, plant {variant: foot}}: stride-locked steps, planted-foot landmarks",
+            "qa": "animqa: per-frame grip check (hand shape / side / rotation), contact distance, foot slide, crops, prop over face; missing data -> not_evaluated"},
         "animqa": "(0.5.1) storypipe animqa <run>: frame inspector, onion plan, motion/contact/staging diagnostics; JSON+MD evidence only (never artistic approval)",
         "construction_rules": "(0.5.1) optional rig construction + hand–prop metadata; absent → not_evaluated; no universal human proportions",
         "face_art_patch": "(0.5) manifest patch may re-point rigs.<rig>.angles.<view>.eyes / mouths (imported art only), e.g. one shared expression library for several rigs",

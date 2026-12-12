@@ -1,7 +1,8 @@
 """(0.4) Prop interaction state: props held by a hand/anchor, released, thrown, dropped, placed, hidden.
 
 Contract 3.3: block props may start held ("held_by": {"actor", "anchor"}); events on channel "prop" (target = block prop id):
-  hold:<actor>:<anchor>   attach to an actor anchor (hand id such as right_hand, or a rig anchor such as face)
+  hold:<actor>:<anchor>[:<grip>]   attach to an actor anchor (hand id such as right_hand, or a rig anchor such as face);
+                          (0.7) optional named grip point of the prop
   release                 let go: the prop stays exactly where it was at the release frame
   throw[:dx,dy]           ballistic arc from the release position (world px, default 520*facing, 260) with spin
   drop                    falls to the holder's ground line
@@ -27,10 +28,12 @@ def parse_value(v: str) -> dict:
         raise StoryPipeError("EVENT_VALUE", f"prop event value {v!r}: verb must be one of {', '.join(VERBS)}")
     out = {"verb": verb}
     if verb == "hold":
-        actor, _, anchor = rest.partition(":")
-        if not actor or not anchor:
-            raise StoryPipeError("EVENT_VALUE", f"prop hold needs hold:<actor>:<anchor>, got {v!r}")
-        out.update(actor=actor, anchor=anchor)
+        bits = rest.split(":")
+        if len(bits) not in (2, 3) or not all(bits):
+            raise StoryPipeError("EVENT_VALUE", f"prop hold needs hold:<actor>:<anchor>[:<grip>], got {v!r}")
+        out.update(actor=bits[0], anchor=bits[1])
+        if len(bits) == 3:  # (0.7) named grip point of the prop (library props.<id>.views.<view>.grips)
+            out["grip"] = bits[2]
     elif verb in ("throw", "place") and rest:
         try:
             x, y = (float(t) for t in rest.split(","))
@@ -58,7 +61,8 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
 
         def state_at(F, upto, _p=p, _mine=mine, pid=pid):
             """state at frame F considering events with start_frame <= upto (recursion for transition origins)."""
-            st = {"mode": "held", "actor": _p["held_by"]["actor"], "anchor": _p["held_by"]["anchor"]} if _p.get("held_by") else {"mode": "layout"}
+            st = {"mode": "held", "actor": _p["held_by"]["actor"], "anchor": _p["held_by"]["anchor"],
+                  **({"grip": _p["held_by"]["grip"]} if _p["held_by"].get("grip") else {})} if _p.get("held_by") else {"mode": "layout"}
             for e in _mine:
                 if e["start_frame"] > min(F, upto):
                     break
@@ -67,7 +71,7 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
                 origin = lambda: freeze(state_at(t0, t0 - 1), t0)
                 verb = v["verb"]
                 if verb == "hold":
-                    st = {"mode": "held", "actor": v["actor"], "anchor": v["anchor"]}
+                    st = {"mode": "held", "actor": v["actor"], "anchor": v["anchor"], **({"grip": v["grip"]} if v.get("grip") else {})}
                     if F - t0 < tween:
                         o = origin()
                         # (0.5.1) a hidden prop has no on-screen origin: it appears in the hand (no flight from the layout spot)

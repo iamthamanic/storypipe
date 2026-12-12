@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0-3.6 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.7 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -252,6 +252,10 @@
           "anchor": {
            "type": "string",
            "default": "right_hand"
+          },
+          "grip": {
+           "type": "string",
+           "description": "(3.7) named grip point of the prop view (library grips)"
           }
          },
          "additionalProperties": false,
@@ -525,6 +529,7 @@
              "body",
              "camera_zoom",
              "clip",
+             "contact",
              "cut_to_black",
              "effect",
              "expression",
@@ -546,7 +551,7 @@
              "string",
              "number"
             ],
-            "description": "expression id | effect id | zoom factor | pose name | body motion | hand 'left|right|both:<shape>' | (3.6) view '<view>|head:<view>|body:<view>' | hold 'body|face|camera|all'"
+            "description": "expression id | effect id | zoom factor | pose name | body motion | hand 'left|right|both:<shape>' | (3.6) view '<view>|head:<view>|body:<view>' | hold 'body|face|camera|all' | (3.7) contact '<anchor>@prop:<id>|bg:<point>|ground|<actor>:<landmark>' | prop hold:<actor>:<anchor>[:<grip>]"
            },
            "intensity": {
             "type": "number",
@@ -661,6 +666,28 @@
              "ease_in_out"
             ],
             "description": "(3.6) camera_zoom curve over ease_frames"
+           },
+           "tolerance_px": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 400,
+            "description": "(3.7) contact: allowed distance in world px (default 12)"
+           },
+           "kind": {
+            "enum": [
+             "grab",
+             "carry",
+             "place",
+             "release",
+             "tap",
+             "scroll",
+             "table",
+             "hip",
+             "seat",
+             "foot",
+             "touch"
+            ],
+            "description": "(3.7) contact kind (reporting)"
            }
           }
          }

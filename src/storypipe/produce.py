@@ -74,6 +74,16 @@ def new_run_id() -> str:
     return "R" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 
 
+FRAME_META_COORDS = {
+    "landmarks": "world px of the project design space (format width x height, y down) before camera; hands carry [x, y, rot_deg]",
+    "landmarks_screen": "landmarks through the frame camera (zoom/translate, tilt, low/high warp), in output px of this run",
+    "hands / props / bodies / heads": "screen boxes [x0, y0, x1, y1]; props from the drawn prop placement",
+    "prop_states": "per prop: mode, grip_world, rot_deg, scale, box_world, box_screen, actor/anchor/grip when held",
+    "hand_shapes": "<actor>:<hand> -> hand glyph shown in this frame (pose or hand event)",
+    "planted": "<actor> -> foot planted by the walk drawing shown (rig cycles.walk.plant)",
+}
+
+
 def _frame_png(cache: Path, key: str) -> Path:
     return cache / key[:2] / f"{key}.png"
 
@@ -531,8 +541,8 @@ class Production:
                 continue
             sh0 = plan["shots"][st["shot_index"]]
             sh, cam = frame_camera(sh0, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            posed = {}
-            svg = compose_svg(sh, st, cam, self.project, self.library, used, posed_out=posed)
+            posed, placed = {}, {}
+            svg = compose_svg(sh, st, cam, self.project, self.library, used, posed_out=posed, props_out=placed)
             post = post_ops(cam, self.project.fmt["width"], self.project.fmt["height"])
             heads = screen_head_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"])
             choice = self._caption_choice(st["caption"], sh0) if st["caption"] else None
@@ -548,16 +558,30 @@ class Production:
             png = _frame_png(fcache, key)
             png.parent.mkdir(parents=True, exist_ok=True)
             jobs[f] = (str(png), svg, cap, self.W, self.H, post)
-            # landmarks from already-computed pose matrices (no second compose)
-            landmarks = {}
-            from .compose import anchor_world as _aw
+            # (0.7) production landmarks from the pose matrices of this compose (no second compose): world px, plus their
+            # projection through the frame's camera (tilt, warp) in output px
+            from .compose import actor_landmarks, planted_foot, to_screen
+            DW, DH = self.project.fmt["width"], self.project.fmt["height"]
+            landmarks, planted, shapes = {}, {}, {}
             for iid, info in posed.items():
-                for name in set((info.get("res") or {}).get("hands") or {}) | set((info.get("res") or {}).get("wrists") or {}):
-                    aw = _aw(info, name)
-                    if aw is not None:
-                        landmarks[f"{iid}:{name}"] = [round(aw[0], 2), round(aw[1], 2), round(aw[2], 2)]
+                for name, v in actor_landmarks(info).items():
+                    landmarks[f"{iid}:{name}"] = v
+                pf = planted_foot(info)
+                if pf:
+                    planted[iid] = pf
+                for hid, shape in ((info.get("res") or {}).get("hand_shapes") or {}).items():
+                    shapes[f"{iid}:{hid}"] = shape
+            for pid, rec in placed.items():
+                landmarks[f"prop:{pid}"] = rec["grip_world"]
+            scr = lambda x, y: [round(v * self.scale, 2) for v in to_screen(cam, DW, DH, x, y)]
+            landmarks_screen = {k: scr(v[0], v[1]) for k, v in landmarks.items()}
+            props_meta = {pid: {**rec, "box_screen": [round(min(a, b), 1) for a, b in zip(
+                scr(rec["box_world"][0], rec["box_world"][1]), scr(rec["box_world"][2], rec["box_world"][3]))] +
+                [round(max(a, b), 1) for a, b in zip(scr(rec["box_world"][0], rec["box_world"][1]), scr(rec["box_world"][2], rec["box_world"][3]))]}
+                for pid, rec in placed.items()}
             # prop placements + hand boxes for staging crop notes
-            props_xy, hands_xy = {}, {}
+            hands_xy = {}
+            from .compose import anchor_world as _aw
             for iid, info in posed.items():
                 for name in (info.get("res") or {}).get("hands") or {}:
                     aw = _aw(info, name)
@@ -568,7 +592,10 @@ class Production:
             meta[f] = {"shot_id": sh["shot_id"], "caption_bbox": cap and cap["bbox"], "heads": heads, "camera": cam,
                        "bodies": screen_body_boxes(sh, cam, self.library, self.project.fmt["width"], self.project.fmt["height"],
                                                    state=st, project=self.project, posed=posed),
-                       "hands": hands_xy, "landmarks": landmarks, "frame_w": self.W, "frame_h": self.H,
+                       "hands": hands_xy, "landmarks": landmarks, "landmarks_screen": landmarks_screen,
+                       "props": {pid: m_["box_screen"] for pid, m_ in props_meta.items()}, "prop_states": props_meta,
+                       "hand_shapes": shapes, **({"planted": planted} if planted else {}),
+                       "frame_w": self.W, "frame_h": self.H,
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
                        "caption": st["caption"] and " ".join(st["caption"]["words"]),
                        "cut_index": st.get("cut")}
@@ -637,7 +664,8 @@ class Production:
         self.state["frame_meta"] = all_meta
         # Persist frame geometry for animqa / transferred packages (deterministic reconstruct if missing later)
         meta_out = {str(f): {k: v for k, v in m.items() if k != "state"} for f, m in all_meta.items()}
-        save_json(self.out("review/frame_meta.json"), {"schema_version": "1.0", "width": self.W, "height": self.H,
+        save_json(self.out("review/frame_meta.json"), {"schema_version": "1.1", "width": self.W, "height": self.H,
+                                                       "coordinates": FRAME_META_COORDS,
                                                        "animation_fps": tl.get("fps"),
                                                        "delivery_fps": self.project.fmt.get("delivery_fps"),
                                                        "frames": meta_out})

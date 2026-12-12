@@ -255,7 +255,7 @@ def screen_body_boxes(shot, cam, library, W, H, state=None, project=None, posed:
 
 
 def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set | None = None,
-                posed_out: dict | None = None, layers_out: dict | None = None) -> bytes:
+                posed_out: dict | None = None, layers_out: dict | None = None, props_out: dict | None = None) -> bytes:
     fm = project.fmt
     W, H = fm["width"], fm["height"]
     root = ET.Element(tag("svg"), {"viewBox": f"0 0 {W} {H}", "width": str(W), "height": str(H)})
@@ -316,12 +316,12 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             for i in indices:
                 p = props[i][0]
                 if p["layout"].get("z", "front") != "behind_holder":
-                    draw_prop(world, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+                    draw_prop(world, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1], props_out)
                 else:
                     ins = posed[a["instance_id"]]["group"]
                     parent = world
                     gtmp = ET.Element(tag("g"))
-                    draw_prop(gtmp, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1])
+                    draw_prop(gtmp, p, pstates[p.get("prop_id") or p["requested"]], shot, project, library, used, posed, by_id, f"ph{n}_{i}", props[i][1], props_out)
                     parent.insert(list(parent).index(ins), gtmp)
             if any(props[i][0]["layout"].get("z", "front") != "behind_holder" for i in indices):
                 lift_hand_over(world, posed[a["instance_id"]]["group"], hand=anchor)
@@ -336,7 +336,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             if ps.get("mode") == "layout":
                 add(world, p["asset_id"], f"pf{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
             else:
-                g = draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m)
+                g = draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m, props_out)
                 if ps.get("mode") == "held" and ps.get("actor") in owned:
                     owned[ps["actor"]].append(g)
     if bg and library.has(f"background/{bg['id']}/{bg['view']}/foreground"):
@@ -351,6 +351,18 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             add(root, p["asset_id"], f"ps{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, fx in enumerate(list(shot["effects"]) + [e for e in state.get("effects", []) if e not in shot["effects"]]):
         add(root, fx, f"fx{i}")
+    if props_out is not None:  # (0.7) props drawn at their layout spot (world props only)
+        for p, m in props:
+            pid = p.get("prop_id") or p["requested"]
+            ps = pstates.get(pid)
+            if pid in props_out or m[0] != "world" or (ps and ps.get("mode") == "hidden"):
+                continue
+            e = library.get(p["asset_id"])
+            piv, vb = e.get("pivot") or [0, 0], e["viewBox"]
+            _, sc, tx, ty = m
+            props_out[pid] = {"mode": "layout", "grip_world": [round(tx + piv[0] * sc, 2), round(ty + piv[1] * sc, 2)], "rot_deg": 0.0,
+                              "scale": round(sc, 5), "box_world": [round(tx + vb[0] * sc, 1), round(ty + vb[1] * sc, 1),
+                                                                   round(tx + (vb[0] + vb[2]) * sc, 1), round(ty + (vb[1] + vb[3]) * sc, 1)]}
     if posed_out is not None:
         posed_out.clear()
         posed_out.update(posed)
@@ -424,7 +436,8 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
         spec = rm.blend(rm.pose_spec(rig, pz.get("from"), a["angle"]), rm.pose_spec(rig, pz.get("to", a.get("pose")), a["angle"]),
                         float(pz.get("w", 1.0)), swap_at_key=pz.get("swap") == "at_key", via=pz.get("via"))
         spec = apply_drift_secondary(spec, pz.get("drift"), sa.get("secondary"))
-        mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg)
+        mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg,
+                        walk_cfg=(rig.get("cycles") or {}).get("walk"))
 
         def glyph(shape, _rig=a["rig"]):
             aid = f"character/{_rig}/hand/{shape}"
@@ -453,7 +466,7 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
                     rm.swap_part(by[f"{pre}b_{part}"], art)
         # (0.3.1) rigs without a skeleton still get procedural body motion as one whole-actor transform about the ground
         if sa.get("body"):
-            mot = rm.motion(sa["body"], rm.facing_of(rig, a["angle"], Wm))
+            mot = rm.motion(sa["body"], rm.facing_of(rig, a["angle"], Wm), walk_cfg=(rig.get("cycles") or {}).get("walk"))
             m = rm.mul(rm.motion_matrix(mot, gx, gy), rm.R(mot["torso"] + 0.5 * mot["head"], gx, gy))
             res = {**res, "root": m, "head": m, "upper": m}
             if not rm.is_identity(m):
@@ -586,6 +599,44 @@ def anchor_world(info: dict, name: str):
     return wx * s + tx, wy * s + ty, ang
 
 
+def actor_landmarks(info: dict) -> dict:
+    """(0.7) production landmarks of one posed actor in world px (design space, before camera): hands (wrist + grip, with
+    rotation), rig anchors, hip, neck, ground point, joint pivots, and walk-cycle feet of the drawing shown (cycles.walk.feet
+    {variant: {foot: [x, y]}}, plant {variant: foot}). Only points the rig defines; nothing is guessed."""
+    rig, res, ang = info["rig"], info["res"], info["angle"]
+    s, tx, ty = info["A"]
+    sk = rig.get("skeleton") or {}
+
+    def world(m, xy):
+        x, y = rm.apply(rm.mul(info["W"], m), *xy)
+        return [round(x * s + tx, 2), round(y * s + ty, 2)]
+    out = {}
+    for name in sorted(set(res.get("hands") or {}) | set(res.get("wrists") or {}) | set(rig.get("anchors") or {})):
+        aw = anchor_world(info, name)
+        if aw is not None:
+            out[name] = [round(aw[0], 2), round(aw[1], 2), round(aw[2], 2)]
+    root = res.get("root", rm.I)
+    if sk:
+        out["hip"] = world(root, sk.get("hip", [150, 290]))
+        out["neck"] = world(rm.mul(root, res.get("upper", rm.I)), (sk.get("necks") or {}).get(ang, sk.get("neck", [150, 170])))
+    out["ground"] = world(root, rig.get("ground", [150, 434]))
+    for jn, (m, pv) in (res.get("joints") or {}).items():
+        if pv is not None:
+            out[f"joint:{jn}"] = world(rm.mul(root, m), pv)
+    cyc = (rig.get("cycles") or {}).get("walk") or {}
+    variant = (res.get("swapped") or {}).get(cyc.get("part", "legs"))
+    for foot, xy in ((cyc.get("feet") or {}).get(variant) or {}).items():
+        out[foot] = world(root, xy)
+    return out
+
+
+def planted_foot(info: dict) -> str | None:
+    """(0.7) which foot the shown walk drawing plants (rig cycles.walk.plant {variant: foot}), or None."""
+    cyc = (info["rig"].get("cycles") or {}).get("walk") or {}
+    variant = (info["res"].get("swapped") or {}).get(cyc.get("part", "legs"))
+    return (cyc.get("plant") or {}).get(variant) if variant else None
+
+
 def lift_hand_over(world: ET.Element, actor_group: ET.Element, hand: str | None = None) -> int:
     """(0.5) hand over-layer: hand-glyph elements with id '<prefix>_<hand>_over' (the fingers wrapping a held prop) are moved
     from the actor to the top of the world group with their composed transform, so they are drawn in front of the held prop
@@ -668,10 +719,38 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
     return fx, fy, fs, fr
 
 
-def draw_prop(parent, p, ps, shot, project, library, used, posed, by_id, prefix, layout_m):
+GRIP_RULES = ("type", "hand_shapes", "sides", "rot_range", "over")
+
+
+def grip_point(p: dict, ps: dict, e: dict):
+    """(0.7) the prop-art point that sits on the holder's anchor: a named grip of the prop view (hold:<a>:<anchor>:<grip>),
+    else the layout grip, else the prop pivot."""
+    g = (ps or {}).get("grip")
+    if g:
+        spec = (e.get("grips") or {}).get(g)
+        if not spec:
+            raise StoryPipeError("PROP_GRIP", f"prop {p.get('prop_id') or p.get('requested')} has no grip {g}", stage="compose")
+        return spec["at"]
+    return p["layout"].get("grip") or e.get("pivot") or [0, 0]
+
+
+def draw_prop(parent, p, ps, shot, project, library, used, posed, by_id, prefix, layout_m, rec: dict | None = None):
     e = library.get(p["asset_id"])
-    grip = p["layout"].get("grip") or e.get("pivot") or [0, 0]
+    grip = grip_point(p, ps, e)
     x, y, sc, rot = prop_place(p, ps, shot, project, library, posed, by_id, layout_m)
+    if rec is not None:  # (0.7) landmarks: where the grip point really is in this frame (world px), no second compose
+        vb = e["viewBox"]
+        corners = [(x + sc * ((cx - grip[0]) * math.cos(math.radians(rot)) - (cy - grip[1]) * math.sin(math.radians(rot))),
+                    y + sc * ((cx - grip[0]) * math.sin(math.radians(rot)) + (cy - grip[1]) * math.cos(math.radians(rot))))
+                   for cx, cy in ((vb[0], vb[1]), (vb[0] + vb[2], vb[1]), (vb[0] + vb[2], vb[1] + vb[3]), (vb[0], vb[1] + vb[3]))]
+        rec[p.get("prop_id") or p["requested"]] = {
+            "mode": ps.get("mode", "layout"), "grip_world": [round(x, 2), round(y, 2)], "rot_deg": round(rot, 3), "scale": round(sc, 5),
+            "box_world": [round(min(c[0] for c in corners), 1), round(min(c[1] for c in corners), 1),
+                          round(max(c[0] for c in corners), 1), round(max(c[1] for c in corners), 1)],
+            **{k: ps[k] for k in ("actor", "anchor", "grip") if ps.get(k)}, **({"tween": True} if ps.get("tween") else {})}
+        rules = {k: v for k, v in ((e.get("grips") or {}).get(ps.get("grip") or "") or {}).items() if k in GRIP_RULES}
+        if rules:
+            rec[p.get("prop_id") or p["requested"]]["grip_rules"] = rules
     g = ET.SubElement(parent, tag("g"), {"id": f"{prefix}_prop", "data-state": ps.get("mode", "layout"),
                                           "transform": f"translate({x:.2f} {y:.2f}) rotate({rot:.2f}) scale({sc:.4f}) translate({-grip[0]:.2f} {-grip[1]:.2f})"})
     _, pth = library.resolve(p["asset_id"])

@@ -95,13 +95,15 @@ class Library:
         for pid, pr in m.get("props", {}).items():
             for view, v in pr["views"].items():
                 add(f"prop/{pid}/{view}", v["path"], "prop", pr.get("description", pid), angle=view, viewBox=v["viewBox"],
-                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")))
+                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
+                    **({"grips": v["grips"]} if v.get("grips") else {}))
         for bid, b in m.get("backgrounds", {}).items():
             for view, layers in b["views"].items():
                 for layer, rel in layers.items():
                     add(f"background/{bid}/{view}/{layer}", rel, "background", f"{b.get('description', bid)} {view} {layer}",
                         angle=view, layer_name=layer, viewBox=b.get("viewBox", [0, 0, 1080, 1920]),
-                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")))
+                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")),
+                        **({"contacts": b["contacts"][view]} if (b.get("contacts") or {}).get(view) and layer == "back" else {}))
         for fid, fx in m.get("effects", {}).items():
             add(f"effect/{fid}", fx["path"], "effect", fx.get("description", fid), viewBox=fx.get("viewBox", [0, 0, 1080, 1920]),
                 status=fx.get("status", "draft"), source=fx.get("source", m.get("default_source", "unspecified")))

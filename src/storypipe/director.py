@@ -201,7 +201,7 @@ def make_plan(ep: dict, project, library) -> dict:
                     hb = p["held_by"]
                     if hb.get("actor") not in by_id:
                         raise StoryPipeError("PROP_HOLDER", f"{where}: prop {pid} held_by actor {hb.get('actor')} not in block")
-                    row["held_by"] = {"actor": hb["actor"], "anchor": hb.get("anchor", "right_hand")}
+                    row["held_by"] = {"actor": hb["actor"], "anchor": hb.get("anchor", "right_hand"), **({"grip": hb["grip"]} if hb.get("grip") else {})}
                 props.append(row)
             if st_cfg.get("enabled", True):
                 corrections += _prop_occlusion(shot["id"], speaker["id"], focus["id"], actors, props, library, W, H, st_cfg)
@@ -313,6 +313,8 @@ def make_plan(ep: dict, project, library) -> dict:
                                               {ld.get("hand") for ld in hrig["skeleton"]["limbs"].values()} or set()) or                             h["angle"] in (((hrig.get("anchors") or {}).get(pv["anchor"]) or {}).get("at") or {})
                         if not ok:
                             raise StoryPipeError("PROP_ANCHOR", f"{where}: {h['rig']}/{h['angle']} has no anchor {pv['anchor']}")
+                        if pv.get("grip"):
+                            _check_grip(library, props, ev["target"], pv["grip"], where)
                 elif ch == "view":  # (0.6) independent head / body views
                     tgt = by_id.get(ev.get("target") or speaker["id"])
                     if tgt is None:
@@ -336,6 +338,12 @@ def make_plan(ep: dict, project, library) -> dict:
                         if tgt is None:
                             raise StoryPipeError("EVENT_TARGET", f"{where}: hold event target {ev['target']} not in block")
                         e["target"] = tgt["instance_id"]
+                elif ch == "contact":  # (0.7) declared contact phase, measured per frame by animqa (no constraint solver)
+                    tgt = by_id.get(ev.get("target") or speaker["id"])
+                    if tgt is None:
+                        raise StoryPipeError("EVENT_TARGET", f"{where}: contact event target {ev.get('target')} not in block")
+                    e["target"] = tgt["instance_id"]
+                    e.update(_resolve_contact(str(ev["value"]), tgt, by_id, props, {"id": bg, "view": bg_view} if bg else None, b, library, where))
                 elif ch == "sfx":  # (0.4) sound effect from the library (audio bus)
                     use = cov.need("sfx", str(ev["value"]), library.has(f"sfx/{ev['value']}"), where)
                     if use is None:
@@ -417,6 +425,44 @@ def overlap_warnings(ep: dict, anim: dict) -> list[str]:
                         out.append(f"{sh['id']}: {x['channel']} event #{j} ({x['value']}, line start, open-ended) is listed after "
                                    f"#{i} ({e['value']}, word {ae.get('word_index')}) and hides it while both are active; list it "
                                    f"first or set animation.channel_order 'start'")
+    return out
+
+
+CONTACT_KINDS = ["grab", "carry", "place", "release", "tap", "scroll", "table", "hip", "seat", "foot", "touch"]
+
+
+def _check_grip(library, props: list, pid: str, grip: str, where: str):
+    row = next((q for q in props if (q.get("prop_id") or q["requested"]) == pid), None)
+    grips = (library.get(row["asset_id"]).get("grips") or {}) if row else {}
+    if grip not in grips:
+        raise StoryPipeError("PROP_GRIP", f"{where}: prop {pid} has no grip {grip} (library props.<id>.views.<view>.grips: {sorted(grips)})")
+
+
+def _resolve_contact(value: str, actor: dict, by_id: dict, props: list, bg, block: dict, library, where: str) -> dict:
+    """(0.7) contact value '<anchor>@<target>': anchor = a landmark of the target actor (hand id, rig anchor, hip, neck,
+    ground, joint:<name>, walk-cycle foot); target = prop:<id> (its grip point) | bg:<contact point of the background view>
+    (world px, resolved here) | ground (the actor's ground line) | <actor id>:<landmark>."""
+    anchor, sep, target = value.partition("@")
+    if not sep or not anchor or not target:
+        raise StoryPipeError("EVENT_VALUE", f"{where}: contact value must be <anchor>@<target>, got {value!r}")
+    out = {"contact_anchor": f"{actor['instance_id']}:{anchor}"}
+    kind, _, rest = target.partition(":")
+    if kind == "prop":
+        pid = rest.split(":")[0]
+        if pid not in {(q.get("prop_id") or q["requested"]) for q in props}:
+            raise StoryPipeError("EVENT_TARGET", f"{where}: contact target prop {pid} is not a prop of block {block['id']}")
+        out["contact_target"] = f"prop:{pid}"
+    elif kind == "bg":
+        pts = (library.get(f"background/{bg['id']}/{bg['view']}/back").get("contacts") or {}) if bg else {}
+        if rest not in pts:
+            raise StoryPipeError("EVENT_TARGET", f"{where}: background has no contact point {rest} (library backgrounds.<id>.contacts.<view>)")
+        out.update(contact_target=f"bg:{rest}", target_xy=[float(v) for v in pts[rest]])
+    elif target == "ground":
+        out["contact_target"] = f"{actor['instance_id']}:ground_line"
+    elif kind in by_id and rest:
+        out["contact_target"] = f"{kind}:{rest}"
+    else:
+        raise StoryPipeError("EVENT_VALUE", f"{where}: contact target must be prop:<id> | bg:<point> | ground | <actor>:<landmark>, got {target!r}")
     return out
 
 

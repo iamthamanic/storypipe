@@ -229,10 +229,15 @@ def cmd_animqa(args):
         return emit(args, {"status": "ok", **out})
     landmarks = load_json(args.landmarks) if args.landmarks else None
     contacts = load_json(args.contacts) if args.contacts else None
+    fr = tuple(int(x) for x in args.frames.split(":")) if args.frames else None
     rep = analyze_run(_resolve_run(args, args.run), landmarks=landmarks, contacts=contacts,
-                      out_dir=Path(args.out) if args.out else None, contact_sheet=args.contact_sheet)
+                      out_dir=Path(args.out) if args.out else None, contact_sheet=args.contact_sheet,
+                      shot=args.shot, frames=fr, event=args.event, onion_before=args.onion_before, onion_after=args.onion_after,
+                      onion_limit=args.limit, flip=args.flip, register=args.register, register2=args.register2,
+                      compare_with=_resolve_run(args, args.sbs) if args.sbs else None)
     return emit(args, {"status": "ok", "animqa": {k: rep[k] for k in ("schema_version", "run", "disclaimer", "outputs",
-                                                                        "frames", "onion", "motion", "contact", "staging")
+                                                                        "frames", "onion", "motion", "contact", "staging", "selection",
+                                                                        "grips", "contacts", "foot_slide", "laterality")
                                                    if k in rep}},
                 lambda p: f"animqa written: {rep['outputs'].get('json')} (+ {rep['outputs'].get('md')})")
 
@@ -594,12 +599,21 @@ def build_parser():
     chs.add_parser("list", parents=[nested])
     ch.set_defaults(fn=cmd_character)
     s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
-    s = sub.add_parser("animqa", parents=[common], help="(0.5.1) animation quality diagnostics (JSON+MD; never artistic approval)")
-    s.add_argument("run"); s.add_argument("--out", help="output directory (default: <run>/review)")
+    s = sub.add_parser("animqa", parents=[common], help="(0.5.1/0.7) animation quality diagnostics (JSON+MD; never artistic approval)")
+    s.add_argument("run"); s.add_argument("--out", help="output directory (default: runs/<episode>/annotations/<run_id>/animqa)")
     s.add_argument("--landmarks", help="optional landmarks JSON {frame:{name:[x,y]}}")
     s.add_argument("--contacts", help="optional contact phases JSON")
     s.add_argument("--compare", help="second run for regression comparison")
     s.add_argument("--contact-sheet", action="store_true", help="also write a keyframe contact sheet when PNGs exist")
+    s.add_argument("--shot", help="(0.7) select one shot")
+    s.add_argument("--frames", help="(0.7) select a frame range a:b (inclusive)")
+    s.add_argument("--event", help="(0.7) select an event window <shot>#<index>")
+    s.add_argument("--onion-before", type=int, default=1); s.add_argument("--onion-after", type=int, default=1)
+    s.add_argument("--limit", type=int, default=24, help="max onion / off-peg images")
+    s.add_argument("--flip", action="store_true", help="(0.7) ordered PNG sequence + looping GIF per set-up")
+    s.add_argument("--register", help="(0.7) off-peg: register frames on this landmark (e.g. h:hip)")
+    s.add_argument("--register2", help="second landmark (adds rotation + scale to the registration)")
+    s.add_argument("--sbs", help="(0.7) second run: side-by-side sheets aligned on word anchors")
     s.set_defaults(fn=cmd_animqa)
     s = sub.add_parser("log", parents=[common], help="execution log of a run"); s.add_argument("run")
     s.add_argument("--steps", action="store_true", help="include every step event"); s.add_argument("--stage")
