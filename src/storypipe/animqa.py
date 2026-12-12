@@ -878,9 +878,10 @@ def grip_checks(frame_meta: dict) -> dict:
             shape = (m.get("hand_shapes") or {}).get(f"{ps.get('actor')}:{ps.get('anchor')}")
             bad = []
             if rules.get("hand_shapes"):
-                # No authored shape this frame → skip shape rule (lock distance still enforced).
-                # Unknown/mismatched glyph when a shape is shown still fails.
-                if shape is not None and not _shape_matches_grip(shape, rules["hand_shapes"]):
+                # Required grips (0.7): unknown/missing shape fails; aliases via _shape_matches_grip (0.8.1).
+                if shape is None:
+                    bad.append("hand shape unknown in this frame")
+                elif not _shape_matches_grip(shape, rules["hand_shapes"]):
                     bad.append(f"hand shape {shape} not in {rules['hand_shapes']}")
             if rules.get("sides") and not _side_matches_grip(ps.get("anchor"), rules["sides"]):
                 bad.append(f"held by {ps.get('anchor')}, grip allows {rules['sides']}")

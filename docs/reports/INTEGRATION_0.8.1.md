@@ -45,11 +45,22 @@ Results: `docs/hybrid_render3d_results.json` — phone/chair/counter **ok**.
 | EP001 r4 rerender `--stage render` | ok, verify pass | `~/storypipe-private/evidence/series/runs/001/R20261212T081337Z-fabd05` |
 | Benchmark F rerender | ok, verify pass | `…/runs/BENCH_F/R20261212T081354Z-6571df` |
 
+### Re-verified on tip after review-corrections closeout
+
+Parents unchanged (`001/R20261212T021019Z-fb855e`, `BENCH_F/R20261212T005315Z-1bf149`); model-free `rerender --stage render` on engine tip that includes the grip unknown-shape restore:
+
+| Case | Result | Run |
+|---|---|---|
+| EP001 r4 | ok, verify pass | `…/runs/001/R20261212T090707Z-ba8987` |
+| Benchmark F | ok, verify pass | `…/runs/BENCH_F/R20261212T090723Z-54bb75` |
+
+Notes: frames_per_shot_vs_parent all identical; BenchF review PNGs EQ vs prior tip; EP001 B09/B10 (and SVG-text blocks) DIFF vs package 0.5.0 PNGs as previously documented, EQ vs prior 0.8 tip. CI on `94e780c` failed `test_grip_checks_find_the_wrong_hand_shape…` (unknown shape skipped); restored 0.7 fail-closed for missing shape while keeping `_shape_matches_grip` aliases.
+
 ## Gates
 
 - pytest 197: **pass**
 - composition-gate: **pass** (1 test)
-- EP001 / Bench F: prior tip preserved
+- EP001 / Bench F: re-verified on tip (above)
 - ECC: `.qa/runs/ecc-check-2026-12-12.md` (re-check on push tip)
 
 ## Explicit non-claims
