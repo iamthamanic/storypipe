@@ -462,6 +462,13 @@ def swap_part(el: ET.Element, art) -> None:
         el.append(copy.deepcopy(c))
 
 
+def _tag_hand_over_ids(el: ET.Element, prefix: str, hid: str) -> None:
+    """Rename bare glyph id 'over' to '<prefix>_<hid>_over' so compose.lift_hand_over can raise fingers above props."""
+    for d in el.iter():
+        if d.get("id") == "over":
+            d.set("id", f"{prefix}_{hid}_over")
+
+
 def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mot: dict, hand_override: dict,
                hand_glyph, part_art=None) -> dict:
     """Mutate the appended base parts in g (ids prefixed with prefix_). Returns {"root": M, "head": M, "W": W}
@@ -492,10 +499,23 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     if swaps and part_art is not None:
         for part, variant in sorted(swaps.items()):
             el = by_id.get(pid(part))
-            art = part_art(part, variant) if el is not None else None
+            if el is None:
+                continue
+            if variant == "":  # outfit / pose may hide a part (empty variant string)
+                par = parents.get(el)
+                if par is not None:
+                    par.remove(el)
+                    swapped[part] = ""
+                continue
+            art = part_art(part, variant)
             if art is not None:
                 swap_part(el, art)
                 swapped[part] = variant
+                # Joint-rig hand drawings carry bare id="over"; tag for lift_hand_over (both hands).
+                if part in ("hand_r", "right_hand", "r_hand"):
+                    _tag_hand_over_ids(el, prefix, "hand_r")
+                elif part in ("hand_l", "left_hand", "l_hand"):
+                    _tag_hand_over_ids(el, prefix, "hand_l")
     neck = (sk.get("necks") or {}).get(angle, neck)
     upper = R(float(spec.get("torso", 0)) + mot["torso"], hip[0], hip[1])
     head = mul(upper, R(float(spec.get("head", 0)) + mot["head"], neck[0], neck[1]))
@@ -556,7 +576,7 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     if hel is not None:
         wrap(hel, head)
     joint_m = _apply_joints(sk, angle, spec, by_id, pid, parents, wrapped, {"root": I, "upper": upper, "head": head, **hand_m})
-    # Joint-hierarchy hands: expose wrist pivots + authored hand shapes for grip anchors / landmarks.
+    # Joint-hierarchy hands: expose wrist pivots + apply hand channel / pose hands via glyph or part, tag overs.
     for hid in ("hand_r", "hand_l", "right_hand", "left_hand"):
         shape = (hand_override or {}).get(hid) or (spec.get("hands") or {}).get(hid)
         if shape:
@@ -565,6 +585,22 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if jn and jn in joint_m and joint_m[jn][1] is not None:
             wrists[hid] = joint_m[jn][1]
             hand_m.setdefault(hid, joint_m[jn][0])
+        if not jn or jn in hands_done:
+            continue
+        hel = by_id.get(pid(jn))
+        if hel is None:
+            continue
+        # Prefer explicit hand glyph when the channel names a registered shape; else keep part-variant art.
+        if shape and hand_glyph is not None:
+            src = hand_glyph(shape)
+            if src is not None:
+                swap_part(hel, src)
+                swapped[jn] = shape
+        _tag_hand_over_ids(hel, prefix, jn)
+        hands_done.add(jn)
+        shapes.setdefault(jn, shape)
+        if hid != jn and shape:
+            shapes[hid] = shape
     for part in spec.get("front", []):
         el = by_id.get(pid(part))
         if el is None:
@@ -773,6 +809,13 @@ def validate_rig(rig: dict) -> list[str]:
             for lay in (vs or {}).get("add") or []:
                 if not isinstance(lay, dict) or not lay.get("name") or not lay.get("art"):
                     errs.append(f"outfit {name}/{ang}: add layers need name and art")
+            for part, table in ((vs or {}).get("variants") or {}).items():
+                if not isinstance(table, dict):
+                    errs.append(f"outfit {name}/{ang}: variants.{part} must be an object")
+                    continue
+                for variant, rel in table.items():
+                    if rel is None or not isinstance(rel, str):
+                        errs.append(f"outfit {name}/{ang}: variants.{part}.{variant} must be a path string or \"\"")
     names = set(pose_names(rig))
     for name, cl in (rig.get("clips") or {}).items():
         keys = (cl or {}).get("keys")
@@ -787,10 +830,20 @@ def validate_rig(rig: dict) -> list[str]:
         for v in (cyc or {}).get("variants", []):
             if v not in parts.get((cyc or {}).get("part", "legs"), {}):
                 errs.append(f"cycle {cname}: variant {v} not in parts.{(cyc or {}).get('part', 'legs')}")
+    def _outfit_defines_variant(part: str, variant: str) -> bool:
+        for o in (rig.get("outfits") or {}).values():
+            for vs in (o.get("views") or {}).values():
+                table = ((vs or {}).get("variants") or {}).get(part) or {}
+                if variant in table:
+                    return True
+        return False
+
     if isinstance(poses, dict):
         for name, spec in poses.items():
             for part, v in ((spec or {}).get("parts") or {}).items():
-                if v not in parts.get(part, {}):
+                if v == "":
+                    continue  # hide
+                if v not in parts.get(part, {}) and not _outfit_defines_variant(part, v):
                     errs.append(f"pose {name}: part variant {part}/{v} not in rig parts")
     for an, spec in (rig.get("anchors") or {}).items():
         if not isinstance((spec or {}).get("at"), dict):
@@ -1014,9 +1067,11 @@ def validate_attachments(rig: dict, base_roots: dict) -> list[str]:
 # ---------------------------------------------------------------- (0.4) wardrobe: outfit layers on one base rig
 def apply_outfit(g: ET.Element, prefix: str, rig: dict, angle: str, outfit: str | None, art_loader) -> list[dict]:
     """Dress the appended base with an outfit from rig 'outfits' (series data, no character knowledge):
-    outfits.<name>.views.<angle> = {swap: {part: art}, add: [{name, art, parent, z}], hide: [part]}.
+    outfits.<name>.views.<angle> = {swap: {part: art}, add: [{name, art, parent, z}], hide: [part],
+    variants: {part: {variant: art|""}}}.
     'swap' replaces a named part's drawing (the part keeps its id/transform, so poses still drive it); 'add' inserts a new
     layer inside a parent part (it inherits every pose transform); 'hide' removes inline parts. Must run before apply_pose.
+    Pose/sit variants are resolved later via outfit_part_variant (SPX-21) — not here.
     art_loader(name) -> list of SVG elements (ids already prefixed) or None."""
     out = []
     if not outfit:
@@ -1064,9 +1119,31 @@ def apply_outfit(g: ET.Element, prefix: str, rig: dict, angle: str, outfit: str 
     return out
 
 
+def outfit_part_variant(rig: dict, outfit: str | None, angle: str, part: str, variant: str):
+    """(0.8.1 / SPX-21) outfit-specific part variant art path, or None to fall through to rig.parts.
+
+    outfits.<id>.views.<view>.variants.<part>.<variant> = relative art path | \"\" (hide the part).
+    When present, this wins over the shared rig parts.<part>.<variant> so sit/bend drawings match the
+    selected wardrobe (Sakko / Rollkragen / Laborkittel) without a second outfit runtime.
+    """
+    if not outfit or not variant:
+        return None
+    vs = (((rig.get("outfits") or {}).get(outfit) or {}).get("views") or {}).get(angle) or {}
+    table = (vs.get("variants") or {}).get(part)
+    if not isinstance(table, dict) or variant not in table:
+        return None
+    return table[variant]
+
+
 def outfit_art_names(rig: dict, outfit: str, angle: str) -> list[str]:
     vs = (((rig.get("outfits") or {}).get(outfit) or {}).get("views") or {}).get(angle) or {}
-    return sorted(vs.get("swap") or {}) + [l["name"] for l in vs.get("add") or []]
+    names = sorted(vs.get("swap") or {}) + [l["name"] for l in vs.get("add") or []]
+    for part, table in (vs.get("variants") or {}).items():
+        if isinstance(table, dict):
+            for variant, rel in table.items():
+                if rel:  # empty string = hide; no asset to index
+                    names.append(f"variant:{part}/{variant}")
+    return names
 
 
 # ---------------------------------------------------------------- (0.4) anchors (hands, face, ...) for props and gaze
@@ -1111,19 +1188,34 @@ def grip_anchor_meta(rig: dict, shape: str | None) -> dict | None:
     return None
 
 
+def _joint_matrix(joints: dict, part: str):
+    """Return the posed joint matrix for part, or None if unknown / unpivoted."""
+    if part not in joints:
+        return None
+    jm, pv = joints[part]
+    if pv is None and jm is None:
+        return None
+    return jm
+
+
 def anchor_local(rig: dict, angle: str, res: dict, name: str):
     """Local-art point + local matrix of an anchor after posing.
 
-    Joint-hierarchy hands (hand_r / hand_l / right_hand / left_hand): wrist pivot from the posed joint matrix,
-    plus optional grip_center from grip_anchors_local for the current hand shape. Legacy limb hands still use
-    wrist + skeleton.grip_px. Other anchors from rig 'anchors' {name: {part, at: {angle: [x,y]}}}.
-    Returns (matrix, (x, y)) or None when the anchor cannot be transformed (missing joint / grip) — callers must
-    not treat None as a grip-lock PASS.
+    Joint-hierarchy hands (hand_r / hand_l / right_hand / left_hand): the posed joint matrix transforms the
+    authored rest point. Preference order for the local point:
+      1. grip_anchors_local.grip_center offset from the wrist pivot (calibrated shape)
+      2. anchors.<name>.at.<view> when authored (rest-space point on the hand / joint part)
+      3. wrist pivot alone
+    Legacy limb hands still use wrist + skeleton.grip_px. Other anchors from rig 'anchors'
+    {name: {part, at: {angle: [x,y]}}} — ``part`` may be any skeleton.joints name; the joint matrix of
+    that frame is applied (SPX-19). Returns (matrix, (x, y)) or None when the anchor cannot be
+    transformed (missing joint / grip) — callers must not treat None as a grip-lock PASS.
     """
     an = (rig.get("anchors") or {}).get(name) or {}
     hands = res.get("hands") or {}
     joints = res.get("joints") or {}
     shapes = res.get("hand_shapes") or {}
+    authored_at = (an.get("at") or {}).get(angle)
     jn, _part = _hand_joint_names(name)
     if jn and jn in joints:
         jm, pv = joints[jn]
@@ -1134,12 +1226,15 @@ def anchor_local(rig: dict, angle: str, res: dict, name: str):
         if shape and meta is None and (rig.get("grip_anchors_local") or (rig.get("skeleton") or {}).get("grip_anchors_local")):
             # Shape requested but no calibrated center → refuse (no silent grip_px stand-in).
             return None
+        m = mul(res["root"], jm)
         if meta and meta.get("grip_center") is not None:
             gc = meta["grip_center"]
-            return mul(res["root"], jm), (float(pv[0]) + float(gc[0]), float(pv[1]) + float(gc[1]))
-        # Wrist pivot alone when no shape/center authored (approach frames / open hand without grip rules).
-        return mul(res["root"], jm), (float(pv[0]), float(pv[1]))
-    if name in hands and not an.get("at", {}).get(angle):
+            return m, (float(pv[0]) + float(gc[0]), float(pv[1]) + float(gc[1]))
+        if authored_at is not None:
+            # Authored rest point rides the joint hierarchy (replaces static world-coord workarounds).
+            return m, (float(authored_at[0]), float(authored_at[1]))
+        return m, (float(pv[0]), float(pv[1]))
+    if name in hands and authored_at is None:
         w = (res.get("wrists") or {}).get(name)
         if w is None:
             return None
@@ -1152,21 +1247,25 @@ def anchor_local(rig: dict, angle: str, res: dict, name: str):
             return None
         grip = float((rig.get("skeleton") or {}).get("grip_px", 12))
         return mul(res["root"], hands[name]), (w[0], w[1] + grip)
-    at = (an.get("at") or {}).get(angle)
-    if at is None:
+    if authored_at is None:
         return None
     part = an.get("part", "root")
-    if part in joints:
-        pm = joints[part][0]
+    # Any skeleton.joints name (not only hand aliases) must drive the anchor — SPX-19.
+    jm = _joint_matrix(joints, part)
+    if jm is not None:
+        pm = jm
     elif part in hands:
         pm = hands[part]
     elif part == "head":
         pm = res.get("head")
     elif part in ("upper", "torso"):
         pm = res.get("upper")
-    else:
+    elif part == "root":
         pm = I
-    return mul(res["root"], pm or I), (float(at[0]), float(at[1]))
+    else:
+        # Static drawable part without a joint: rest-space point under the actor root.
+        pm = I
+    return mul(res["root"], pm or I), (float(authored_at[0]), float(authored_at[1]))
 
 
 GAZE_DEFAULTS = {"pupil_px": [4.0, 2.5], "pupil_max_r": 6.0, "face_px": [3.0, 1.5]}

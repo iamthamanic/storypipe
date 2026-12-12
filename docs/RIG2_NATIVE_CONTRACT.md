@@ -2,7 +2,9 @@
 
 For GrokBot (series / assets) and GrokBuild (engine). **One** production format remains: episode plan contract v3 + library manifest. `katulu.rig2.rig.v0` and `katulu.rig2.reference_sequence.v2` are **authoring / candidate** packages; they are converted or registered into the native shapes below. No second runtime, no parallel episode schema.
 
-Engine tip this doc matches: branch `feat/animation-quality-foundation` (Draft PR #1). Series tip referenced: `katulu-series` `rig2` @ `012c1af`.
+Engine tip this doc matches: branch `feat/animation-quality-foundation` (Draft PR #1). Series tip referenced: `katulu-series` `rig2` @ `154012d` (v2.17.0-candidate).
+
+**SPX ID note:** GrokBot handoff files label joint-follow / hold-tween / outfit-variants as SPX-18/19/20. The engine matrix already uses **SPX-18 = Moving Holds** — see `docs/reports/SPX_STATUS_0.8.1.md` for the remapped matrix IDs **SPX-19 / SPX-20 / SPX-21**.
 
 ## Coordinate spaces (series KONSTRUKTION_SPEZ)
 
@@ -184,6 +186,40 @@ Plan:
 - Walk: `cycles.walk` with `feet` + `plant` (SPX-11); foot slide QA uses planted landmarks in W.
 - Secondary: joint `secondary` specs (SPX-10); enable with `animation.secondary: true`.
 - Moving hold: only where authored on a key (`moving_hold`) — SPX-18; never idle auto-drift.
+
+### 11. Joint-follow anchors (SPX-19)
+
+```json
+"anchors": {
+  "right_hand": { "part": "hand_r", "at": { "front": [103.87, 308.84] } }
+}
+```
+
+`part` may be any `skeleton.joints` name. The authored rest point is transformed by that joint’s posed matrix each frame (plus optional `grip_anchors_local` offset). Do **not** pre-bake world grip points on `upper` as a lasting workaround.
+
+### 12. Hold-tween occlusion (SPX-20)
+
+During `prop_tween_frames`, a held prop stays in the holder’s draw pass; the hand’s `_over` layer is lifted afterward. Joint-rig hand drawings must keep an `id="over"` group (engine renames to `{prefix}_hand_r_over` / `hand_l_over`). Both hands and multiple simultaneous holds are supported.
+
+### 13. Outfit part variants (SPX-21)
+
+```json
+"outfits": {
+  "suit": {
+    "views": {
+      "front": {
+        "swap": { "chest": "…/suit/front/chest.svg" },
+        "variants": {
+          "pelvis": { "seated": "…/suit/front/pelvis_seated.svg" },
+          "coat_skirt_back": { "seated": "" }
+        }
+      }
+    }
+  }
+}
+```
+
+When a pose asks for `parts.pelvis = "seated"`, the outfit entry wins over shared `rig.parts`. Empty string hides the part (e.g. labcoat skirt under Sakko). One base rig + outfit layers — no second outfit runtime. Keep `costume` on a known `rig.costumes` value; `outfit` is resolved separately.
 
 ## Reference sequences → native plans
 

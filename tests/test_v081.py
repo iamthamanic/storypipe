@@ -11,6 +11,8 @@ import pytest
 
 from conftest import SVG, w
 from test_v03 import add_puppet
+from test_v04 import rig4  # noqa: F401 — fixture for compose layering tests
+from test_v051 import _ctx, _dual_grip, _order_ids, _shot, _state
 
 
 def test_solve_two_bone_matches_rigmotion_R():
@@ -378,3 +380,140 @@ def test_prop_matrix_screen_attach_not_actor_id():
     assert sc == 1.0
     assert tx == pytest.approx(540 - 150)
     assert ty == pytest.approx(1500 - 434)
+
+
+# ---------------------------------------------------------------- SPX-19/20/21 + IK edge cases (GrokBot v2.16/v2.17)
+
+
+def test_spx19_joint_part_anchor_follows_pose_matrix():
+    """GrokBot SPX-18 (matrix SPX-19): anchors.part = joint name must ride the posed joint matrix."""
+    from storypipe.rigmotion import R, anchor_local, apply, I
+
+    rig = {
+        "anchors": {
+            "right_hand": {"part": "hand_r", "at": {"front": [110.0, 300.0]}},
+            "custom_grip": {"part": "hand_r", "at": {"front": [115.0, 310.0]}},
+        },
+        "skeleton": {"joints": {"hand_r": {"parent": "upper", "pivot": [110, 300], "part": "hand_r"}}},
+    }
+    pm = R(40, 150, 220)
+    res_rest = {"root": I, "upper": I, "hands": {}, "wrists": {}, "hand_shapes": {},
+                "joints": {"hand_r": (I, (110.0, 300.0))}}
+    res_pose = {"root": I, "upper": I, "hands": {}, "wrists": {}, "hand_shapes": {},
+                "joints": {"hand_r": (pm, (110.0, 300.0))}}
+
+    def world(res, name):
+        m, (x, y) = anchor_local(rig, "front", res, name)
+        return apply(m, x, y)
+
+    # Authored at-point (not just wrist pivot) follows the joint
+    assert world(res_pose, "custom_grip") == pytest.approx(apply(pm, 115.0, 310.0))
+    # right_hand with authored at uses that point under the joint matrix
+    assert world(res_pose, "right_hand") == pytest.approx(apply(pm, 110.0, 300.0))
+    rest, posed = world(res_rest, "right_hand"), world(res_pose, "right_hand")
+    assert math.hypot(posed[0] - rest[0], posed[1] - rest[1]) > 20.0
+
+
+def test_spx19_unknown_static_anchor_still_resolves():
+    """Non-joint drawable parts keep rest-space anchors under the actor root."""
+    from storypipe.rigmotion import I, anchor_local
+    rig = {"anchors": {"badge": {"part": "chest", "at": {"front": [150.0, 200.0]}}}, "skeleton": {"joints": {}}}
+    res = {"root": I, "upper": I, "hands": {}, "wrists": {}, "hand_shapes": {}, "joints": {}}
+    m, pt = anchor_local(rig, "front", res, "badge")
+    assert pt == pytest.approx((150.0, 200.0))
+
+
+def test_ik_preserves_non_rot_joint_channels():
+    """IK must not drop sx/sy/dx/dy when writing solved rotations."""
+    from storypipe.ik import apply_ik_to_pose
+    pose = {"joints": {
+        "shoulder_r": {"rot": 10, "sx": 1.2, "sy": 0.9, "dx": 3, "dy": -2},
+        "elbow_r": {"rot": 5, "sx": 1.1},
+    }}
+    chains = {"arm_r": {"type": "joints", "joints": ["shoulder_r", "elbow_r"], "lengths": [50, 40],
+                        "root_pivot": [0, 0], "pole_default": 1}}
+    out, _ = apply_ik_to_pose(pose, chains, {"arm_r": {"target": [30, 70], "blend": 1.0}})
+    j1 = out["joints"]["shoulder_r"]
+    assert isinstance(j1, dict)
+    assert j1["sx"] == pytest.approx(1.2) and j1["sy"] == pytest.approx(0.9)
+    assert j1["dx"] == pytest.approx(3) and j1["dy"] == pytest.approx(-2)
+    assert "rot" in j1 and j1["rot"] != 10
+
+
+def test_ik_fold_at_root_respects_joint_limits():
+    """Fully folded equal-length limbs must still clamp to authored limits."""
+    from storypipe.ik import solve_two_bone
+    sol = solve_two_bone([0, 0], 50, 50, [0, 0], pole=1, limit2=[-10, 10])
+    assert sol["clamped"]
+    assert -10 - 1e-9 <= sol["rot2"] <= 10 + 1e-9
+    free = solve_two_bone([0, 0], 50, 50, [0, 0], pole=1)
+    assert abs(free["rot2"]) > 90  # unconstrained fold is extreme
+
+
+def test_spx21_outfit_part_variant_wins_over_rig_parts():
+    from storypipe.rigmotion import outfit_part_variant, validate_rig
+    rig = {
+        "angles": {"front": {}},
+        "parts": {"pelvis": {"seated": "parts/labcoat_seated.svg"}},
+        "outfits": {
+            "suit": {"views": {"front": {
+                "swap": {},
+                "variants": {"pelvis": {"seated": "outfits/suit/front/pelvis_seated.svg"},
+                             "coat_skirt_back": {"seated": ""}},
+            }}},
+            "labcoat": {"views": {"front": {"swap": {}}}},
+        },
+        "poses": {"sit": {"parts": {"pelvis": "seated", "coat_skirt_back": "seated"}}},
+        "skeleton": {"joints": {}},
+    }
+    assert outfit_part_variant(rig, "suit", "front", "pelvis", "seated") == "outfits/suit/front/pelvis_seated.svg"
+    assert outfit_part_variant(rig, "suit", "front", "coat_skirt_back", "seated") == ""
+    assert outfit_part_variant(rig, "labcoat", "front", "pelvis", "seated") is None
+    assert validate_rig(rig) == []
+
+
+def test_spx21_apply_pose_hides_empty_outfit_variant():
+    """Empty outfit variant string removes the part (no labcoat skirt under a suit sit)."""
+    from storypipe.rigmotion import apply_pose, motion
+    from storypipe.svgsafe import tag
+    NS = "http://www.w3.org/2000/svg"
+    gb = ET.Element(tag("g"))
+    ET.SubElement(gb, tag("g"), {"id": "act_pelvis"})
+    ET.SubElement(gb, tag("g"), {"id": "act_coat_skirt_back"})
+    rig = {"skeleton": {"hip": [150, 290], "neck": [150, 170], "joints": {}},
+           "ground": [150, 434], "parts": {"coat_skirt_back": {"seated": "x"}}, "poses": {}}
+    apply_pose(gb, "act", rig, "front", {"parts": {"coat_skirt_back": ""}},
+               motion([], 1), {}, None, part_art=lambda *_: None)
+    assert not any((e.get("id") or "").endswith("coat_skirt_back") for e in gb.iter())
+    assert any((e.get("id") or "").endswith("pelvis") for e in gb.iter())
+    del NS
+
+
+def test_spx20_hold_tween_keeps_hand_over_in_front(rig4, no_ml):  # noqa: F811
+    """GrokBot SPX-19 (matrix SPX-20): during prop_tween, fingers stay above the flying prop."""
+    from storypipe.compose import camera, compose_svg
+
+    _dual_grip(rig4)
+    p, lib = _ctx(rig4)
+    shot = _shot()
+    shot["actors"][0]["pose"] = "two_hold"
+    shot["props"] = [{"asset_id": "prop/cup/front", "requested": "cup", "prop_id": "cup",
+                      "layout": {"attach": "p", "at": [200, 300], "scale": 0.4}}]
+    st = _state(pose={"from": "two_hold", "to": "two_hold", "w": 1.0})
+    st["props"] = {"cup": {"mode": "held", "actor": "p", "anchor": "right_hand",
+                           "tween": {"from": {"mode": "layout"}, "w": 0.5}}}
+    order = _order_ids(compose_svg(shot, st, camera(shot, p, lib), p, lib, None))
+    prop_i = [i for i, x in enumerate(order) if x and x.endswith("_prop")]
+    over_i = [i for i, x in enumerate(order) if x and x.endswith("right_hand_over")]
+    assert prop_i and over_i, order
+    assert max(over_i) > min(prop_i), f"hand over must be after tweening prop: {order}"
+
+
+def test_joint_hand_part_tags_over_for_lift():
+    """Joint-rig hand drawings with bare id=over are renamed so lift_hand_over can find them."""
+    from storypipe.rigmotion import _tag_hand_over_ids
+    el = ET.fromstring('<g xmlns="http://www.w3.org/2000/svg"><g id="over"><path d="M0 0"/></g></g>')
+    _tag_hand_over_ids(el, "a0b", "hand_r")
+    ids = [e.get("id") for e in el.iter() if e.get("id")]
+    assert "a0b_hand_r_over" in ids
+    assert "over" not in ids

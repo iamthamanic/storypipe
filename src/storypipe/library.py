@@ -82,6 +82,19 @@ class Library:
                         add(f"character/{rig}/outfit/{oname}/{angle}/{nm}", rel, "outfit", f"{rig} outfit '{oname}' layer {nm} at {angle}",
                             layer=11, rig=rig, angle=angle, outfit=oname, viewBox=r.get("canvas", [0, 0, 300, 460]),
                             status=o.get("status", r.get("status", "draft")), source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
+                    # (0.8.1 / SPX-21) pose/sit/bend variants scoped to the selected outfit
+                    for part, table in (vs.get("variants") or {}).items():
+                        if not isinstance(table, dict):
+                            continue
+                        for variant, rel in table.items():
+                            if not rel:
+                                continue
+                            add(f"character/{rig}/outfit/{oname}/{angle}/variant/{part}/{variant}", rel, "outfit_variant",
+                                f"{rig} outfit '{oname}' {part}/{variant} at {angle}",
+                                layer=11, rig=rig, angle=angle, outfit=oname, part=part, variant=variant,
+                                viewBox=r.get("canvas", [0, 0, 300, 460]),
+                                status=o.get("status", r.get("status", "draft")),
+                                source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
             for part, variants in (r.get("parts") or {}).items():  # (0.4) drawing variants of a part (pose/cycle swaps)
                 for variant, by_angle in variants.items():
                     for angle, rel in (by_angle.items() if isinstance(by_angle, dict) else [("*", by_angle)]):

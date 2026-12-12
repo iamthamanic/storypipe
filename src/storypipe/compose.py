@@ -298,11 +298,12 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
     talk_cfg = project.data["director"].get("talk_motion")
     posed = {}
     pstates = state.get("props") or {}
-    # (0.5.1) group held props by (actor, anchor) so each hand's over-layer is lifted after that hand's props
+    # (0.5.1) group held props by (actor, anchor) so each hand's over-layer is lifted after that hand's props.
+    # (0.8.1 / SPX-20) include hold-tweens: fingers must stay in front while the prop flies into / between grips.
     held_by = {}
     for i, (p, m) in enumerate(props):
         ps = pstates.get(p.get("prop_id") or p["requested"])
-        if ps and ps.get("mode") == "held" and not ps.get("tween"):
+        if ps and ps.get("mode") == "held":
             held_by.setdefault(ps["actor"], {}).setdefault(ps.get("anchor") or "right_hand", []).append(i)
     managed = {i for i, (p, m) in enumerate(props) if (p.get("prop_id") or p["requested"]) in pstates}
     owned = {}
@@ -335,16 +336,14 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
         for i, (p, m) in enumerate(props):
             if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") not in ("behind", "back", "foreground"):
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
-    for i, (p, m) in enumerate(props):  # free / thrown / tweening props: in front of every actor
+    for i, (p, m) in enumerate(props):  # free / thrown / dropped / placed props: in front of every actor
         ps = pstates.get(p.get("prop_id") or p["requested"])
-        if i in managed and ps and not (ps.get("mode") == "held" and not ps.get("tween")) and ps.get("mode") != "hidden" \
+        if i in managed and ps and ps.get("mode") != "held" and ps.get("mode") != "hidden" \
                 and not (ps.get("mode") == "layout" and p["layout"].get("z") == "foreground"):
             if ps.get("mode") == "layout":
                 add(world, p["asset_id"], f"pf{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
             else:
-                g = draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m, props_out)
-                if ps.get("mode") == "held" and ps.get("actor") in owned:
-                    owned[ps["actor"]].append(g)
+                draw_prop(world, p, ps, shot, project, library, used, posed, by_id, f"pf{i}", m, props_out)
     if bg and library.has(f"background/{bg['id']}/{bg['view']}/foreground"):
         add(world, f"background/{bg['id']}/{bg['view']}/foreground", "bgf")
     for i, (p, m) in enumerate(props):  # (0.4.6) z "foreground": a world prop resting on the foreground layer (e.g. on a counter)
@@ -445,9 +444,41 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
     if outfit:
         rm.apply_outfit(gb, f"{pre}b", rig, a["angle"], outfit,
                         _loader(library, used, lambda nm: f"character/{a['rig']}/outfit/{outfit}/{a['angle']}/{nm}", f"{pre}o"))
-    part_art = _loader(library, used, lambda part, variant: (f"character/{a['rig']}/{a['angle']}/part/{part}/{variant}"
-                                                              if library.has(f"character/{a['rig']}/{a['angle']}/part/{part}/{variant}")
-                                                              else f"character/{a['rig']}/part/{part}/{variant}"), f"{pre}v")
+
+    def _part_aid(part, variant):
+        # (SPX-21) outfit-scoped variant wins over shared rig.parts so sit/bend match the wardrobe.
+        ov = rm.outfit_part_variant(rig, outfit, a["angle"], part, variant)
+        if ov == "":
+            return None
+        if ov:
+            oid = f"character/{a['rig']}/outfit/{outfit}/{a['angle']}/variant/{part}/{variant}"
+            if library.has(oid):
+                return oid
+        view_aid = f"character/{a['rig']}/{a['angle']}/part/{part}/{variant}"
+        if library.has(view_aid):
+            return view_aid
+        return f"character/{a['rig']}/part/{part}/{variant}"
+
+    def part_art(part, variant):
+        aid = _part_aid(part, variant)
+        if not aid or not library.has(aid):
+            return None
+        if used is not None:
+            used.add(aid)
+        return list(read_svg(library.resolve(aid)[1]))
+
+    def _apply_outfit_variant_hides(spec: dict) -> dict:
+        """Rewrite pose parts whose outfit.variants entry is \"\" so apply_pose hides them."""
+        if not outfit or not spec.get("parts"):
+            return spec
+        parts = dict(spec["parts"])
+        changed = False
+        for part, variant in list(parts.items()):
+            if rm.outfit_part_variant(rig, outfit, a["angle"], part, variant) == "":
+                parts[part] = ""
+                changed = True
+        return {**spec, "parts": parts} if changed else spec
+
     gx, gy = rig.get("ground", [150, 434])
     if rm.has_skeleton(rig):
         pz = sa.get("pose") or {}
@@ -457,6 +488,7 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
         if spec.get("ik"):
             spec = rm.resolve_ik(rig, a["angle"], spec)
         spec = apply_drift_secondary(spec, pz.get("drift"), sa.get("secondary"))
+        spec = _apply_outfit_variant_hides(spec)
         mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg,
                         walk_cfg=(rig.get("cycles") or {}).get("walk"))
 
@@ -664,16 +696,30 @@ def planted_foot(info: dict) -> str | None:
     return (cyc.get("plant") or {}).get(variant) if variant else None
 
 
+def _hand_over_suffixes(hand: str) -> tuple[str, ...]:
+    """Anchor id → over-layer id suffixes (limb right_hand and joint hand_r share one side)."""
+    aliases = {
+        "right_hand": ("right_hand_over", "hand_r_over", "r_hand_over"),
+        "left_hand": ("left_hand_over", "hand_l_over", "l_hand_over"),
+        "hand_r": ("hand_r_over", "right_hand_over", "r_hand_over"),
+        "hand_l": ("hand_l_over", "left_hand_over", "l_hand_over"),
+        "r_hand": ("r_hand_over", "right_hand_over", "hand_r_over"),
+        "l_hand": ("l_hand_over", "left_hand_over", "hand_l_over"),
+    }
+    return aliases.get(hand, (f"{hand}_over",))
+
+
 def lift_hand_over(world: ET.Element, actor_group: ET.Element, hand: str | None = None) -> int:
     """(0.5) hand over-layer: hand-glyph elements with id '<prefix>_<hand>_over' (the fingers wrapping a held prop) are moved
     from the actor to the top of the world group with their composed transform, so they are drawn in front of the held prop
     that was just drawn. (0.5.1) optional hand= restricts to that anchor (e.g. right_hand) so a second held prop cannot
-    cover an already-lifted over-layer. Returns the number of lifted elements."""
+    cover an already-lifted over-layer. Joint-rig parts use hand_r_over / hand_l_over; both alias sets are accepted.
+    Returns the number of lifted elements."""
     parents = {c: q for q in world.iter() for c in q}
     over = [e for e in actor_group.iter() if (e.get("id") or "").endswith("_over")]
     if hand:
-        suffix = f"{hand}_over"
-        over = [e for e in over if (e.get("id") or "").endswith(suffix)]
+        suffixes = _hand_over_suffixes(hand)
+        over = [e for e in over if any((e.get("id") or "").endswith(sfx) for sfx in suffixes)]
     for el in over:
         m = rm.parse_transform(el.get("transform"))
         node = parents[el]

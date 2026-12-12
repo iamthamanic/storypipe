@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.8.1] - unreleased (feat/animation-quality-foundation)
+
+Rig 2.0 native contract close-out + GrokBot v2.17 alignment (SPX-19/20/21). No PyPI / no main merge.
+
+### Fixed
+- **SPX-19**: anchors whose `part` is a `skeleton.joints` name follow the posed joint matrix; authored `at` preferred over bare wrist (series may drop world-coord grip workarounds).
+- **SPX-20**: hold tweens stay on the holder draw pass with hand `_over` lift; joint-path hands tag bare `over` → `{prefix}_hand_r|_l_over`; both-hand aliases for lift.
+- **IK**: fully folded equal-length limbs respect joint limits; `apply_ik_to_pose` preserves sx/sy/dx/dy when writing rot.
+
+### Added
+- **SPX-21**: `outfits.<id>.views.<view>.variants.<part>.<variant>` (empty string = hide); library index + preflight collect; no second outfit runtime.
+- Regression tests + series gate script `scripts/aqf_series_gates_v217.py`; SPX ID remap documented in `docs/reports/SPX_STATUS_0.8.1.md`.
+
 ## [0.8.0] - 2026-12-12
 
 Hybrid raster / 3D layers and measured performance work (master brief FR-023 to FR-032). Plan contract unchanged (3.7);

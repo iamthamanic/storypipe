@@ -58,19 +58,32 @@ def solve_two_bone(p0, L1: float, L2: float, target, *, pole: int = 1,
         # direction so law-of-cosines never divides by zero.
         side0 = 1 if int(pole) >= 0 else -1
         if min_r < 1e-12:
-            # Fold mid to the side; end back at root.
-            dist = 0.0
-            dx, dy = 0.0, 0.0
+            # Fold mid to the side; end back at root. Joint limits still apply (fully folded limbs).
             ang1 = math.radians(90.0 * side0)  # mid toward ±x via R convention
             mid = _point_at((x0, y0), L1, math.degrees(ang1))
             # Child points back to root from mid
             ang2_abs = math.atan2(-(x0 - mid[0]), (y0 - mid[1]))  # R-convention angle of mid→root
             rot1 = math.degrees(ang1) - float(rest1_deg)
             rot2 = math.degrees(ang2_abs - ang1) - float(rest2_deg)
-            end = (x0, y0)
+            lim_applied = False
+            if limit1 is not None:
+                lo, hi = float(limit1[0]), float(limit1[1])
+                if not (lo <= rot1 <= hi):
+                    rot1 = max(lo, min(hi, rot1))
+                    lim_applied = True
+                    ang1 = math.radians(rot1 + float(rest1_deg))
+                    mid = _point_at((x0, y0), L1, math.degrees(ang1))
+            if limit2 is not None:
+                lo, hi = float(limit2[0]), float(limit2[1])
+                if not (lo <= rot2 <= hi):
+                    rot2 = max(lo, min(hi, rot2))
+                    lim_applied = True
+            ang2_abs = ang1 + math.radians(rot2 + float(rest2_deg))
+            end = _point_at(mid, L2, math.degrees(ang2_abs))
             residual = math.hypot(end[0] - tx, end[1] - ty)
             return {"rot1": rot1, "rot2": rot2, "mid": [mid[0], mid[1]], "end": [end[0], end[1]],
-                    "residual": residual, "reachable": True, "clamped": False, "pole": side0}
+                    "residual": residual, "reachable": bool(not lim_applied),
+                    "clamped": bool(lim_applied), "pole": side0}
         dist = min_r
         dx, dy = 0.0, 1.0  # temporary direction; pole bends off the line
         clamped = True
@@ -165,11 +178,13 @@ def apply_ik_to_pose(pose: dict, chains: dict, targets: dict) -> tuple[dict, lis
         w = float(tgt.get("blend", 1.0))
         if ch.get("type") == "joints":
             j1, j2 = ch["joints"][0], ch["joints"][1]
-            fk1 = float(joint_rot(out["joints"].get(j1, 0)))
-            fk2 = float(joint_rot(out["joints"].get(j2, 0)))
+            prev1, prev2 = out["joints"].get(j1, 0), out["joints"].get(j2, 0)
+            fk1 = float(joint_rot(prev1))
+            fk2 = float(joint_rot(prev2))
             blended = blend_fk_ik(fk1, fk2, sol, w)
-            out["joints"][j1] = blended["rot1"]
-            out["joints"][j2] = blended["rot2"]
+            # Preserve authored sx/sy/dx/dy (and other channels); IK only replaces rot.
+            out["joints"][j1] = _merge_joint_rot(prev1, blended["rot1"])
+            out["joints"][j2] = _merge_joint_rot(prev2, blended["rot2"])
         else:  # limb polyline (shoulder / elbow)
             limb = ch.get("limb") or name
             cur = out["limbs"].get(limb) or {}
@@ -193,6 +208,16 @@ def joint_rot(v) -> float:
     if isinstance(v, dict) and "jaw_deg" in v and "rot" not in v:
         return float(v["jaw_deg"])
     return float((v or {}).get("rot", 0))
+
+
+def _merge_joint_rot(prev, rot: float):
+    """Write IK rotation while keeping additional transform channels (sx/sy/dx/dy, …)."""
+    if isinstance(prev, dict):
+        out = dict(prev)
+        out["rot"] = float(rot)
+        out.pop("jaw_deg", None)  # rot is canonical after IK
+        return out
+    return float(rot)
 
 
 def fk_chain_end(p0, L1: float, L2: float, rot1: float, rot2: float,

@@ -621,7 +621,12 @@ def required_asset_ids(plan: dict, library) -> list[str]:
             rig = library.rig(a["rig"])
             if a.get("outfit"):
                 for nm in rm.outfit_art_names(rig, a["outfit"], a["angle"]):
-                    aid = f"character/{a['rig']}/outfit/{a['outfit']}/{a['angle']}/{nm}"
+                    if nm.startswith("variant:"):
+                        # SPX-21: character/{rig}/outfit/{outfit}/{angle}/variant/{part}/{variant}
+                        _, rest = nm.split(":", 1)
+                        aid = f"character/{a['rig']}/outfit/{a['outfit']}/{a['angle']}/variant/{rest}"
+                    else:
+                        aid = f"character/{a['rig']}/outfit/{a['outfit']}/{a['angle']}/{nm}"
                     if library.has(aid):
                         ids.add(aid)
             names = {a.get("pose")} | {e["value"] for e in s.get("events", []) if e["channel"] == "pose" and e["target"] == a["instance_id"]}
@@ -631,7 +636,15 @@ def required_asset_ids(plan: dict, library) -> list[str]:
                 cyc = (rig.get("cycles") or {}).get("walk") or {}
                 variants |= {(cyc.get("part", "legs"), v) for v in cyc.get("variants", [])}
             for pt, v in variants:
-                for aid in (f"character/{a['rig']}/{a['angle']}/part/{pt}/{v}", f"character/{a['rig']}/part/{pt}/{v}"):
+                aids = []
+                if a.get("outfit"):
+                    ov = rm.outfit_part_variant(rig, a["outfit"], a["angle"], pt, v)
+                    if ov:
+                        aids.append(f"character/{a['rig']}/outfit/{a['outfit']}/{a['angle']}/variant/{pt}/{v}")
+                    elif ov == "":
+                        continue  # hide — no asset required
+                aids.extend((f"character/{a['rig']}/{a['angle']}/part/{pt}/{v}", f"character/{a['rig']}/part/{pt}/{v}"))
+                for aid in aids:
                     if library.has(aid):
                         ids.add(aid)
                         break
