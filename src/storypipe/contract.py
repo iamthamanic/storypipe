@@ -9,7 +9,7 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.5", "the one production input (authored episode/director plan + localization layer)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.6", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
     "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
     "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
@@ -29,6 +29,8 @@ EVENT_CHANNELS = {
     "look": "(3.3) gaze of target actor: <actor id> | camera | left | right | up | down | away (pupils move; path-only eye art shifts with the face)",
     "clip": "(3.3) interaction clip of target actor from the rig's 'clips' (pose key sequence, optional loop), e.g. scroll_phone",
     "sfx": "(3.3) sound effect from the library (sfx/<id>, PCM WAV) mixed on the sfx bus at the anchor; intensity = linear gain factor",
+    "view": "(3.6) view change of target actor: <view> (head and body) | head:<view> | body:<view>; combinations from rig view_combinations",
+    "hold": "(3.6) exact hold: body | face | camera | all (target actor, or none for camera/all actors) keep their start-frame state for the window",
 }
 COMMANDS = ["version", "doctor", "contract schema|capabilities|validate", "import", "preflight [--lang]",
             "assets index|search|show|preview|contact-sheet|validate|stage|import|manifest-patch",
@@ -81,7 +83,22 @@ def capabilities(project=None, library=None) -> dict:
         "hand_over_layer": "(0.5/0.5.1) hand glyph elements with id 'over' are drawn in front of the prop that hand holds; with several held props each hand's over-layer is lifted after that hand's props",
         "limb_foreshortening": "(0.5) pose limbs.<arm>.upper / reach / hand_scale (0.2-2.0): upper-arm / forearm length and hand size for limbs pointing at or away from the camera; blends lerp from 1.0",
         "coverage_stages": "(0.5/0.5.1) stages {executed, visible_change, correct_target, kind_match, components} + human stages; correct_target uses posed body+hand extent; change dominated by another actor fails",
-        "prop_hide_hold": "(0.5.1) hide→hold / missing transition origins no longer KeyError; hidden tween origins use layout placement",
+        "prop_hide_hold": "(0.5.1) a hidden prop has no on-screen origin: hold makes it appear in the hand (no tween); release/throw/drop/place of a hidden prop fail with PROP_STATE",
+        "animation_control": {
+            "contract": "(0.6, 3.6) top-level 'animation' (project director.animation = defaults); absent = legacy renders",
+            "exposure": "animation.exposure / shots[].exposure {body, face, camera: frames per drawing}; cells restart at every camera set-up; lip-sync stays on ones unless face is set",
+            "hold_channel": "channel 'hold' value body|face|camera|all (target actor or none): the group shows its start-frame state for exactly the event window",
+            "keys": "clip keys {pose, frames, kind, tween, ease, via, moving_hold}; plan clip events may carry their own keys; clip end rest|hold",
+            "key_kinds": __import__("storypipe.rigmotion", fromlist=["KEY_KINDS"]).KEY_KINDS,
+            "key_swaps": "blend_half (legacy) | at_key: drawings change on the first frame of a transition",
+            "arcs": "key via [dx, dy]: quadratic root path; timing from the key ease (space and time separate)",
+            "cut_policy": "continue (legacy, continuity of action) | snap: transitions complete at a cut, camera_zoom ends at a cut unless persist",
+            "camera_zoom": "ease_frames + curve (linear|ease_in|ease_out|ease_in_out|overshoot), persist",
+            "channel_order": "list (legacy, last listed wins) | start (latest start wins); validate warns about list-order shadowing",
+            "views": "actors[].head_view + channel 'view' (<view>|head:<view>|body:<view>); rig view_combinations {body: [heads]} and skeleton.necks {view: [x, y]}; head part transplanted at the neck, no fake 3D turn",
+            "rig_joints": "skeleton.joints {name: {part, parent: root|upper|head|<hand>|<joint>, pivot [x,y] | {view: [x,y]}, secondary?}}; pose joints {name: deg | {rot, sx, sy, dx, dy}}; nested parts get relative matrices",
+            "secondary": "animation.secondary + joint secondary {driver: torso|head|root_x|root_y, gain, delay, decay, max_deg}: follow-through against the driver's velocity, settles to rest; hands cannot be secondary",
+            "head_scale": "pose head_scale [sx, sy] (0.5-1.6): local head squash / stretch about the neck"},
         "animqa": "(0.5.1) storypipe animqa <run>: frame inspector, onion plan, motion/contact/staging diagnostics; JSON+MD evidence only (never artistic approval)",
         "construction_rules": "(0.5.1) optional rig construction + hand–prop metadata; absent → not_evaluated; no universal human proportions",
         "face_art_patch": "(0.5) manifest patch may re-point rigs.<rig>.angles.<view>.eyes / mouths (imported art only), e.g. one shared expression library for several rigs",
@@ -91,7 +108,7 @@ def capabilities(project=None, library=None) -> dict:
         "drawing_changes": "(0.4) pose 'parts' {part: variant} and rig 'cycles' (walk) swap part drawings (rig 'parts')",
         "multi_shot_lines": "(0.4) shot.cuts: further camera set-ups inside one line at measured word anchors (match cuts, inserts, reverse shots)",
         "body_motions": {k: v for k, v in __import__("storypipe.rigmotion", fromlist=["MOTIONS"]).MOTIONS.items()},
-        "pose_easing": ["linear", "overshoot"],
+        "pose_easing": __import__("storypipe.rigmotion", fromlist=["EASINGS"]).EASINGS,
         "captions": {"chunk_words": [1, 5], "explicit_word_ranges": True, "emphasis": ["normal", "punch"], "auto_chunker": True},
         "timebase": {"sample_rate": 48000, "animation_fps": 12, "delivery_fps": 24, "frames": "half-open integer ranges"},
         "voice_providers": {"kokoro": "builtin, local, free; languages en-us en-gb es fr hi it ja pt zh (no German)",
@@ -102,7 +119,7 @@ def capabilities(project=None, library=None) -> dict:
         "determinism": "same plan + project + library + voices + engine version + model hashes -> same frames/audio hashes (content-addressed caches)",
         "not_supported": ["limb poses on rigs without a skeleton (they get whole-body motion only)", "leg joints (sitting/walking use drawing swaps, not leg bones)",
                           "lip-sync for overlapping speakers", "music bus (only sfx)", "multiple lines per shot (use cuts for several set-ups per line)",
-                          "camera moves other than eased camera_zoom", "true 3D head turns (gaze = pupils/face shift)"],
+                          "camera moves other than eased camera_zoom", "true 3D head turns (gaze = pupils/face shift; head_view swaps drawings)"],
         "commands": COMMANDS,
     }
     if project is not None:

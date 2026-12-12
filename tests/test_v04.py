@@ -247,7 +247,7 @@ def test_contract_33_validates_new_fields(rig4):
     assert ep["schema_version"] == "3.3"
     caps = capabilities()
     assert {"prop", "look", "clip", "sfx"} <= set(caps["event_channels"]) and "walk" in caps["body_motions"]
-    assert caps["contract"]["episode_plan"]["schema_version"] == "3.5"  # 0.5.0: contract 3.5 (visual_review, action components)
+    assert caps["contract"]["episode_plan"]["schema_version"] == "3.6"  # 0.6: contract 3.6 (animation control); 3.3 plans stay valid
     assert "cuts" in load_schema("episode_plan")["properties"]["blocks"]["items"]["properties"]["shots"]["items"]["properties"]
 
 

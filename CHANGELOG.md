@@ -2,6 +2,42 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.6.0] - 2026-12-12
+
+Animation control and rig contract (master brief FR-006 to FR-013) on the `feat/animation-quality-foundation` draft line.
+Contract **3.6** (optional fields only). Plans without the new fields resolve and render exactly as in 0.5.1 (frame states
+compared frame by frame in tests; full 0.5.1 suite unchanged). No PyPI publish, no merge.
+
+### Added
+- `animation` block (plan; defaults from project `director.animation`): `exposure {body, face, camera}` (on ones / twos / n's,
+  cells restart at every camera set-up), `cut_policy` continue | snap, `key_swaps` blend_half | at_key, `channel_order`
+  list | start, `secondary`. Per-shot `exposure`.
+- Channel `hold` (body | face | camera | all): exact holds of a channel group for the event window.
+- Key-pose contract for clips: `kind`, per-key `tween` (0 = exact drawing change), `ease` (linear, overshoot, ease_in,
+  ease_out, ease_in_out), `via` (root arc), `moving_hold`; plan clip events may carry their own `keys`; clip `end: hold`.
+- Independent head / body views: `actors[].head_view`, channel `view` (`<view>`, `head:<view>`, `body:<view>`), rig
+  `view_combinations` and `skeleton.necks`; unlisted combinations and missing views fail at plan time.
+- Rig 2.0 joints: `skeleton.joints` with parents, per-view pivots, `rot/sx/sy/dx/dy` pose channels, nested parts transformed
+  once; pose `head_scale` (local head squash / stretch).
+- Secondary pass: joint `secondary {driver, gain, delay, decay, max_deg}`, follow-through from the driver's velocity, settles
+  to rest, never crosses a set-up start, primary pass unchanged; hands cannot be secondary.
+- camera_zoom `curve` and `persist`; validation warning for list-order shadowing of one channel (Benchmark F F02.a6 pattern).
+- 24 fps projects: `format.animation_fps: 24` on the same 48 kHz clock (2000 samples / frame); audio, captions and word
+  anchors unchanged (E2E test).
+
+### Fixed
+- Secret redaction no longer masks requirement pins such as `tokenizers==0.23.3` (handoff finding: `tokenizers=[REDACTED]`
+  in `environment.json`); `token=…`, `API_KEY: …` are still masked.
+- `contract capabilities` described the pre-consolidation hide → hold behaviour; it now states the 0.5.1 semantics.
+
+### Tests
+- `tests/test_v060.py` (26): exposure / cut restart / hold 10 frames / legacy equality, key landing / tween 0 / end hold /
+  swap at key / director key validation, arcs and easing, cut snap, hand landmark on an arc, head-view transplant (neck
+  registration, mirrored side, body unchanged), head lead + VIEW_COMBINATION / MISSING_VIEW, joint pivots and nested part
+  (no double transform), rigs without joints byte-identical, joint validation, secondary delay / settle / no cut leak /
+  compose, moving hold + head squash, zoom curve / snap / persist, contract 3.6 + resolution, list-order warning +
+  channel_order start, redaction, 24 fps E2E determinism, composition gate through `Production` with every 0.6 feature.
+
 ## [0.5.1] - 2026-12-12
 
 Patch on the `feat/animation-quality-foundation` branch (engine stabilization + animation diagnostics). Contract unchanged (3.5). No PyPI publish from this milestone. No OpenToonz / Three.js integration.

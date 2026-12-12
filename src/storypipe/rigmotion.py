@@ -39,7 +39,8 @@ MOTIONS = {
     "stretch": "stretch (narrower, taller) with ease in/out",
     "smear": "two-frame smear: strong stretch along the facing direction on the first frames, then settles",
 }
-EASINGS = ["linear", "overshoot"]
+EASINGS = ["linear", "overshoot", "ease_in", "ease_out", "ease_in_out"]
+KEY_KINDS = ["key", "start", "anticipation", "breakdown", "switch", "impact", "recovery", "hold", "end", "smear"]
 LIMB_RE = re.compile(r"^\s*M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)((?:\s*L\s*-?[\d.]+[ ,]+-?[\d.]+)+)\s*$")
 PT_RE = re.compile(r"L\s*(-?[\d.]+)[ ,]+(-?[\d.]+)")
 
@@ -148,9 +149,21 @@ def _lerp(a, b, w):
     return a + (b - a) * w
 
 
-def blend(a: dict, b: dict, w: float) -> dict:
-    """Interpolate two pose specs (numbers lerp; hands/front switch at w>=0.5)."""
-    if w == 1.0:
+JOINT_CHANNELS = {"rot": 0.0, "sx": 1.0, "sy": 1.0, "dx": 0.0, "dy": 0.0}
+
+
+def joint_values(v) -> dict:
+    """(0.6) pose joint value: degrees, or {rot, sx, sy, dx, dy} (missing channels at rest)."""
+    if isinstance(v, (int, float)):
+        return {**JOINT_CHANNELS, "rot": float(v)}
+    return {k: float((v or {}).get(k, d)) for k, d in JOINT_CHANNELS.items()}
+
+
+def blend(a: dict, b: dict, w: float, swap_at_key: bool = False, via=None) -> dict:
+    """Interpolate two pose specs (numbers lerp; hands/front/parts switch at w>=0.5).
+    (0.6) swap_at_key: drawings (hands, front order, part variants) switch on the first frame of the transition, never
+    on a half tween weight. via: [dx, dy] control offset of the root path (quadratic arc instead of a straight line)."""
+    if w == 1.0 and not via:
         return b
     if w <= 0.0:
         return a
@@ -158,7 +171,12 @@ def blend(a: dict, b: dict, w: float) -> dict:
     for k in ("torso", "head"):
         out[k] = _lerp(float(a.get(k, 0)), float(b.get(k, 0)), w)
     ra, rb = a.get("root", [0, 0]), b.get("root", [0, 0])
-    out["root"] = [_lerp(ra[0], rb[0], w), _lerp(ra[1], rb[1], w)]
+    if via:  # spatial path: quadratic Bezier through the midpoint offset; timing stays the caller's eased w
+        cx, cy = (ra[0] + rb[0]) / 2 + float(via[0]), (ra[1] + rb[1]) / 2 + float(via[1])
+        u = 1 - w
+        out["root"] = [u * u * ra[0] + 2 * u * w * cx + w * w * rb[0], u * u * ra[1] + 2 * u * w * cy + w * w * rb[1]]
+    else:
+        out["root"] = [_lerp(ra[0], rb[0], w), _lerp(ra[1], rb[1], w)]
     limbs = {}
     for lid in set(a.get("limbs", {})) | set(b.get("limbs", {})):
         la, lb = a.get("limbs", {}).get(lid, {}), b.get("limbs", {}).get(lid, {})
@@ -167,7 +185,16 @@ def blend(a: dict, b: dict, w: float) -> dict:
             if j in la or j in lb:
                 limbs[lid][j] = _lerp(float(la.get(j, 1.0)), float(lb.get(j, 1.0)), w)
     out["limbs"] = limbs
-    src = b if w >= 0.5 else a
+    ja, jb = a.get("joints") or {}, b.get("joints") or {}
+    if ja or jb:  # (0.6) rig 2.0 joints lerp channel-wise from rest
+        out["joints"] = {}
+        for n in sorted(set(ja) | set(jb)):
+            va, vb = joint_values(ja.get(n, 0)), joint_values(jb.get(n, 0))
+            out["joints"][n] = {k: _lerp(va[k], vb[k], w) for k in JOINT_CHANNELS}
+    if "head_scale" in a or "head_scale" in b:  # (0.6) local head squash / stretch about the neck
+        ha, hb = a.get("head_scale", [1, 1]), b.get("head_scale", [1, 1])
+        out["head_scale"] = [_lerp(float(ha[0]), float(hb[0]), w), _lerp(float(ha[1]), float(hb[1]), w)]
+    src = b if (w > 0 if swap_at_key else w >= 0.5) else a
     out["hands"], out["front"] = src.get("hands", {}), src.get("front", [])
     if src.get("parts"):
         out["parts"] = src["parts"]
@@ -268,6 +295,12 @@ def ease(u: float, kind: str = "linear") -> float:
         c1 = 1.70158
         c3 = c1 + 1
         return 1 + c3 * (u - 1) ** 3 + c1 * (u - 1) ** 2
+    if kind == "ease_in":  # (0.6) slow out of the previous key, fast into this one
+        return u * u
+    if kind == "ease_out":
+        return 1 - (1 - u) * (1 - u)
+    if kind == "ease_in_out":
+        return u * u * (3 - 2 * u)
     return u
 
 
@@ -341,6 +374,11 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     pid = lambda name: f"{prefix}_{al.get(name, name)}"
     parents = _parents(g)
     by_id = {e.get("id"): e for e in g.iter() if e.get("id")}
+    wrapped = {}
+
+    def wrap(el, m):
+        wrapped[el] = m
+        return _wrap(el, parents, m)
     hip = sk.get("hip", [150, 290])
     neck = sk.get("neck", [150, 170])
     gx, gy = rig.get("ground", [150, 434])
@@ -359,8 +397,12 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
             if art is not None:
                 swap_part(el, art)
                 swapped[part] = variant
+    neck = (sk.get("necks") or {}).get(angle, neck)
     upper = R(float(spec.get("torso", 0)) + mot["torso"], hip[0], hip[1])
     head = mul(upper, R(float(spec.get("head", 0)) + mot["head"], neck[0], neck[1]))
+    hs = spec.get("head_scale")
+    if hs and (hs[0] != 1 or hs[1] != 1):  # (0.6) local head squash / stretch about the neck (eyes and mouth ride along)
+        head = mul(head, S(float(hs[0]), float(hs[1]), neck[0], neck[1]))
     limbs = sk.get("limbs", {})
     hands_done = set()
     hand_m, wrists = {}, {}
@@ -371,7 +413,7 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         js = (spec.get("limbs") or {}).get(lid, {})
         res = _rewrite_limb(el, float(js.get("shoulder", 0)), float(js.get("elbow", 0)),
                             float(js.get("upper", 1.0)), float(js.get("reach", 1.0))) if js else None
-        _wrap(el, parents, upper)
+        wrap(el, upper)
         hid = ld.get("hand")
         hel = by_id.get(pid(hid)) if hid else None
         if hel is None:
@@ -404,14 +446,15 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
                         if d.get("id") == "over":
                             d.set("id", f"{prefix}_{hid}_over")
                     tgt.append(cc)
-        _wrap(hel, parents, hm)
+        wrap(hel, hm)
     for part in sk.get("upper_body", ["torso", "neck"]):
         el = by_id.get(pid(part))
         if el is not None and part not in limbs and part not in hands_done and part != sk.get("head", "head"):
-            _wrap(el, parents, upper)
+            wrap(el, upper)
     hel = by_id.get(pid(sk.get("head", "head")))
     if hel is not None:
-        _wrap(hel, parents, head)
+        wrap(hel, head)
+    joint_m = _apply_joints(sk, angle, spec, by_id, pid, parents, wrapped, {"root": I, "upper": upper, "head": head, **hand_m})
     for part in spec.get("front", []):
         el = by_id.get(pid(part))
         if el is None:
@@ -423,7 +466,77 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         if top is not None:
             top.remove(node)
             top.append(node)
-    return {"root": root, "head": head, "upper": upper, "hands": hand_m, "wrists": wrists, "swapped": swapped}
+    out = {"root": root, "head": head, "upper": upper, "hands": hand_m, "wrists": wrists, "swapped": swapped}
+    if joint_m:
+        out["joints"] = joint_m
+    return out
+
+
+def joint_order(joints: dict) -> list[str]:
+    """(0.6) parents before children; raises ValueError on a cycle."""
+    order, state = [], {}
+
+    def visit(n):
+        if state.get(n) == 2:
+            return
+        if state.get(n) == 1:
+            raise ValueError(f"joint cycle at {n}")
+        state[n] = 1
+        par = (joints.get(n) or {}).get("parent", "upper")
+        if par in joints:
+            visit(par)
+        state[n] = 2
+        order.append(n)
+    for n in sorted(joints):
+        visit(n)
+    return order
+
+
+def joint_pivot(jd: dict, angle: str):
+    pv = jd.get("pivot")
+    if isinstance(pv, dict):
+        pv = pv.get(angle)
+    return pv
+
+
+def _apply_joints(sk, angle, spec, by_id, pid, parents, wrapped, base_m) -> dict:
+    """(0.6) rig 2.0: named parts with pivots and a parent chain (root | upper | head | hand id | another joint).
+    M_joint = M_parent . T(dx, dy) . R(rot, pivot) . S(sx, sy, pivot). A part nested inside an already transformed part only gets
+    the relative matrix, so nothing is transformed twice. Joints without a pivot for this view follow their parent rigidly.
+    Returns {joint: (matrix, pivot)} in local art coordinates."""
+    joints = sk.get("joints") or {}
+    if not joints:
+        return {}
+    vals = spec.get("joints") or {}
+    out = {}
+    for name in joint_order(joints):
+        jd = joints[name]
+        par = jd.get("parent", "upper")
+        pm = out[par][0] if par in out else base_m.get(par, base_m["upper"])
+        pv = joint_pivot(jd, angle)
+        m = pm
+        if pv is not None:
+            v = joint_values(vals.get(name, 0))
+            m = mul(pm, mul(T(v["dx"], v["dy"]), mul(R(v["rot"], pv[0], pv[1]), S(v["sx"], v["sy"], pv[0], pv[1]))))
+        out[name] = (m, tuple(pv) if pv is not None else None)
+        el = by_id.get(pid(jd.get("part", name)))
+        if el is None:
+            continue
+        anc = I
+        if el in wrapped:
+            anc = wrapped[el]
+        else:
+            n = parents.get(el)
+            while n is not None:
+                if n in wrapped:
+                    anc = wrapped[n]
+                    break
+                n = parents.get(n)
+        rel = mul(inv(anc), m)
+        if not is_identity(rel):
+            _wrap(el, parents, rel)
+        wrapped[el] = m
+    return out
 
 
 def _wrist_of(el):
@@ -445,7 +558,8 @@ def facing_of(rig: dict, angle: str, W) -> int:
     return int(f)
 
 
-POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles"}
+POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale"}
+KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold"}
 
 
 def validate_rig(rig: dict) -> list[str]:
@@ -462,6 +576,40 @@ def validate_rig(rig: dict) -> list[str]:
                 errs.append(f"skeleton.{k} must be [x, y]")
         if not isinstance(sk.get("limbs", {}), dict):
             errs.append("skeleton.limbs must be an object")
+        joints = sk.get("joints") or {}
+        if not isinstance(joints, dict):
+            errs.append("skeleton.joints must be an object")
+            joints = {}
+        hand_ids = {ld.get("hand") for ld in (sk.get("limbs") or {}).values() if isinstance(ld, dict)}
+        for jn, jd in joints.items():
+            if not isinstance(jd, dict):
+                errs.append(f"joint {jn} must be an object")
+                continue
+            par = jd.get("parent", "upper")
+            if par not in joints and par not in ("root", "upper", "head") and par not in hand_ids:
+                errs.append(f"joint {jn}: parent {par} is not a joint, root, upper, head or a hand")
+            pv = jd.get("pivot")
+            for v in ([pv] if isinstance(pv, list) else list((pv or {}).values()) if isinstance(pv, dict) else [pv]):
+                if v is not None and not (isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v)):
+                    errs.append(f"joint {jn}: pivot must be [x, y] or {{view: [x, y]}}")
+            sec = jd.get("secondary")
+            if sec is not None:
+                if jd.get("part", jn) in hand_ids or jn in hand_ids:
+                    errs.append(f"joint {jn}: a hand cannot be a secondary joint (grips belong to the primary pass)")
+                if not isinstance(sec, dict) or sec.get("driver") not in ("torso", "head", "root_x", "root_y"):
+                    errs.append(f"joint {jn}: secondary.driver must be torso | head | root_x | root_y")
+                else:
+                    for k, lo, hi in (("gain", -20.0, 20.0), ("delay", 0, 24), ("decay", 0.5, 48), ("max_deg", 0, 90)):
+                        v = sec.get(k)
+                        if v is not None and (not isinstance(v, (int, float)) or not lo <= v <= hi):
+                            errs.append(f"joint {jn}: secondary.{k} must be a number in [{lo}, {hi}]")
+        try:
+            joint_order(joints)
+        except ValueError as e:
+            errs.append(str(e))
+        for ang, v in (sk.get("necks") or {}).items():
+            if not (isinstance(v, list) and len(v) == 2):
+                errs.append(f"skeleton.necks.{ang} must be [x, y]")
     if isinstance(poses, dict):
         limbs = set((sk or {}).get("limbs", {}))
         hands = set(rig.get("hands") or {})
@@ -489,6 +637,14 @@ def validate_rig(rig: dict) -> list[str]:
                 for k in ("torso", "head"):
                     if k in part and (not isinstance(part[k], (int, float)) or abs(part[k]) > 90):
                         errs.append(f"pose {name}: {k} must be degrees within +-90")
+                for jn, jv in (part.get("joints") or {}).items():
+                    if jn not in ((sk or {}).get("joints") or {}):
+                        errs.append(f"pose {name}: joint {jn} not in skeleton.joints")
+                    elif not isinstance(jv, (int, float)) and not (isinstance(jv, dict) and set(jv) <= set(JOINT_CHANNELS)):
+                        errs.append(f"pose {name}: joint {jn} must be degrees or {{{', '.join(JOINT_CHANNELS)}}}")
+                hs = part.get("head_scale")
+                if hs is not None and not (isinstance(hs, list) and len(hs) == 2 and all(isinstance(x, (int, float)) and 0.5 <= x <= 1.6 for x in hs)):
+                    errs.append(f"pose {name}: head_scale must be [sx, sy] factors in [0.5, 1.6]")
     elif not isinstance(poses, list):
         errs.append("poses must be a list or an object")
     # (0.4) wardrobe / drawing changes / clips / anchors
@@ -509,11 +665,9 @@ def validate_rig(rig: dict) -> list[str]:
         if not keys:
             errs.append(f"clip {name} has no keys")
             continue
-        for k in keys:
-            if k.get("pose") not in names:
-                errs.append(f"clip {name}: pose {k.get('pose')} not in rig poses")
-            if not isinstance(k.get("frames", 4), int) or k.get("frames", 4) < 1:
-                errs.append(f"clip {name}: frames must be a positive integer")
+        errs += [f"clip {name}: {e}" for e in validate_keys(keys, names)]
+        if (cl or {}).get("end") not in (None, "rest", "hold"):
+            errs.append(f"clip {name}: end must be rest or hold")
     parts = rig.get("parts") or {}
     for cname, cyc in (rig.get("cycles") or {}).items():
         for v in (cyc or {}).get("variants", []):
@@ -527,6 +681,35 @@ def validate_rig(rig: dict) -> list[str]:
     for an, spec in (rig.get("anchors") or {}).items():
         if not isinstance((spec or {}).get("at"), dict):
             errs.append(f"anchor {an} needs at{{angle: [x, y]}}")
+    return errs
+
+
+def validate_keys(keys: list, pose_names_: set) -> list[str]:
+    """(0.6) key-pose contract: {pose, frames, kind?, tween?, ease?, via?, moving_hold?}."""
+    errs = []
+    for i, k in enumerate(keys or []):
+        if not isinstance(k, dict):
+            errs.append(f"key {i} must be an object")
+            continue
+        for f in sorted(set(k) - KEY_FIELDS):
+            errs.append(f"key {i}: unknown field {f} (allowed: {', '.join(sorted(KEY_FIELDS))})")
+        if k.get("pose") not in pose_names_:
+            errs.append(f"pose {k.get('pose')} not in rig poses")
+        if not isinstance(k.get("frames", 4), int) or k.get("frames", 4) < 1:
+            errs.append("frames must be a positive integer")
+        if k.get("kind") is not None and k["kind"] not in KEY_KINDS:
+            errs.append(f"key {i}: kind must be one of {', '.join(KEY_KINDS)}")
+        if k.get("ease") is not None and k["ease"] not in EASINGS:
+            errs.append(f"key {i}: ease must be one of {', '.join(EASINGS)}")
+        t = k.get("tween")
+        if t is not None and (not isinstance(t, int) or t < 0 or t > k.get("frames", 4)):
+            errs.append(f"key {i}: tween must be an integer in [0, frames]")
+        v = k.get("via")
+        if v is not None and not (isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v)):
+            errs.append(f"key {i}: via must be [dx, dy]")
+        mh = k.get("moving_hold")
+        if mh is not None and (not isinstance(mh, dict) or set(mh) - {"torso", "head", "root"}):
+            errs.append(f"key {i}: moving_hold may set torso, head (degrees) and root [dx, dy]")
     return errs
 
 
@@ -621,7 +804,7 @@ def anchor_point(part_el: ET.Element, spec: dict):
     return (p[0] + off[0], p[1] + off[1])
 
 
-def apply_attachments(g: ET.Element, prefix: str, rig: dict, angle: str, art_loader) -> list[dict]:
+def apply_attachments(g: ET.Element, prefix: str, rig: dict, angle: str, art_loader, head_angle: str | None = None) -> list[dict]:
     """Place rig attachments on per-view anchors inside their parent part (so they inherit every head/body transform and
     the angle's mirror wrapper). Inline art listed in 'replaces' is removed. Returns placement records (for QA/tests)."""
     out = []
@@ -636,6 +819,10 @@ def apply_attachments(g: ET.Element, prefix: str, rig: dict, angle: str, art_loa
             if el is not None and parents.get(el) is not None:
                 parents[el].remove(el)
         vs = (att.get("views") or {}).get(angle)
+        if head_angle and head_angle != angle:  # (0.6) a head attachment follows the head view (earring side, z order)
+            hv = (att.get("views") or {}).get(head_angle)
+            if (hv or {}).get("parent", "head") == "head" and ((vs or {}).get("parent", "head") == "head"):
+                vs = hv
         if not vs or vs.get("hidden"):
             out.append({"attachment": name, "angle": angle, "hidden": True})
             continue

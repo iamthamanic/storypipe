@@ -235,6 +235,19 @@ class Library:
         from . import rigmotion
         for rig, r in self.manifest.get("rigs", {}).items():
             errors += [f"{rig}: {e}" for e in rigmotion.validate_rig(r)]
+            joints = ((r.get("skeleton") or {}).get("joints") or {}) if isinstance(r.get("skeleton"), dict) else {}
+            if joints:  # (0.6) a joint's part must exist in every view that gives it a pivot
+                for ang, av in r["angles"].items():
+                    ids = set(svg_ids(self.file(av["base"])))
+                    al = ((r["skeleton"].get("aliases") or {}).get(ang) or {})
+                    for jn, jd in joints.items():
+                        part = al.get(jd.get("part", jn), jd.get("part", jn))
+                        if rigmotion.joint_pivot(jd, ang) is not None and part not in ids:
+                            errors.append(f"{rig}/{ang}: joint {jn} part {part} missing in base art")
+            for body_v, heads in (r.get("view_combinations") or {}).items():  # (0.6) independent head / body views
+                for hv in [body_v] + list(heads or []):
+                    if hv not in r["angles"]:
+                        errors.append(f"{rig}: view_combinations uses unknown view {hv}")
             if r.get("attachments"):
                 roots = {ang: read_svg(self.file(av["base"])) for ang, av in r["angles"].items()}
                 errors += [f"{rig}: {e}" for e in rigmotion.validate_attachments(r, roots)]
