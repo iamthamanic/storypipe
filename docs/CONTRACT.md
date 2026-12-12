@@ -11,7 +11,7 @@ Machine-readable sources:
 
 ## Versioning
 Every document carries `schema_version` as MAJOR.MINOR. The engine rejects majors it does not know. A minor version only
-adds optional fields. episode_plan is major **3** (current minor **3.6**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
+adds optional fields. episode_plan is major **3** (current minor **3.7**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
 project, voices (legacy), substitutions, library_manifest, **voice** and **character** are major **1**.
 
 ## Three stages
@@ -172,6 +172,32 @@ KEY = { "pose", "frames"?: 4, "kind"?: key|start|anticipation|breakdown|switch|i
   decay (frames), max_deg}` rotates against the delayed, decaying velocity of its driver and settles to rest when the driver
   stops. The primary pass is unchanged (tested equal with and without), history never crosses a set-up start, hands cannot be
   secondary joints. `actors[].secondary: false` turns it off per actor.
+
+## Contract 3.7 additions (0.7.0; optional, backwards compatible)
+
+- **Grips (library manifest):** `props.<id>.views.<view>.grips {name: {at: [x, y] (prop art px), type?, hand_shapes?: [..],
+  sides?: [left_hand|right_hand|...], rot_range?: [min, max] (deg), over?}}`. `hold:<actor>:<anchor>:<grip>` and
+  `blocks[].props[].held_by.grip` put that point on the anchor (unknown grip: `PROP_GRIP` at plan time). Without a grip name
+  the layout grip / prop pivot is used (legacy).
+- **Channel `contact`:** value `<anchor>@<target>`, anchor = a landmark of the event's actor (hand id, rig anchor, `hip`,
+  `neck`, `ground`, `joint:<name>`, walk-cycle foot), target = `prop:<id>` (its grip point), `bg:<point>` (library
+  `backgrounds.<id>.contacts.<view>.<point>` in world px, resolved at plan time), `ground` (the actor's ground line) or
+  `<actor id>:<landmark>`; `tolerance_px` (world px, default 12), `kind` (grab|carry|place|release|tap|scroll|table|hip|seat|
+  foot|touch). The engine does not move limbs to reach a contact (no solver); animqa measures the declared phase per frame
+  (pass / fail / partial / not_evaluated).
+- **Walk (rig data):** `cycles.walk {part, variants, phase_frames (default 3), travel: stepped, stride_px, feet {variant:
+  {foot: [x, y]}}, plant {variant: foot}}`. `stepped` advances one stride per drawing phase, the arrival is the last walking
+  frame (no extra step); legacy continuous travel stays the default.
+- **frame_meta 1.1** (`review/frame_meta.json`, QA artifact): `coordinates` (the spec), `landmarks` (world px: hands
+  `[x, y, rot]`, rig anchors, hip, neck, ground, `joint:<n>`, walk feet, `prop:<id>` grip points), `landmarks_screen` (through
+  the frame camera incl. tilt / warp, output px), `prop_states`, `props` (screen boxes), `hand_shapes`, `planted`. Landmarks
+  come from the pose matrices of the render's own compose (no second compose).
+- **animqa (0.7):** `--shot`, `--frames a:b`, `--event <shot>#<i>` select frames; set-ups (shot start, cuts) are never mixed.
+  Outputs: 3-frame onions + diffs (missing files listed), `--flip` PNG sequence + loop GIF per set-up (no loop when a frame is
+  missing), `--register <landmark> [--register2 <landmark>]` off-peg overlays after registration, segmented spacing (holds,
+  camera-only moves), grips, contacts, foot slide, prop over face, laterality (rig `construction.sides {landmark: left|right}`,
+  front/back views only), `--sbs <run>` side-by-side sheets paired by word-anchored time (unequal lengths documented, never
+  stretched). Every check reports its basis; missing data is `not_evaluated`, partial checks are never aggregated to pass.
 
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,

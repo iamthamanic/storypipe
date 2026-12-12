@@ -12,7 +12,9 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | 0.5.1 consolidation (engine + tests) | `57da32e` | 137 passed | composition / review / ECC (prior agent, `.qa/runs/`) | done |
 | 0.5.1 docs | `d071aa3` | — | — | done |
 | 0.5.1 Tier 2 on the immutable handoff package | `8b61f7b` | — | real EP001 r4 + Benchmark F model-free rerender | VERIFIED_PRODUCTION (with documented caveats) |
-| 0.6.0 animation control + rig contract | this commit (see `git log`) | 163 passed | pytest, wheel+sdist, twine check, src lint delta 0, composition gate test | VERIFIED_FIXTURE |
+| 0.6.0 animation control + rig contract | `f2ae114` | 163 passed | pytest, wheel+sdist, twine check, src lint delta 0, composition gate test; real-data legacy: 0.6 SVG = 0.5.1 SVG (EP001 512/512, F 204/204) | VERIFIED_FIXTURE |
+| 0.7 engine | `7b12162` | 173 passed | pytest | — |
+| 0.7.0 docs / version | this commit (see `git log`) | 173 passed | pytest, build, twine check; real EP001 animqa + SBS | VERIFIED_FIXTURE + real-data QA run |
 
 ## FR status
 
@@ -31,7 +33,15 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | FR-011 secondary | 0.6 | VERIFIED_FIXTURE | secondary tests |
 | FR-012 expressive | 0.6 | VERIFIED_FIXTURE (art BLOCKED_EXTERNAL) | key kinds, moving hold, head squash; impact / smear drawings = series art |
 | FR-013 camera | 0.6 | VERIFIED_FIXTURE | zoom curve / snap / persist; 21-cut reference not re-run (no new camera feature needs it) |
-| FR-014–FR-022 | 0.7 | NOT_STARTED | — |
+| FR-014 grips | 0.7 | VERIFIED_FIXTURE (series grip rules BLOCKED_EXTERNAL) | `test_v070.py` grip tests; real EP001: 4 hold phases, not_evaluated (no rules) |
+| FR-015 contacts | 0.7 | VERIFIED_FIXTURE; measurement only, no solver | contact test |
+| FR-016 walk / sit | 0.7 | VERIFIED_FIXTURE (walk); sit = pose + contact (no transition clip); art BLOCKED_EXTERNAL | walk tests |
+| FR-017 landmarks | 0.7 | VERIFIED_FIXTURE + real run (frame_meta 1.1 on EP001) | landmark test |
+| FR-018 inspector / onion | 0.7 | VERIFIED_FIXTURE + real run | selection/onion/flip tests; EP001 B09 |
+| FR-019 off-peg / spacing | 0.7 | VERIFIED_FIXTURE + real run | registration test |
+| FR-020 contact / staging QA | 0.7 | VERIFIED_FIXTURE | prop-over-face / foot slide / crops |
+| FR-021 construction / canon | 0.7 | VERIFIED_FIXTURE (series side rules BLOCKED_EXTERNAL) | laterality test; existing construction checks |
+| FR-022 side-by-side | 0.7 | VERIFIED_PRODUCTION (EP001 package vs 0.7 run) | SBS test + EP001 sheets |
 | FR-023–FR-032 | 0.8 | NOT_STARTED | — |
 | FR-033 handoff | final | NOT_STARTED | — |
 

@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.7.0] - 2026-12-12
+
+Contacts, interactions and the completed animation quality suite (master brief FR-014 to FR-022). Contract **3.7**
+(optional). Plans without the new fields compose byte-identical SVGs to 0.6.0 / 0.5.1 (checked on the real EP001 r4 and
+Benchmark F plans: 512/512 and 204/204 frames).
+
+### Added
+- Named prop grips with rules (hand shapes, sides, rotation range), `hold:<actor>:<anchor>:<grip>`, `held_by.grip`.
+- Channel `contact` (declared contact phases measured per frame; background contact points in the library).
+- Stepped, stride-locked walk cycles with planted-foot landmarks (`cycles.walk.travel/stride_px/feet/plant`).
+- `review/frame_meta.json` 1.1: world and screen landmarks, prop states, hand shapes, planted foot, coordinate spec.
+- animqa: frame / shot / event selection, 3-frame onions that never cross a cut, flipbook loops, landmark-registered off-peg,
+  segmented spacing, per-frame grip checks, contact distances, foot slide, prop over face, laterality, side-by-side sheets of
+  two runs aligned on word anchors; CLI options `--shot --frames --event --flip --register --register2 --sbs --limit`.
+
+### Fixed
+- animqa looked for the project cache one directory too high (`<project>/runs/cache`), so production runs in the standard
+  layout resolved no frame PNGs from the project cache; it now also uses the cache recorded in the run's trace.
+- A finished stepped walk does not add a step after its last frame.
+
+### Real-data evidence
+- EP001 r4 frozen parent re-rendered model-free with 0.7 (`001/R20261212T012511Z-816928`) and compared with animqa
+  `--sbs` against the package run: B09 differs only in the finger over-layer frames, B11 identical, B02 = text raster drift.
+  Grips / laterality `not_evaluated` (no grip rules or side rules in the series data yet).
+
 ## [0.6.0] - 2026-12-12
 
 Animation control and rig contract (master brief FR-006 to FR-013) on the `feat/animation-quality-foundation` draft line.
