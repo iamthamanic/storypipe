@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 
 import math
 
+from . import raster
 from . import rigmotion as rm
 from .errors import StoryPipeError
 from .svgsafe import append_parts, read_svg, tag
@@ -258,6 +259,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                 posed_out: dict | None = None, layers_out: dict | None = None, props_out: dict | None = None) -> bytes:
     fm = project.fmt
     W, H = fm["width"], fm["height"]
+    shot = {**shot, "_frame": int(state.get("frame", 0))}  # (0.8) raster sequences pick their image by frame
     root = ET.Element(tag("svg"), {"viewBox": f"0 0 {W} {H}", "width": str(W), "height": str(H)})
     ET.SubElement(root, tag("rect"), {"width": str(W), "height": str(H), "fill": "#000"})
 
@@ -266,7 +268,10 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
         if used is not None:
             used.add(aid)
         g = ET.SubElement(parent, tag("g"), {"transform": transform} if transform else {})
-        append_parts(g, p, prefix)
+        if e.get("raster"):  # (0.8) typed raster layer / prop: engine-made <image> of the verified PNG (sequence frame)
+            g.append(raster.image_element(library, e, int(state.get("frame", 0)), prefix))
+        else:
+            append_parts(g, p, prefix)
         return g
 
     outer = root
@@ -722,10 +727,14 @@ def prop_place(p: dict, ps: dict, shot, project, library, posed, by_id, layout_m
 GRIP_RULES = ("type", "hand_shapes", "sides", "rot_range", "over")
 
 
-def grip_point(p: dict, ps: dict, e: dict):
+def grip_point(p: dict, ps: dict, e: dict, frame: int = 0):
     """(0.7) the prop-art point that sits on the holder's anchor: a named grip of the prop view (hold:<a>:<anchor>:<grip>),
-    else the layout grip, else the prop pivot."""
+    else the layout grip, else the prop pivot. (0.8) a raster sequence may carry the grip per image (frame_grips)."""
     g = (ps or {}).get("grip")
+    if g and e.get("raster"):
+        at = (raster.frame_for(e, frame).get("grips") or {}).get(g)
+        if at is not None:
+            return at
     if g:
         spec = (e.get("grips") or {}).get(g)
         if not spec:
@@ -736,7 +745,7 @@ def grip_point(p: dict, ps: dict, e: dict):
 
 def draw_prop(parent, p, ps, shot, project, library, used, posed, by_id, prefix, layout_m, rec: dict | None = None):
     e = library.get(p["asset_id"])
-    grip = grip_point(p, ps, e)
+    grip = grip_point(p, ps, e, int((shot or {}).get("_frame", 0)))
     x, y, sc, rot = prop_place(p, ps, shot, project, library, posed, by_id, layout_m)
     if rec is not None:  # (0.7) landmarks: where the grip point really is in this frame (world px), no second compose
         vb = e["viewBox"]
@@ -753,10 +762,13 @@ def draw_prop(parent, p, ps, shot, project, library, used, posed, by_id, prefix,
             rec[p.get("prop_id") or p["requested"]]["grip_rules"] = rules
     g = ET.SubElement(parent, tag("g"), {"id": f"{prefix}_prop", "data-state": ps.get("mode", "layout"),
                                           "transform": f"translate({x:.2f} {y:.2f}) rotate({rot:.2f}) scale({sc:.4f}) translate({-grip[0]:.2f} {-grip[1]:.2f})"})
-    _, pth = library.resolve(p["asset_id"])
+    e2, pth = library.resolve(p["asset_id"])
     if used is not None:
         used.add(p["asset_id"])
-    append_parts(g, pth, prefix)
+    if e2.get("raster"):
+        g.append(raster.image_element(library, e2, int((shot or {}).get("_frame", 0)), prefix))
+    else:
+        append_parts(g, pth, prefix)
     return g
 
 
