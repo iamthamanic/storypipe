@@ -10,6 +10,7 @@ provenance. 'until' stops after a stage (used by plan/voice/align/compile/previe
 """
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import shutil
@@ -74,6 +75,8 @@ def new_run_id() -> str:
     return "R" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
 
 
+VISIBILITY_VERSION = "vis-0.8"  # bump when the visibility / on-target method changes (invalidates the QA cache)
+
 FRAME_META_COORDS = {
     "landmarks": "world px of the project design space (format width x height, y down) before camera; hands carry [x, y, rot_deg]",
     "landmarks_screen": "landmarks through the frame camera (zoom/translate, tilt, low/high warp), in output px of this run",
@@ -91,7 +94,7 @@ def _frame_png(cache: Path, key: str) -> Path:
 class Production:
     def __init__(self, project_root, episode: Path, local_only=True, preview=False, argv=None, lang: str | None = None,
                  allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None,
-                 seed_parent: Path | None = None, skip_stages: tuple | list | None = None):
+                 seed_parent: Path | None = None, skip_stages: tuple | list | None = None, review_profile: str = "final"):
         self.project = Project.load(project_root, snapshot=snapshot)
         self.ep_path = Path(episode).resolve()
         self.library = Library(self.project.path("library"), self.project)
@@ -124,6 +127,9 @@ class Production:
         self.scale = self.W / fm["width"]
         self.state: dict = {}
         self.skipped_checks: list[dict] = []
+        if review_profile not in ("final", "draft"):
+            raise StoryPipeError("BAD_PROFILE", f"review profile must be final or draft, got {review_profile!r}")
+        self.review_profile = review_profile  # (0.8) draft: skip the slow QA (visibility counterfactual, Whisper); never final
 
     # ---------------------------------------------------------------- helpers
     def out(self, rel) -> Path:
@@ -393,11 +399,20 @@ class Production:
             end = min(nxt + [tshots[c["shot_id"]]["end_frame"]])
             jobs.append((c["shot_id"], CUT_INDEX_BASE + c["index"], {"start_frame": c["start_frame"], "end_frame": end, "channel": "cut",
                                                                      "value": c["camera"]}))
+        qcache = self.cache / "qa" / "visibility"
+        qstat = {"hits": 0, "misses": 0, "corrupt": 0}
+        import cairosvg as _cs
+        from importlib import metadata as _md
+
+        def svg_sha(sh_, st_):
+            es, cam = frame_camera(sh_, st_, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
+            return sha_bytes(compose_svg(es, st_, cam, self.project, self.library, None))
         for sid, idx, e in jobs:
             sh = shots[sid]
             a, b = e["start_frame"], max(e["start_frame"] + 1, e["end_frame"])
             frames = sorted({a, (a + b - 1) // 2, max(a, b - 2)})
             best = {"visible": False, "changed_ratio": 0.0, "frame": None}
+            samples = []
             for f in frames:
                 st = frame_state(tl, plan, f)
                 if st.get("black"):
@@ -412,6 +427,26 @@ class Production:
                     tl0 = tl
                     sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
                 st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
+                samples.append((f, st, sh0, st0))
+            # (0.8) QA cache: the result is a pure function of the SVGs it rasterises (actual + counterfactual per sample frame),
+            # the method version, thresholds and renderer; composing is cheap, rasterising is the cost
+            qkey = sha_json({"v": VISIBILITY_VERSION, "thr": [threshold, actor_threshold, ON_TARGET_MIN], "cairosvg": _md.version("cairosvg"),
+                             "channel": e["channel"], "target": actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None,
+                             "samples": [[f, svg_sha(sh, st), svg_sha(sh0, st0)] for f, st, sh0, st0 in samples]})
+            qf = qcache / qkey[:2] / f"{qkey}.json"
+            if qf.is_file():
+                try:
+                    cached = json.loads(qf.read_text())
+                    if cached.get("key") != qkey:
+                        raise ValueError("key mismatch")
+                    out[(sid, idx)] = cached["result"]
+                    qstat["hits"] += 1
+                    continue
+                except (ValueError, KeyError, OSError) as ex:
+                    qstat["corrupt"] += 1
+                    self.tr.emit(kind="warning", code="QA_CACHE_CORRUPT", message=f"{qf.name}: {ex}; recomputed")
+            qstat["misses"] += 1
+            for f, st, sh0, st0 in samples:
                 img1 = raster(sh, st)
                 f1 = dict(last)
                 d = np.abs(img1 - raster(sh0, st0))
@@ -440,6 +475,12 @@ class Production:
             best["channel"] = e["channel"]
             best["value"] = e.get("value")
             out[(sid, idx)] = best
+            qf.parent.mkdir(parents=True, exist_ok=True)
+            tmp = qf.with_suffix(f".tmp{os.getpid()}")
+            tmp.write_text(json.dumps({"key": qkey, "result": best}))
+            tmp.replace(qf)  # atomic: a reader never sees a half-written entry
+        self.tr.emit(kind="metric", code="QA_VISIBILITY_CACHE", **qstat)
+        self.state["qa_visibility_cache"] = qstat
         self.tr.emit(kind="metric", code="COVERAGE_FIGURE_MASKS", rasters=mask_cost["rasters"],
                      seconds=round(mask_cost["seconds"], 3), fallbacks=mask_cost["fallbacks"])
         self.state["coverage_mask_cost"] = {**mask_cost, "seconds": round(mask_cost["seconds"], 3)}
@@ -632,14 +673,17 @@ class Production:
                 jobs, meta = self._jobs(fr)
                 uniq = {j[0]: j for j in jobs.values()}
                 before = {p: sha_file(Path(p)) for p in uniq if forced and Path(p).is_file()}
-                n = render_frames(list(uniq.values()), force=forced)
+                diverged = []
+                n = render_frames(list(uniq.values()), force=forced, diverged=diverged)
                 if forced:
-                    same = sum(1 for p, h in before.items() if sha_file(Path(p)) == h)
+                    same = len(before) - len(diverged)  # (0.8) a differing re-render never overwrites the cached reference
                     r["reason"], r["status"] = "forced", "ok"
                     r["result"] = {"frames": len(fr), "unique_images": len(uniq), "rendered": n, "reused": 0,
                                    "identical_to_cached": same, "previously_cached": len(before), "camera": self.state["cams"].get(s["shot_id"])}
-                    if before and same != len(before):
-                        r["warnings"] = [f"forced re-render differs from cache for {len(before) - same} image(s) (non-deterministic renderer?)"]
+                    if diverged:
+                        r["result"]["diverged"] = [d["diverged"] for d in diverged][:20]
+                        r["warnings"] = [f"forced re-render differs from cache for {len(diverged)} image(s) (non-deterministic renderer?); "
+                                         "the cached reference is kept, the new bytes are under cache/frames_diverged/"]
                 else:
                     r["reason"] = "cache_hit" if n == 0 else "cache_miss"
                     r["status"] = "cached" if n == 0 else "ok"
@@ -831,7 +875,12 @@ class Production:
         with self.tr.step("review", "action_coverage_visible", "counterfactual render per event (with vs without)") as r:
             from .coverage import apply_visibility, planned_coverage
             ac = self.state.get("action_coverage") or planned_coverage(self.state["episode"], plan)
-            vis = self._event_visibility()
+            if self.review_profile == "draft":  # (0.8) draft: no counterfactual renders; every visibility stage not_evaluated
+                vis = {}
+                r["reason"] = "not_evaluated"
+                self.skipped_checks.append({"stage": "review", "reason": "draft_profile", "skipped": ["visibility_counterfactual"]})
+            else:
+                vis = self._event_visibility()
             ac = apply_visibility(ac, vis, self.state["episode"].get("visual_review"))
             ac["event_visibility"] = [{"shot_id": k[0], "index": k[1], **v} for k, v in sorted(vis.items())]
             ac["on_target_check"] = {"method": "figure_alpha", **(self.state.get("coverage_mask_cost") or {})}
@@ -842,24 +891,29 @@ class Production:
                            "events_not_visible": sum(not v["visible"] for v in vis.values())}
             r["warnings"] = ac["blocking"]
             self.state["action_coverage"] = ac
-        checks.append({"id": "action_coverage", "status": ac["status"], "blocking": ac["blocking"][:20], "counts": ac["counts"],
-                       "uncovered_direction_blocks": [u["block"] for u in ac["uncovered_direction_text"]]})
-        checks.append({"id": "events_have_visible_effect", "status": "pass" if all(v["visible"] for v in vis.values()) else "fail",
+        draft = self.review_profile == "draft"
+        checks.append({"id": "action_coverage", "status": "not_evaluated" if draft else ac["status"], "blocking": ac["blocking"][:20],
+                       "counts": ac["counts"], "uncovered_direction_blocks": [u["block"] for u in ac["uncovered_direction_text"]],
+                       **({"reason": "draft profile: visibility not checked"} if draft else {})})
+        checks.append({"id": "events_have_visible_effect", "status": "not_evaluated" if draft else ("pass" if all(v["visible"] for v in vis.values()) else "fail"),
                        "not_visible": [f"{k[0]}#{k[1]}" for k, v in vis.items() if not v["visible"]][:20], "checked": len(vis)})
+        if draft:
+            checks.append({"id": "review_profile", "status": "not_evaluated", "profile": "draft",
+                           "note": "draft run: slow QA skipped, never a final candidate; produce again without --draft"})
         wmodel = self.project.data["tools"].get("whisper_model", "small")
         lang = self.state["episode"].get("language") or "en"
-        speech_skipped = any("speech_model" in (s.get("skipped") or []) for s in self.skipped_checks)
+        speech_skipped = any("speech_model" in (s.get("skipped") or []) for s in self.skipped_checks) or self.review_profile == "draft"
         with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang, "decoding": dict(WHISPER_DECODING), "cpu_threads": WHISPER_THREADS, "compute_type": WHISPER_COMPUTE_TYPE,
                           "mode": "not_evaluated (model-free seed)" if speech_skipped else "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
             if speech_skipped:
                 # Model-free render regression: do not load Whisper; mark speech checks explicitly.
                 tc = {"status": "not_evaluated", "wer": None, "heard": None, "diffs": [],
-                      "reason": "speech_check_skipped_model_free_seed",
-                      "note": "Whisper not run; parent voice/align artifacts were seeded"}
+                      "reason": "speech_check_skipped_draft_profile" if self.review_profile == "draft" else "speech_check_skipped_model_free_seed",
+                      "note": "Whisper not run (draft profile)" if self.review_profile == "draft" else "Whisper not run; parent voice/align artifacts were seeded"}
                 r["reason"] = "not_evaluated"
                 r["status"] = "cached"
                 r["result"] = {"status": "not_evaluated", "wer": None, "reason": tc["reason"]}
-                self.skipped_checks.append({"stage": "review", "reason": "model_free_seed",
+                self.skipped_checks.append({"stage": "review", "reason": "draft_profile" if self.review_profile == "draft" else "model_free_seed",
                                             "skipped": ["whisper_transcript", "speech_model"]})
             else:
                 import tempfile

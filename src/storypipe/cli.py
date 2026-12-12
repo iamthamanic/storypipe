@@ -127,7 +127,8 @@ def _production(args, until=None, preview=False):
     from .produce import Production
     allow = getattr(args, "allow_remote", False)
     pr = Production(getattr(args, "project", "."), Path(args.episode), local_only=not allow, preview=preview,
-                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow)
+                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow,
+                    review_profile="draft" if getattr(args, "draft", False) else "final")
     res = pr.run(until=until)
     return emit(args, res, lambda r: "\n".join(f"{k}: {v}" for k, v in r.items() if v is not None))
 
@@ -529,6 +530,7 @@ def build_parser():
         s.add_argument("episode")
         s.add_argument("--local-only", action="store_true", default=True, help="block remote/paid providers (default and enforced)")
         s.add_argument("--preview", action="store_true", help="half-resolution render")
+        s.add_argument("--draft", action="store_true", help="(0.8) draft review profile: skip the visibility counterfactual and Whisper (not_evaluated, never final)")
         s.add_argument("--lang", help="produce this language from the plan's localization layer (default: base language)")
         s.add_argument("--allow-remote", action="store_true", help="explicitly allow remote/paid providers (also needs project voice_policy.allow_remote)")
         s.set_defaults(fn=cmd_validate if name == "validate" else cmd_stage(until))

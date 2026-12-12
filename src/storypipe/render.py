@@ -126,11 +126,29 @@ def draw_plate(img, plate: dict | None):
     return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
 
 
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def cached_ok(p) -> bool:
+    """(0.8) a cache entry is reused only if it is a complete PNG (signature + IEND); a truncated or corrupt file is a miss."""
+    p = Path(p)
+    try:
+        if p.stat().st_size < 57:
+            return False
+        with open(p, "rb") as fh:
+            if fh.read(8) != PNG_SIG:
+                return False
+            fh.seek(-12, 2)
+            return fh.read(12)[4:8] == b"IEND"
+    except OSError:
+        return False
+
+
 def _render_job(job):
     out, svg, cap, width, height = job[:5]
     post = job[5] if len(job) > 5 else None
     force = len(job) > 6 and job[6]
-    if Path(out).is_file() and not force:
+    if cached_ok(out) and not force:
         return out
     import cairosvg
     from PIL import Image, ImageDraw
@@ -146,20 +164,29 @@ def _render_job(job):
         for op in cap["ops"]:
             d.text(op["xy"], op["text"], font=f, fill=op["fill"], stroke_width=cap["stroke"], stroke_fill=cap["stroke_fill"])
     Path(out).parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(str(out) + ".tmp.png")
+    import os
+    tmp = Path(f"{out}.tmp{os.getpid()}.png")  # unique per worker process: parallel produces never share a temp file
     img.save(tmp, compress_level=3)
+    if force and cached_ok(out) and sha_file(tmp) != sha_file(Path(out)):
+        # (0.8) same key, different bytes: keep the cached reference (older runs point at it), park the new bytes
+        dv = Path(out).parent.parent.parent / "frames_diverged" / f"{Path(out).stem}-{sha_file(tmp)[:12]}.png"
+        dv.parent.mkdir(parents=True, exist_ok=True)
+        tmp.replace(dv)
+        return {"frame": str(out), "diverged": str(dv)}
     tmp.replace(out)
     return out
 
 
-def render_frames(jobs: list, workers: int = 0, force: bool = False) -> int:
-    """Render missing frames (content-addressed). force=True re-renders every job (same key -> same bytes expected)."""
-    todo = [tuple(j[:5]) + ((j[5] if len(j) > 5 else None), True) for j in jobs] if force else [j for j in jobs if not Path(j[0]).is_file()]
+def render_frames(jobs: list, workers: int = 0, force: bool = False, diverged: list | None = None) -> int:
+    """Render missing frames (content-addressed). force=True re-renders every job (same key -> same bytes expected); a
+    differing result is reported in `diverged` and never replaces the cached file. Corrupt cache files are re-rendered."""
+    todo = [tuple(j[:5]) + ((j[5] if len(j) > 5 else None), True) for j in jobs] if force else [j for j in jobs if not cached_ok(j[0])]
     if todo:
         ctx = mp.get_context("fork")
         with ctx.Pool(workers or max(1, min(8, mp.cpu_count()))) as pool:
-            for _ in pool.imap_unordered(_render_job, todo, chunksize=2):
-                pass
+            for r in pool.imap_unordered(_render_job, todo, chunksize=2):
+                if isinstance(r, dict) and diverged is not None:
+                    diverged.append(r)
     return len(todo)
 
 
