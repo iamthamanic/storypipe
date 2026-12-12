@@ -37,6 +37,52 @@ HUMAN_STAGES = ("recognizable", "staged_correctly", "artistic_review", "final_ap
 ON_TARGET_MIN = 0.5
 
 
+def exclusive_on_target_share(d, boxes: dict, target: str, frame_w: int, frame_h: int, margin: float = 0.15):
+    """Share of changed pixels exclusively assigned to ``target``'s on-screen box (+margin).
+
+    Production path for correct_target (0.5 / 0.5.1). Changed pixels that fall in overlapping actor
+    boxes are contested and do not count toward a PASS. A change dominated by another actor yields a
+    share below ``ON_TARGET_MIN``. Returns None when there is no change or no target box.
+    ``d`` is an absolute-diff raster (int16); ``boxes`` maps instance_id -> [x0,y0,x1,y1] in frame space.
+    """
+    import numpy as np
+
+    box = boxes.get(target)
+    ch = d > 12
+    n = int(ch.sum())
+    if not box or n == 0:
+        return None
+    h, w = ch.shape
+    kx, ky = w / frame_w, h / frame_h
+
+    def _box_mask(b):
+        m = np.zeros((h, w), dtype=bool)
+        if not b:
+            return m
+        bw, bh = b[2] - b[0], b[3] - b[1]
+        x0, x1 = int(max(0, (b[0] - margin * bw) * kx)), int(min(w, (b[2] + margin * bw) * kx + 1))
+        y0, y1 = int(max(0, (b[1] - margin * bh) * ky)), int(min(h, (b[3] + margin * bh) * ky + 1))
+        m[y0:y1, x0:x1] = True
+        return m
+
+    masks = {iid: _box_mask(b) for iid, b in boxes.items()}
+    tgt_m = masks.get(target)
+    if tgt_m is None:
+        return None
+    others = [m for iid, m in masks.items() if iid != target]
+    overlap = np.zeros_like(ch) if not others else np.logical_or.reduce(others)
+    exclusive = ch & tgt_m & ~overlap
+    contested = ch & tgt_m & overlap
+    exclusive_n = int(exclusive.sum())
+    if exclusive_n == 0:
+        return min(float(contested.sum()) / n, ON_TARGET_MIN - 1e-6) if contested.any() else 0.0
+    other_ex = max((int((ch & m & ~tgt_m).sum()) for iid, m in masks.items() if iid != target), default=0)
+    share = exclusive_n / n
+    if other_ex > exclusive_n:
+        return min(share, ON_TARGET_MIN - 1e-6)
+    return share
+
+
 def planned_coverage(ep: dict, plan: dict) -> dict:
     shots = {s["shot_id"]: s for s in plan["shots"]}
     by_action = {}

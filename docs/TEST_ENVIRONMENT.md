@@ -13,7 +13,7 @@ Three test tiers. Do **not** claim a lower tier as full E2E with real speech mod
 | Qwen3-TTS / Kokoro models | **Not installed** (not required for Tier 1) |
 | faster-whisper weights | **Not installed** (tests stub aligner via `no_ml`) |
 | Rhubarb binary | **Not found** on PATH |
-| Result | `pytest` → **123 passed** (2026-12-12) — Tier 1 only |
+| Result | `pytest` Tier 1 (see AQF report / PR for count) |
 
 ## Tier 2 — Render / integration with EP001 r4 production data
 
@@ -39,7 +39,7 @@ Goal: re-render / compare using existing voice WAVs + alignment / timeline witho
 | `rerender --stage voice` / full `produce` | Yes | Tier 3 |
 | `replay` | Re-executes pipeline (may hit voice/align unless caches identical) | Only with cold-cache policy understood |
 
-**Model-free seed (0.5.1):** when `rerender` forces only post-compile stages and the parent run contains `utterances.json`, `alignment.json`, and `timeline.json`, Production hydrates voice/align/compile from the parent and records `skipped_checks` for speech ML. Review speech/transcript checks are not claimed as E2E without models.
+**Model-free seed (0.5.1):** when `rerender` forces only post-compile stages and the parent run contains `utterances.json`, `alignment.json`, and `timeline.json`, Production hydrates voice/align/compile from the parent, expands shortened voice refs from the registry for provenance, verifies WAV hashes (fail closed), and sets review transcript status to `not_evaluated` (Whisper is not invoked). Tier-1 fixture E2E covers produce → `rerender --stage render`. With `--current-inputs`, parent timeline is reused only when input hashes still match; otherwise compile re-runs. EP001 r4 package E2E remains Tier-2 blocked.
 
 **Exact Tier-2 blocker here:** no complete EP001 r4 run directory is present (shallow series clone has `inputs_r4` WAVs + plan but no `runs/<id>/` with timeline/alignment/utterances/frames/manifest). Cannot claim full render regression until GrokBot supplies that package.
 

@@ -1,6 +1,6 @@
 # Composition Gate — animation-quality-foundation
 
-- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f` (substantive; tip may include docs SHA sync)
+- HEAD_SHA: (pre-closeout corrections; see tip after commit)
 - Date: 2026-12-12
 - Verdict: CLEAR
 

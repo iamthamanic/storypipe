@@ -1,14 +1,15 @@
 # Review Ticket — animation-quality-foundation
 
 - BASE_SHA: `a02ed70ea76fec99ae585b7274380d124e2ce483`
-- HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f` (substantive; tip may include docs SHA sync)
+- HEAD_SHA: (pre-closeout corrections; see tip after commit)
 - Date: 2026-12-12
 - Prior independent review: CHANGES_REQUESTED @ `d7024ab`
-- Verdict: **ACCEPT** (after corrections)
+- Prior tip reviewed: `4f05c4f`
+- Verdict: **ACCEPT** (after pre-closeout corrections)
 
 ## Checklist
 - [x] SHA-scoped diff vs acceptance Intent
-- [x] test-gate / pytest PASS (123)
+- [x] test-gate / pytest PASS (126)
 - [x] composition-gate CLEAR (Prop-Event→…→Review)
 - [x] No scope creep into OTZ / Three.js / main
 - [x] P0 tests now fail closed on unchanged box / fake on_target / min(props)-only layering

@@ -29,9 +29,9 @@ Finished runs must not be mutated (would invalidate `run_manifest.json`). Defaul
 ## Modules
 
 1. **Frame inspector** — frame index, animation vs delivery FPS from real sources only (`timeline.fps` / `frames.json` / `environment` format — never invent delivery fps), shot/cut bounds (active cut among multiple inserts), identical **file** vs identical **decoded pixel** groups.
-2. **Onion / off-peg** — consecutive pairs + real PNG overlays; landmark alignment stays `not_evaluated` until anchors exist.
-3. **Motion / spacing** — paths, distances, velocity/acceleration, jump warnings from landmarks (string or int JSON keys). Missing → `not_evaluated` (no invented joints).
-4. **Contact points** — optional phases; can be derived from prop `hold:` events when hand+prop landmarks exist.
+2. **Onion / off-peg** — consecutive pairs + real PNG overlays; landmark alignment stays `not_evaluated` until anchors exist. No automatic off-peg correction.
+3. **Motion / spacing** — paths, distances, velocity/acceleration, jump warnings from landmarks (string or int JSON keys). Missing → `not_evaluated` (no invented joints). No contour-spacing solver.
+4. **Contact points** — optional phases; can be derived from prop `hold:` events when hand+prop landmarks exist (prop landmarks are often absent in `frame_meta`).
 5. **Staging / visibility** — geometric checks using **actual** frame width/height (not hardcoded 1080×1920); crop notes for hands/props/bottom edge. Missing `frame_meta` → `not_evaluated` (no geometric PASS).
 6. **Table/hip/sit/foot** — measured only when landmark names exist; else `not_evaluated`.
 7. **Regression compare** — wraps `compare` plus shot-duration and finding deltas.

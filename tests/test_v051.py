@@ -138,17 +138,15 @@ def test_posed_body_box_expands_for_raised_hand(rig4):
 
 
 def test_on_target_real_assignment_two_actors_overlapping(rig4, no_ml):
-    """Off-target must exercise real new target assignment — not just pass on_target=False."""
+    """Off-target must exercise production exclusive_on_target_share — not a duplicated test algorithm."""
     from storypipe.compose import camera, compose_svg, screen_body_boxes
-    from storypipe.coverage import ON_TARGET_MIN, apply_visibility
-    from storypipe.produce import Production
+    from storypipe.coverage import ON_TARGET_MIN, apply_visibility, exclusive_on_target_share
 
     p, lib = _ctx(rig4)
     # two overlapping actors
     shot = _shot()
     guest = dict(shot["actors"][0], instance_id="g", x=0.52, role="guest")
     shot["actors"] = [shot["actors"][0], guest]
-    shot["cast"] = shot.get("cast")  # unused
     st = _state(pose={"from": "neutral", "to": "point_up", "w": 1.0})
     st["actors"] = [
         {"instance_id": "p", "viseme": "X", "eyes": "neutral", "pose": {"from": "neutral", "to": "point_up", "w": 1.0}},
@@ -167,33 +165,8 @@ def test_on_target_real_assignment_two_actors_overlapping(rig4, no_ml):
     x0, x1 = int(gb[0] * kx), int(gb[2] * kx)
     y0, y1 = int(gb[1] * ky), int(gb[3] * ky)
     d[max(0, y0):min(H, y1), max(0, x0):min(W, x1)] = 40
-    # use Production.on_target_share logic via a thin local reimplementation matching produce.py
-    from storypipe.coverage import ON_TARGET_MIN as OT
-
-    def _box_mask(shape, box, margin=0.15):
-        h, w = shape
-        m = np.zeros((h, w), dtype=bool)
-        if not box:
-            return m
-        bw, bh = box[2] - box[0], box[3] - box[1]
-        x0, x1 = int(max(0, (box[0] - margin * bw) * kx)), int(min(w, (box[2] + margin * bw) * kx + 1))
-        y0, y1 = int(max(0, (box[1] - margin * bh) * ky)), int(min(h, (box[3] + margin * bh) * ky + 1))
-        m[y0:y1, x0:x1] = True
-        return m
-
-    ch = d > 12
-    masks = {iid: _box_mask(ch.shape, b) for iid, b in boxes.items()}
-    tgt_m = masks["p"]
-    others = [m for iid, m in masks.items() if iid != "p"]
-    overlap = np.logical_or.reduce(others) if others else np.zeros_like(ch)
-    exclusive = ch & tgt_m & ~overlap
-    exclusive_n = int(exclusive.sum())
-    other_ex = max(int((ch & m & ~tgt_m).sum()) for iid, m in masks.items() if iid != "p")
-    n = int(ch.sum())
-    share = exclusive_n / n if n else 0.0
-    if other_ex > exclusive_n:
-        share = min(share, OT - 1e-6)
-    assert share < OT, (share, exclusive_n, other_ex, n)
+    share = exclusive_on_target_share(d, boxes, "p", 1080, 1920)
+    assert share is not None and share < ON_TARGET_MIN, share
     # apply_visibility must mark off_target when on_target False from real assignment
     cov = {"items": [{"block": "B", "id": "A1", "text": "t", "kind": "pose", "required": True, "state": "realized",
                       "reason": None, "events": [{"shot_id": "S", "index": 0, "channel": "pose", "value": "x",
@@ -460,3 +433,108 @@ def test_construction_no_universal_human_proportions():
     assert HUMAN_STAGES == ()
     # empty construction → not_evaluated (never invent human averages)
     assert validate_construction({"skeleton": {"limbs": {}}})["status"] == "not_evaluated"
+
+
+# ---------------------------------------------------------------- model-free render regression (Tier-1 fixture E2E)
+def test_model_free_rerender_stage_render_fixture_e2e(project, no_ml, monkeypatch):
+    """Produce a generic fixture run, then rerender --stage render without calling Whisper/align ML.
+
+    Asserts seeded stages, transcript status not_evaluated, and full voice registry in provenance.
+    """
+    from storypipe.produce import Production
+    from storypipe.runs import rerender
+    from storypipe.util import load_json
+
+    res = Production(project, project / "episodes/T01.json", preview=True).run()
+    assert res["status"] == "ok", res.get("error")
+    parent = Path(res["run"])
+
+    import storypipe.produce as P
+
+    def _ml_boom(*_a, **_k):
+        raise AssertionError("speech ML must not run on model-free render regression")
+
+    monkeypatch.setattr(P, "transcribe", _ml_boom)
+    monkeypatch.setattr(P, "align_line", _ml_boom)
+
+    rr = rerender(parent, project, stages=["render"])
+    assert rr["status"] == "ok", rr.get("error")
+    assert set(rr["seeded_stages"]) == {"voice", "align", "compile"}
+    assert any(s.get("reason") == "seeded_from_parent" for s in rr["skipped_checks"])
+
+    child = Path(rr["run"])
+    rev = load_json(child / "review.json")
+    assert rev["transcript"]["status"] == "not_evaluated"
+    assert rev["transcript"].get("reason") == "speech_check_skipped_model_free_seed"
+    assert any(c["id"] == "transcript_matches_script" and c["status"] == "not_evaluated" for c in rev["checklist"])
+
+    # hydrate expands shortened utterances voices for provenance
+    prov = load_json(child / "provenance.json")
+    assert prov["voice_registry"]
+    for role, v in prov["voice_registry"].items():
+        assert v.get("provider"), role
+        assert v.get("language"), role
+        assert v.get("approval"), role
+
+    from storypipe.trace import read_trace
+    ev = read_trace(child / "trace.jsonl")
+    assert any(e.get("kind") == "stage_seeded" and e.get("stage") == "voice" for e in ev)
+    voice_steps = [e for e in ev if e.get("kind") == "step" and e.get("stage") == "voice"]
+    assert voice_steps and all(e.get("reason") == "seeded_from_parent" for e in voice_steps)
+
+
+def test_current_inputs_does_not_reuse_stale_timeline(project, no_ml):
+    """rerender --current-inputs must recompile when episode inputs diverge from the parent."""
+    from storypipe.produce import Production
+    from storypipe.runs import rerender
+    from storypipe.trace import read_trace
+    from storypipe.util import load_json
+
+    res = Production(project, project / "episodes/T01.json", preview=True).run()
+    assert res["status"] == "ok", res.get("error")
+    parent = Path(res["run"])
+
+    # mutate current episode so input hashes diverge (keep same shot ids for UNKNOWN_SHOT check)
+    ep_path = project / "episodes/T01.json"
+    ep = json.loads(ep_path.read_text())
+    ep["title"] = (ep.get("title") or "T01") + " [edited for current-inputs]"
+    ep_path.write_text(json.dumps(ep))
+
+    rr = rerender(parent, project, stages=["render"], current_inputs=True)
+    assert rr["status"] == "ok", rr.get("error")
+    assert "compile" not in rr["seeded_stages"]
+    assert set(rr["seeded_stages"]) == {"voice", "align"}
+    assert "recompile" in (rr.get("timeline_reuse") or "")
+    assert "episode" in (rr.get("timeline_reuse") or "")
+    # compile must actually run (not seed_from_parent)
+    ev = read_trace(Path(rr["run"]) / "trace.jsonl")
+    compile_steps = [e for e in ev if e.get("kind") == "step" and e.get("stage") == "compile"]
+    assert compile_steps and all(e.get("reason") != "seeded_from_parent" for e in compile_steps)
+    assert (Path(rr["run"]) / "timeline.json").is_file()
+    # lineage records the decision
+    assert "recompile" in (load_json(Path(rr["run"]) / "provenance.json").get("lineage") or {}).get("timeline_reuse", "")
+
+
+def test_hydrate_voice_fails_closed_on_missing_wav(project, no_ml, tmp_path):
+    """Seed path fails closed when a parent utterance WAV is missing."""
+    from storypipe.errors import StoryPipeError
+    from storypipe.produce import Production
+    from storypipe.util import load_json, save_json
+
+    res = Production(project, project / "episodes/T01.json", preview=True).run()
+    assert res["status"] == "ok", res.get("error")
+    parent = Path(res["run"])
+    # strip wavs but keep utterances.json entries
+    for wav in (parent / "voice").glob("*.wav"):
+        wav.unlink()
+    utt = load_json(parent / "utterances.json")
+    for u in utt["utterances"].values():
+        u["wav"] = str(parent / "voice" / "gone.wav")
+    save_json(parent / "utterances.json", utt)
+
+    P = Production(project, project / "episodes/T01.json", preview=True,
+                   seed_parent=parent, skip_stages=("voice", "align", "compile"),
+                   force_stages=("render",))
+    out = P.run()
+    assert out["status"] == "failed"
+    assert out["error"]["code"] == "SEED_WAV_MISSING"

@@ -303,7 +303,8 @@ class Production:
         import cairosvg
         import numpy as np
         from PIL import Image
-        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS
+        from .compose import screen_body_boxes, screen_head_boxes
+        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share
         ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body"}
         tl, plan = self.state["tl"], self.state["plan"]
         W, H = self.project.fmt["width"], self.project.fmt["height"]
@@ -319,55 +320,10 @@ class Production:
             last["es"], last["cam"], last["posed"], last["state"] = es, cam, posed, st
             return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
 
-        from .compose import screen_body_boxes
-
-        def _box_mask(shape, box, margin=0.15):
-            """Boolean mask of pixels inside box (+margin), at the 216x384 counterfactual raster size."""
-            h, w = shape
-            m = np.zeros((h, w), dtype=bool)
-            if not box:
-                return m
-            kx, ky = w / W, h / H
-            bw, bh = box[2] - box[0], box[3] - box[1]
-            x0, x1 = int(max(0, (box[0] - margin * bw) * kx)), int(min(w, (box[2] + margin * bw) * kx + 1))
-            y0, y1 = int(max(0, (box[1] - margin * bh) * ky)), int(min(h, (box[3] + margin * bh) * ky + 1))
-            m[y0:y1, x0:x1] = True
-            return m
-
         def on_target_share(d, es, cam, target, state=None, posed=None):
-            """(0.5 / 0.5.1) exclusive share of changed pixels assigned to the target's posed on-screen extent.
-
-            Uses animated body+hand/wrist extents from the same compose pass when ``posed`` is provided
-            (avoids a second full character compose). Changed pixels that fall in overlapping actor boxes are
-            ambiguous and do not count toward a correct_target PASS. Returns None if there is no change,
-            no target box, or assignment is ambiguous (no exclusive target pixels). A change dominated by
-            another actor yields a share below ON_TARGET_MIN.
-            """
+            """(0.5 / 0.5.1) exclusive share via posed body boxes + coverage.exclusive_on_target_share."""
             boxes = screen_body_boxes(es, cam, self.library, W, H, state=state, project=self.project, posed=posed)
-            box = boxes.get(target)
-            ch = d > 12
-            n = int(ch.sum())
-            if not box or n == 0:
-                return None
-            masks = {iid: _box_mask(ch.shape, b) for iid, b in boxes.items()}
-            tgt_m = masks.get(target)
-            if tgt_m is None:
-                return None
-            others = [m for iid, m in masks.items() if iid != target]
-            overlap = np.zeros_like(ch) if not others else np.logical_or.reduce(others)
-            exclusive = ch & tgt_m & ~overlap
-            contested = ch & tgt_m & overlap
-            exclusive_n = int(exclusive.sum())
-            if exclusive_n == 0:
-                # all target-region change is contested or outside → no justified PASS
-                return min(float(contested.sum()) / n, ON_TARGET_MIN - 1e-6) if contested.any() else 0.0
-            other_ex = max((int((ch & m & ~tgt_m).sum()) for iid, m in masks.items() if iid != target), default=0)
-            share = exclusive_n / n
-            if other_ex > exclusive_n:
-                return min(share, ON_TARGET_MIN - 1e-6)
-            return share
-
-        from .compose import screen_head_boxes
+            return exclusive_on_target_share(d, boxes, target, W, H)
 
         def actor_ratio(sh, st, sh0, st0, target):
             """(0.4.4) actor-level events: pixels changed anywhere in the frame (half resolution) relative to the target's
@@ -842,36 +798,52 @@ class Production:
                        "not_visible": [f"{k[0]}#{k[1]}" for k, v in vis.items() if not v["visible"]][:20], "checked": len(vis)})
         wmodel = self.project.data["tools"].get("whisper_model", "small")
         lang = self.state["episode"].get("language") or "en"
+        speech_skipped = any("speech_model" in (s.get("skipped") or []) for s in self.skipped_checks)
         with self.tr.step("review", "transcript_whisper", transcribe, params={"model": wmodel, "prompt": None, "language": lang, "decoding": dict(WHISPER_DECODING), "cpu_threads": WHISPER_THREADS, "compute_type": WHISPER_COMPUTE_TYPE,
-                          "mode": "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
-            import tempfile
-            words = transcribe(self.state["mix"], wmodel, prompt=None, language=lang)
-            heard_whole = " ".join(w["word"] for w in words)
-            script = " ".join(l["text"] for l in tl["lines"])
-            mixa, msr = read_mono(self.state["mix"])
-            pad = int(0.15 * msr)
-            parts = []
-            with tempfile.TemporaryDirectory() as td:
-                for ln in tl["lines"]:
-                    seg = mixa[max(0, ln["start_sample"] - pad): ln["end_sample"] + pad]
-                    wp = Path(td) / f"{ln['line_id']}.wav"
-                    write_pcm16(wp, seg, msr)
-                    parts.append(" ".join(w["word"] for w in transcribe(wp, wmodel, prompt=None, language=lang)))
-            heard = " ".join(parts)
-            tc = transcript_check(script, heard)
-            tc["heard"] = heard
-            tc["heard_per_line"] = {ln["line_id"]: p_ for ln, p_ in zip(tl["lines"], parts)}
-            whole = transcript_check(script, heard_whole)
-            tc["whole_mix"] = {"heard": heard_whole, "wer": whole["wer"], "status": whole["status"],
-                               "note": "single long-form pass; Whisper can stop early on long non-English audio, so it is informational"}
-            r["result"] = {"wer": tc["wer"], "status": tc["status"], "whole_mix_wer": whole["wer"]}
-            if tc["status"] != "pass":
-                r["warnings"] = [f"transcript WER {tc['wer']}: {tc['diffs'][:6]}"]
+                          "mode": "not_evaluated (model-free seed)" if speech_skipped else "per-line windows of the final mix (primary) + whole mix (info)"}) as r:
+            if speech_skipped:
+                # Model-free render regression: do not load Whisper; mark speech checks explicitly.
+                tc = {"status": "not_evaluated", "wer": None, "heard": None, "diffs": [],
+                      "reason": "speech_check_skipped_model_free_seed",
+                      "note": "Whisper not run; parent voice/align artifacts were seeded"}
+                r["reason"] = "not_evaluated"
+                r["status"] = "cached"
+                r["result"] = {"status": "not_evaluated", "wer": None, "reason": tc["reason"]}
+                self.skipped_checks.append({"stage": "review", "reason": "model_free_seed",
+                                            "skipped": ["whisper_transcript", "speech_model"]})
+            else:
+                import tempfile
+                words = transcribe(self.state["mix"], wmodel, prompt=None, language=lang)
+                heard_whole = " ".join(w["word"] for w in words)
+                script = " ".join(l["text"] for l in tl["lines"])
+                mixa, msr = read_mono(self.state["mix"])
+                pad = int(0.15 * msr)
+                parts = []
+                with tempfile.TemporaryDirectory() as td:
+                    for ln in tl["lines"]:
+                        seg = mixa[max(0, ln["start_sample"] - pad): ln["end_sample"] + pad]
+                        wp = Path(td) / f"{ln['line_id']}.wav"
+                        write_pcm16(wp, seg, msr)
+                        parts.append(" ".join(w["word"] for w in transcribe(wp, wmodel, prompt=None, language=lang)))
+                heard = " ".join(parts)
+                tc = transcript_check(script, heard)
+                tc["heard"] = heard
+                tc["heard_per_line"] = {ln["line_id"]: p_ for ln, p_ in zip(tl["lines"], parts)}
+                whole = transcript_check(script, heard_whole)
+                tc["whole_mix"] = {"heard": heard_whole, "wer": whole["wer"], "status": whole["status"],
+                                   "note": "single long-form pass; Whisper can stop early on long non-English audio, so it is informational"}
+                r["result"] = {"wer": tc["wer"], "status": tc["status"], "whole_mix_wer": whole["wer"]}
+                if tc["status"] != "pass":
+                    r["warnings"] = [f"transcript WER {tc['wer']}: {tc['diffs'][:6]}"]
         for c in checks:
             self.tr.qa(c["id"], c["status"], how="automated geometric")
-        self.tr.qa("transcript_matches_script", tc["status"], wer=tc["wer"], how="faster-whisper on final mix")
+        if speech_skipped:
+            self.tr.qa("transcript_matches_script", "not_evaluated", how="skipped (model-free seed; Whisper not run)")
+        else:
+            self.tr.qa("transcript_matches_script", tc["status"], wer=tc["wer"], how="faster-whisper on final mix")
         checklist = [{"id": c["id"], "status": c["status"], "how": "automated"} for c in checks]
-        checklist.append({"id": "transcript_matches_script", "status": tc["status"], "how": "automated (faster-whisper on final mix)"})
+        checklist.append({"id": "transcript_matches_script", "status": tc["status"],
+                          "how": "not_evaluated (model-free seed)" if speech_skipped else "automated (faster-whisper on final mix)"})
         checklist += [{"id": i, "status": "needs_visual_review", "how": "inspect frames/contact sheet"} for i in
                       self.project.data.get("review_checklist", [])]
         timings = [{"shot_id": s["shot_id"], "line_id": s["line_id"], "start_frame": s["start_frame"], "end_frame": s["end_frame"],
@@ -982,11 +954,45 @@ class Production:
                 n += 1
         return n
 
+    def _hydrate_voices_contract(self, short_voices: dict) -> tuple[dict, dict]:
+        """Expand shortened utterances.json voice refs into full registry records for provenance.
+
+        utterances.json stores ``{role: {voice_id, version}}``; ``s_provenance`` needs provider /
+        language / approval. Fail closed when a voice_id cannot be loaded from the registry.
+        """
+        voices, chars = {}, {}
+        ep = self.state.get("episode") or {}
+        for role, meta in (short_voices or {}).items():
+            if isinstance(meta, dict) and meta.get("provider") and isinstance(meta.get("approval"), dict):
+                voices[role] = meta
+                continue
+            vid = meta.get("voice_id") if isinstance(meta, dict) else meta
+            if not vid:
+                raise StoryPipeError("SEED_VOICE_INCOMPLETE", f"role {role}: utterances voices entry missing voice_id",
+                                     stage="voice")
+            try:
+                voices[role] = self.registry.voice(vid)
+            except StoryPipeError as e:
+                raise StoryPipeError("SEED_VOICE_MISSING", f"role {role}: cannot resolve voice_id {vid} from registry ({e.message})",
+                                     stage="voice") from e
+            if isinstance(meta, dict) and meta.get("version") is not None and voices[role].get("version") != meta["version"]:
+                self.tr.emit(kind="warning", code="SEED_VOICE_VERSION_DRIFT",
+                             message=f"role {role}: registry version {voices[role].get('version')} != seeded {meta['version']}")
+            if ep:
+                rv = resolve_role_voice(ep, role, self.registry)
+                if rv.get("character"):
+                    ch = self.registry.character(rv["character"]["id"])
+                    chars[role] = {"character_id": ch["character_id"], "version": ch["version"],
+                                   "approval": ch["approval"]["status"], "rig": ch["rig"], "species": ch["species"],
+                                   "sha256": sha_json(ch)}
+        return voices, chars
+
     def _hydrate_stage(self, stage: str) -> bool:
         """Seed voice/align/compile artifacts from a parent run (model-free render regression).
 
         Copies saved WAVs + utterances / alignment / timeline into the new run and state so ML
         voice/align are not required. Returns True when hydration succeeded and the stage can be skipped.
+        Voice WAV paths must exist and match ``wav_sha256`` when recorded (fail closed).
         """
         parent = self.seed_parent
         if parent is None or not parent.is_dir():
@@ -1010,22 +1016,42 @@ class Production:
                 save_json(dst, data)
                 if stage == "voice":
                     utts = data.get("utterances") or {}
-                    # copy wavs into new run/voice and rewrite paths
                     for lid, u in utts.items():
                         wp = Path(u.get("wav") or "")
                         if not wp.is_file():
-                            cand = parent / "voice" / wp.name
-                            wp = cand if cand.is_file() else wp
-                        if wp.is_file():
-                            dest = self.out(f"voice/{wp.name}")
-                            if not dest.is_file():
-                                shutil.copyfile(wp, dest)
-                            u = {**u, "wav": str(dest)}
-                            utts[lid] = u
-                    save_json(dst, {**data, "utterances": utts})
+                            cand = parent / "voice" / (wp.name if wp.name else f"{lid}.wav")
+                            if cand.is_file():
+                                wp = cand
+                            else:
+                                # also try any wav under parent/voice matching line id prefix
+                                alt = parent / "voice"
+                                hits = sorted(alt.glob(f"{lid}*.wav")) if alt.is_dir() else []
+                                wp = hits[0] if hits else wp
+                        if not wp.is_file():
+                            raise StoryPipeError("SEED_WAV_MISSING",
+                                                 f"cannot seed voice: WAV for {lid} missing (looked at {u.get('wav')})",
+                                                 stage="voice", details=[{"line_id": lid}])
+                        got = sha_file(wp)
+                        expect = u.get("wav_sha256")
+                        if expect and got != expect:
+                            raise StoryPipeError("SEED_WAV_HASH_MISMATCH",
+                                                 f"WAV hash mismatch for {lid}: file {got[:12]}… != recorded {expect[:12]}…",
+                                                 stage="voice", details=[{"line_id": lid, "path": str(wp)}])
+                        dest = self.out(f"voice/{wp.name}")
+                        if not dest.is_file():
+                            shutil.copyfile(wp, dest)
+                        # re-hash after copy (fail closed if copy truncated)
+                        if sha_file(dest) != got:
+                            raise StoryPipeError("SEED_WAV_HASH_MISMATCH",
+                                                 f"copied WAV hash mismatch for {lid}", stage="voice")
+                        utts[lid] = {**u, "wav": str(dest), "wav_sha256": got}
+                    voices, chars = self._hydrate_voices_contract(data.get("voices") or {})
+                    # rewrite utterances voices as short refs (stable on-disk contract) but keep full in state
+                    short = {role: {"voice_id": v["voice_id"], "version": v["version"]} for role, v in voices.items()}
+                    save_json(dst, {**data, "voices": short or data.get("voices") or {}, "utterances": utts})
                     self.state["utts"] = utts
-                    self.state["voices"] = data.get("voices") or {}
-                    self.state["characters"] = {}
+                    self.state["voices"] = voices
+                    self.state["characters"] = chars
                 elif stage == "align":
                     self.state["aligns"] = data.get("lines") or data
                 elif stage == "compile":

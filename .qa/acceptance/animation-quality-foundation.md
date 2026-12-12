@@ -43,11 +43,12 @@ Stabilize StoryPipe 0.5.0 with three production P0 fixes (prop-state crash, targ
 
 ## Implementation Notes
 - Files touched: `compose.py`, `produce.py`, `runs.py`, `animqa.py`, `construction.py`, `review.py`, `cli.py`, `contract.py`, docs, `tests/test_v051.py`
-- Unit tests: `tests/test_v051.py` (15) — full suite **123 passed** (Tier 1)
+- Unit tests: `tests/test_v051.py` (+ model-free E2E / hydration / current-inputs) — Tier 1 pytest (see AQF report)
 - Coverage geometry: reuse compose `posed` → ~94× faster than second `pose_actor` for box expansion path (see AQF report)
 - animqa default outputs: `runs/<ep>/annotations/<run_id>/animqa/` (does not mutate immutable runs)
 - Tier 2/3 blocked pending GrokBot run package / models — see `docs/TEST_ENVIRONMENT.md`
 - Review corrections (CHANGES_REQUESTED @ `d7024ab`): strengthened P0 tests, exclusive on-target assignment, animqa integration bugs, real onion/diff diagnostics, construction wiring, model-free rerender seed
+- Pre-closeout (@ `4f05c4f` review): true model-free review (`not_evaluated` transcript), hydration voice contract + WAV fail-closed, `--current-inputs` timeline compatibility, production `exclusive_on_target_share`, fixture E2E render regress
 
 ## Composition Gate
 - HEAD_SHA: `0f8cdeeab7715828c6037141f233ce027d4c319f` (substantive; tip may include docs SHA sync)

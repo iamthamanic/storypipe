@@ -16,12 +16,14 @@ Patch on the `feat/animation-quality-foundation` branch (engine stabilization + 
 ### Added
 - **`storypipe animqa`**: frame inspector, real onion/diff PNGs, motion velocity/accel, contact derivation from holds, regression compare; default outputs under `runs/<ep>/annotations/<run_id>/animqa/`.
 - **Optional construction / hand–prop checks** wired into `review/construction.json`.
-- **Model-free rerender seed**: `rerender --stage render` hydrates voice/align/compile from parent artifacts when present.
+- **Model-free rerender seed**: `rerender --stage render` hydrates voice/align/compile from parent artifacts when present; review Whisper skipped with transcript `not_evaluated`; voice refs expanded from registry for provenance; WAV missing/hash fail closed.
+- `--current-inputs` timeline reuse only when input hashes match; otherwise recompile.
+- `coverage.exclusive_on_target_share` — shared production path for correct_target (tests call this, not a reimplementation).
 - Persist `review/frame_meta.json` (+ fps on `frames.json`) at render for transferred packages.
-- Docs: `docs/ANIMATION_QUALITY.md`, `docs/CAPABILITY_MATRIX.md`, `docs/TEST_ENVIRONMENT.md`, `docs/reports/AQF_0.5.1.md`.
+- Docs: `docs/ANIMATION_QUALITY.md`, `docs/CAPABILITY_MATRIX.md`, `docs/TEST_ENVIRONMENT.md`, `docs/reports/AQF_0.5.1.md` (honest gaps: prop landmarks, off-peg correction, contour spacing, dynamic hand–prop, side-by-side PNGs).
 
 ### Tests
-- `tests/test_v051.py` (15): hide→hold asserts, posed hand outside static box, real two-actor off-target assignment, per-hand layering / left-only / right-only / behind_holder, animqa production-format + string keys, construction; **123** total (Tier-1 fixtures).
+- `tests/test_v051.py`: P0/animqa/construction plus model-free fixture E2E, hydration fail-closed, `--current-inputs` recompile; Tier-1 fixtures.
 
 ## [0.5.0] - 2026-12-11
 
