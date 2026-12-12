@@ -6,9 +6,24 @@ All notable changes to this project are documented here. The format follows Keep
 
 Patch on the `feat/animation-quality-foundation` branch (engine stabilization + animation diagnostics). Contract unchanged (3.5). No PyPI publish from this milestone. No OpenToonz / Three.js integration.
 
+Consolidated with the independent `fix/0.5.1` branch (`f7682c0`, from the OpenToonz evaluation) after the architecture decision
+"StoryPipe stays primary, OpenToonz is reference only". Vetted ideas and tests were ported, not the branch; see
+`docs/reports/AQF_0.5.1.md` (section "Consolidation vs fix/0.5.1").
+
 ### Fixed
-- **Prop hide → hold KeyError `'from'`** (EP001 r4 insert / `live_prop_focus`): tween origins from `hidden` (and other incomplete transition states) use layout placement instead of falling through to a missing `from` field.
-- **Target coverage**: posed body+hand extents; exclusive pixel assignment for overlapping actors; ambiguous assignment never yields unjustified `correct_target` PASS; reuses compose pose matrices (no second character compose per frame).
+- **Prop hide → hold KeyError `'from'`** (EP001 r4 insert / `live_prop_focus`): a hidden prop has no on-screen origin, so
+  `hold` makes it appear in the hand without a tween (an earlier tip of this branch tweened it in from the layout spot, i.e. a
+  visible flight from an invisible place). A visible prop still tweens into the hand from where it is. `release` / `throw` /
+  `drop` / `place` of a hidden prop and any placement of a state without an origin now fail with a clear `PROP_STATE` error
+  (no silent layout-spot substitute).
+- **Target coverage (`correct_target`)**: the share of changed pixels that lie on the target's own visible figure in either
+  compared frame. The figure is cut from the already composed frame (no second pose compose) and rasterised on a transparent
+  canvas; its alpha is the mask, so black outlines / dark clothing count as geometry (a luminance mask on the black frame
+  rect would drop them). Actors drawn in front are subtracted (occlusion); the counterfactual frame's figure covers
+  background revealed by the motion. Fixes false `realized_off_target` for hands/arms outside the static body box (r4
+  Benchmark F pattern) and the box rule's 0.5 tie on overlapping actors. The posed-box exclusive share remains only as a
+  logged fallback (`COVERAGE_MASK_FALLBACK`); `event_visibility[].on_target_method` and `action_coverage.on_target_check`
+  (rasters, seconds, fallbacks) record which check ran and what it cost.
 - **Multi-held prop hand over-layer**: each held hand’s `_over` fingers are lifted after that hand’s props.
 - **animqa**: string-key landmarks no longer KeyError after int conversion; relative `frames.json` cache paths resolve against cache roots; FPS from real sources only; active cut among multiple inserts; staging uses actual resolution; missing frame_meta → not_evaluated; outputs outside immutable runs.
 - **construction**: removed dead `or True` laterality placeholder; fail-closed when listed joints are absent.
@@ -24,6 +39,17 @@ Patch on the `feat/animation-quality-foundation` branch (engine stabilization + 
 
 ### Tests
 - `tests/test_v051.py`: P0/animqa/construction plus model-free fixture E2E, hydration fail-closed, `--current-inputs` recompile; Tier-1 fixtures.
+- Prop semantics: visible prop grabbed tweens monotonically from its spot; hidden prop appears in the hand on the first held
+  frame; hide → release/throw/drop/place raise `PROP_STATE`; hide → show → hold tweens from the layout spot.
+- Coverage: black figure pixels are in the alpha mask; overlapping actors (own change on target, neighbour's change off
+  target); revealed background counted for the target. Ported from `f7682c0`: hide → hold at an insert cut through the full
+  production path, and a pointing arm outside a tight static body box (both via `Production`).
+
+### Roadmap after 0.5.1 (documented only)
+Variable exposures on a shared timeline, independent head/body views, per-part timing/overlap keys, motion arcs and breakdown
+poses, extended grip anchors and contact phases, improved character rigs, primary/secondary motion passes, Three.js raster
+integration after asset prototype acceptance. Each extends the existing pose/clip/timeline/review subsystems; see
+`docs/CAPABILITY_MATRIX.md`.
 
 ## [0.5.0] - 2026-12-11
 

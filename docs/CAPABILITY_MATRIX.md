@@ -42,6 +42,25 @@ Status codes:
 | Expressive key poses | A / T | Poses + coverage stages |
 | Visual & technical acceptance | P / A | Coverage stages + human `visual_review`; animqa evidence only |
 
-## Backend decision (open)
+## Backend decision (2026-12-12)
 
-OpenToonz headless and Meshy/Three.js experiments are **out of scope** for this milestone. Do not implement mesh deform, full IK, or OTZ plugins until those results are reviewed.
+StoryPipe (deterministic SVG engine) stays the primary production backend. OpenToonz is **not** integrated productively; the
+OTZ proof of concept stays a reference only (its findings fed the 0.5.1 prop and coverage fixes, see
+`docs/reports/AQF_0.5.1.md`). Meshy / Three.js are out of scope for 0.5.1. No mesh deform, full IK or OTZ plugins.
+
+## Roadmap after 0.5.1 (documented only, not implemented)
+
+Each item extends an existing subsystem; none adds a parallel one. Order is a proposal, not a commitment.
+
+| Item | Builds on (existing) | Acceptance evidence it must produce |
+|------|----------------------|--------------------------------------|
+| Variable drawing exposures (ones / twos / holds) on one shared timeline | `timeline.json` frame grid, `frame_state`, frame cache keys (a held drawing = same frame hash) | animqa exposure report from frame hashes; lip-sync stays on ones |
+| Independent head / body views | rig `angles`, pose `head` / `torso` deltas, `look` channel | per-actor head angle + body angle in frame state; turnaround sheet per combination |
+| Individual timing and overlap keys | events with `at` + `duration_frames`, `clip` keys, pose easing | per-part key offsets in clip data; animqa spacing per landmark |
+| Motion arcs and breakdown poses | rig `clips` (pose keys), pose blend, frame_meta landmarks | breakdown key between extremes; arc deviation measured on landmarks |
+| Extended grip anchors and contact phases | `held_by` / `hold:<actor>:<anchor>`, hand glyph `over`, rig `anchors` | named grip points per prop; approach / contact / release phases in prop state; animqa contact check with prop landmarks |
+| Support for improved character rigs | library manifest + rig validation, outfits, mouth sets, `assets manifest-patch` | new rig data validates and renders through the same compose path; no engine branch per character |
+| Primary / secondary motion passes | `body` motion (squash / stretch / smear), `talk_motion`, attachments | secondary pass driven by the primary pass's landmarks (follow-through, drag), toggleable per actor |
+| Three.js raster integration after asset prototype acceptance | `assets stage/import`, raster layers in compose, frame cache | only after a human-accepted asset prototype; pre-rendered rasters enter as library assets, not a second renderer |
+
+Review and acceptance stay on the existing paths: `review/`, `action_coverage.json` stages, `visual_review` (human), animqa.

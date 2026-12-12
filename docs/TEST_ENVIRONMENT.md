@@ -12,8 +12,8 @@ Three test tiers. Do **not** claim a lower tier as full E2E with real speech mod
 | Cairo (for cairosvg) | Available (Homebrew `cairo`; use `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` if needed) |
 | Qwen3-TTS / Kokoro models | **Not installed** (not required for Tier 1) |
 | faster-whisper weights | **Not installed** (tests stub aligner via `no_ml`) |
-| Rhubarb binary | **Not found** on PATH |
-| Result | `pytest` Tier 1 (see AQF report / PR for count) |
+| Rhubarb binary | Not on the default PATH; the perf-audit `tools/` copy was used for Tier 2 |
+| Result | `pytest` Tier 1: 137 passed (see AQF report) |
 
 ## Tier 2 — Render / integration with EP001 r4 production data
 
@@ -41,7 +41,12 @@ Goal: re-render / compare using existing voice WAVs + alignment / timeline witho
 
 **Model-free seed (0.5.1):** when `rerender` forces only post-compile stages and the parent run contains `utterances.json`, `alignment.json`, and `timeline.json`, Production hydrates voice/align/compile from the parent, expands shortened voice refs from the registry for provenance, verifies WAV hashes (fail closed), and sets review transcript status to `not_evaluated` (Whisper is not invoked). Tier-1 fixture E2E covers produce → `rerender --stage render`. With `--current-inputs`, parent timeline is reused only when input hashes still match; otherwise compile re-runs. EP001 r4 package E2E remains Tier-2 blocked.
 
-**Exact Tier-2 blocker here:** no complete EP001 r4 run directory is present (shallow series clone has `inputs_r4` WAVs + plan but no `runs/<id>/` with timeline/alignment/utterances/frames/manifest). Cannot claim full render regression until GrokBot supplies that package.
+**Tier-2 status (2026-12-12):** the frozen r4 run directories are still not on this machine. Tier 2 was run instead on the
+same real inputs: parents are complete 0.5.0 runs of EP001 r4 with the imported r4 voice takes
+(`storypipe-perf-audit/series/runs/001_PERFFULL/R20261211T234840Z-7efd75`, copied into a scratch series) and a 0.5.0
+Benchmark F run built from those takes; the tip re-rendered them model-free (its venv has no faster-whisper). Results, run ids
+and caveats: `docs/reports/AQF_0.5.1.md` → "Real production evidence". Evidence bundle (private art, not in git):
+`../storypipe-evidence-0.5.1/`.
 
 **Rule:** never mutate the immutable r4 reference run; always create a new lineage run.
 

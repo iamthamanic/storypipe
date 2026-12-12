@@ -1,71 +1,168 @@
-# StoryPipe 0.5.1 — Animation Quality Foundation delivery report
+# StoryPipe 0.5.1 — Animation Quality Foundation delivery report (consolidated)
 
-**Branch:** `feat/animation-quality-foundation`  
+**Branch:** `feat/animation-quality-foundation` (Draft PR #1, no merge)  
 **Base:** `a02ed70ea76fec99ae585b7274380d124e2ce483` (StoryPipe 0.5.0)  
-**Worktree:** `../storypipe-aqf` (isolated from `main` / any `otz` work)  
-**Date:** 2026-12-12  
-**Review:** independent review CHANGES_REQUESTED at `d7024ab` → corrections on this tip
+**Compared with:** `fix/0.5.1` @ `f7682c0c4c7cb2445d9dedb1acbd85ad68e07d51` (OpenToonz evaluation side branch, not merged)  
+**Engine commit of all evidence runs below:** `57da32e7ca49f1751b4dc4cef82769708ae17611` (git_dirty = false in every `environment.json`)  
+**Date:** 2026-12-12
 
-## Scope completed
+## Architecture decision
 
-1. Repository analysis at v0.5.0; acceptance at `.qa/acceptance/animation-quality-foundation.md`.
-2. **P0.1** Prop hide→hold `KeyError: 'from'` — fixed; tests assert visibility, placement, insert focus (not only no-crash).
-3. **P0.2** Target coverage — posed body+hand extents; exclusive pixel assignment for overlaps; reuse compose pose matrices (no unjustified correct_target PASS when ambiguous).
-4. **P0.3** Multi-held layering — per-hand `_over` after that hand’s props; left-only / right-only / behind_holder / regrip tests.
-5. **animqa** suite: real onion/diff PNGs, motion velocity/accel, contact derivation from holds, production-format frame_index, FPS from real sources only, staging uses actual resolution, outputs outside immutable runs.
-6. **construction** wired into `review/construction.json`; removed `or True` placeholder.
-7. **Tier-1 model-free path:** `rerender --stage render` seeds voice/align/compile from parent when those artifacts exist; review Whisper is not run (`transcript` → `not_evaluated`). Covered by fixture produce→rerender E2E (not hydrate-only). Full EP001 r4 package still missing here.
-8. Hydration expands shortened `utterances.json` voice refs to full registry records for provenance; WAV missing/hash mismatch fail closed. `--current-inputs` recompiles when input hashes diverge (no stale parent timeline).
-9. Tier-1 pytest: see tip commit / gate notes.
+StoryPipe stays the primary engine. OpenToonz is not integrated productively; the OTZ proof of concept is a reference only.
+No Meshy / Three.js integration this milestone. The separate performance audit (`storypipe-perf-audit`) was only read, never
+written.
 
-## Coverage / geometry runtime (path touched)
+## Consolidation vs fix/0.5.1 (`f7682c0`)
 
-Measured on fixture puppet `point_up` (N=40, local Mac):
+`f7682c0` is two engine fixes + two regression tests on top of 0.5.0. It was compared diff by diff; nothing was merged or
+cherry-picked wholesale.
 
-| Path | ms / call |
-|------|-----------|
-| Before: `screen_body_boxes` without posed reuse (second `pose_actor`) | ~0.58 ms |
-| After: reuse already-computed `posed` from compose | ~0.006 ms (~94× vs second compose) |
-| Compose + reuse (full frame path) | ~0.66 ms |
+| Topic | This branch before | f7682c0 | Consolidated tip | Why |
+|-------|--------------------|---------|------------------|-----|
+| hide → hold | tween from the **layout spot** (`prop_place` returned it for `hidden`) | no tween; appears in the hand | **Adopted f7682c0 semantics** in `interact.prop_states` | a tween from an invisible place shows a flight from the layout spot; a visible prop still tweens from where it is |
+| release / throw / drop / place of a hidden prop | silently started at the layout spot | `PROP_STATE` only if `prop_place` reaches a state without `from` | **`PROP_STATE` at state resolution** (fails on the first affected frame, any camera) + `prop_place` raises for `hidden` / missing `from` | fail closed instead of an invented origin |
+| correct_target region | static box ∪ posed hand anchors (±36 px), exclusive assignment on box overlaps | static box (+15 %) ∪ target rendered alone on the black frame rect, `L > 0`, 2 px dilation | **Figure alpha**: the target's own elements cut from the already composed frame, transparent canvas, `alpha > 0`, both compared frames, actors drawn in front subtracted, 2 px dilation; posed-box exclusive only as logged fallback | see measurements below |
+| Insert-cut repro test (full `Production`) | — | `test_rehold_hidden_prop_at_insert_cut_renders` | **Ported** | real production path |
+| Tight body box + pointing arm (full `Production`) | — | `test_visible_hand_outside_the_static_body_box_is_on_target` | **Ported**, plus asserts `on_target_method` and the recorded mask cost | Benchmark F pattern |
+| Version bump / CHANGELOG / DEVELOPMENT_LOG text | own | own | own text, f7682c0 facts folded in | no duplicate release notes |
 
-No speculative new rendering architecture — only optional `posed_out` / `posed=` reuse.
+**Rejected from f7682c0:** the solo mask as written. It renders the actor on the frame's `#000` rect and thresholds luminance,
+so black outlines, dark hair or clothing count as "no geometry" (the fixture puppet's pointing arm is pure `#000`:
+`test_figure_alpha_counts_black_figure_pixels` shows > 40 lost pixels). It also renders a second full compose per state and
+ignores occlusion, and the static box is still unioned in (background around the body counts as target).
 
-## Explicitly not done (per brief)
+**Rejected from this branch's earlier tip:** the posed-box exclusive rule as the primary check. On two overlapping actors it
+scores the target's own change and a neighbour's change both at ≈ 0.50 (the threshold), i.e. it cannot tell them apart:
 
-- OpenToonz integration / mesh / IK / new interpolation engine  
-- Meshy / Three.js / Blender integration  
-- PyPI publish, merge to `main`, changes to `otz`  
-- New episodes or KATULU art edits  
-- Full Tier-2/3 E2E claims (no complete r4 run dir + speech models in this environment)
+| Case (fixture, two overlapping actors, front actor drawn last) | figure alpha (tip) | posed-box exclusive |
+|------|------|------|
+| target points (own change) | **0.981** | 0.500 |
+| neighbour points, scored for the target | **0.239** | 0.500 |
 
-## Test tiers
+Comparison criteria (brief §2):
 
-| Tier | Result |
+| Criterion | Box (static / posed) | f7682c0 solo luminance | Tip figure alpha |
+|-----------|----------------------|------------------------|------------------|
+| Outstretched hands | posed anchors ± pad: approximate | yes | yes (actual pixels) |
+| Overlaps | exclusive rule ties at 0.5 | target pixels win; neighbours' pixels inside the target silhouette count | occluders in front subtracted per frame |
+| Visible figure geometry | box includes background | loses black / dark pixels | alpha: every drawn pixel |
+| Occlusion | no | no | yes (draw order) |
+| Motion revealing background | only if inside box | yes (both states) | yes (both states) |
+| Perspective / tilt / foreshortening | box only | yes | yes (same camera + tilt chain) |
+| FP risk (other actor's change counted) | high on overlaps | medium (box union) | low (dilation 2 px only) |
+| FN risk (own change missed) | hands outside box / anchor pad | dark pixels | none seen on fixtures or production |
+| Extra render time | ~0 | 1 compose + 1 raster per state | 1 raster per state + 1 per overlapping front actor (pose reused) |
+
+## Real production evidence (model-free, frozen inputs)
+
+**Package status:** the frozen r4 run directories (`/workspace/katulu-series/runs/...`) were not delivered to this machine
+(searched `~/Downloads`, `/tmp`, `/private/tmp`, Desktop, `storypipe-perf-audit`). What exists: the series inputs
+(`001r4.plan.json`, `BENCH_F.plan.json`, library, registry, the 13 imported r4 voice takes) and complete 0.5.0 runs of EP001 r4
+with those takes in `storypipe-perf-audit/series/runs/001_PERFFULL/`. Evidence was produced in a scratch copy
+`/tmp/sp051-evidence/series` (perf-audit copy of katulu-series `25c5b8f`; the perf audit's own tree was not touched).
+Summaries, coverage JSON and review crops: `../storypipe-evidence-0.5.1/` (sibling of the repo, not in git; private art).
+
+Engines: tip = this branch's venv, which has **no faster-whisper installed** (so its runs cannot have used a speech model);
+0.5.0 and f7682c0 = the perf-audit venv (with aligner, cache hits).
+
+### Benchmark F (voices rebound to the imported r4 takes; same line texts as EP001 r4)
+
+Parent produced with 0.5.0 (`BENCH_F/R20261212T004159Z-d8c685`), then `rerender --stage render` (tip: voice/align/compile
+seeded from the parent).
+
+| Engine | Run | visible | off_target | not_visible | F01.a1 / a2 / a3 on_target_share | F02.a6 |
+|--------|-----|---------|------------|-------------|------|------|
+| 0.5.0 | `R20261212T004159Z-d8c685` | 17 | **3** | 1 | 0.0 / 0.0 / 0.0 | not_visible |
+| f7682c0 | `R20261212T004242Z-c29970` | 20 | 0 | 1 | 1.0 / 1.0 / 1.0 | not_visible |
+| tip | `R20261212T004226Z-a225be` | **20** | **0** | **1** | **1.0 / 1.0 / 1.0** (`figure_alpha`) | **not_visible** |
+
+0.5.0 reproduces r4 exactly. The OTZ report's claim (F01.a1–a3 → realized_visible, F02.a6 stays not_visible) is reproduced on
+the consolidated code. F02.a6 was **not** forced: its changed_ratio is 0.0 at every sample frame. Root cause (new finding):
+`frame_state` resolves overlapping events of one channel in plan-list order (last wins). The line-start `fake_sincerity`
+expression (frames 67–130) is listed after `manic_joy_extreme` (word 5, frames 99–130), so it overrides the extreme expression
+for its whole window. Not changed in this milestone (it would change existing renders); fix options are in "Remaining gaps".
+
+### EP001 r4 (parent `001_PERFFULL/R20261211T234840Z-7efd75`, 0.5.0, imported r4 takes)
+
+`rerender --stage render` on the tip → `R20261212T004306Z-390a18` (seeded voice/align/compile, timeline reused).
+
+| | 0.5.0 parent | tip |
+|-|-----|-----|
+| Coverage items | 63 visible, 2 not_visible | 63 visible, 2 not_visible (unchanged) |
+| not_visible items | B01.a7s, B08.a4 (both `sfx` audibility) | same |
+| on_target_share changes | — | 18 events rose to 1.0 (lowest before: B06_S01 #4 = 0.079, B01_S01 #2 = 0.626, B09_S01 #0 = 0.56); none below 0.8 |
+| Frames vs parent | — | 11 shots identical; B09 (31 frames), B10 (17 frames) changed |
+
+B09/B10 hold a blood bag (left hand) and the medicine bottle (right hand). On 0.5.0 all hand over-layers were lifted once
+after the first held prop, so the bottle covered the right hand's fingers (bottle floats, no visible hand). On the tip each
+hand's fingers are lifted after that hand's props and are in front of the bottle. Frame review: layering is now correct; the
+finger glyph sits mid-label, slightly detached from the sleeve, which is grip-point / glyph art (series data), not engine.
+Needs a human look (`b09_wide.png`).
+
+### Hide → hold on the original insert + multi-prop layering
+
+The original pre-workaround B05 plan was not preserved (series history is squashed). It was **reconstructed** from the r4
+report and the generator comment: `bank_app` and `phone_back` both `held_by` Katulu's right hand, `hide bank_app` at L007
+start, `hold:katulu_1:right_hand` at the `insert_low` cut (word 1), `hide` at word 4. Applied with `rerender --stage render
+--current-inputs` (voice/align seeded, timeline recompiled because the episode hash changed).
+
+| Engine | Result |
+|--------|--------|
+| 0.5.0 | **fails** `INTERNAL KeyError: 'from'` (same crash as r4 `R20261211T210758Z-084ca8`) |
+| f7682c0 | renders; in the insert the phone back covers the grip fingers (phones float) |
+| tip (`R20261212T004357Z-53e60a`) | renders; frame 248 (first insert frame): `bank_app` `held`, **no tween**; fingers in front of the topmost held prop; coverage 63/2 unchanged |
+
+Frame review (`b05orig_strip.png`, `b05_f768_vs_tip.png`): no fly-in from the layout spot. The two props in one hand stack in
+props-list order, so the phone back covers the lower half of the app screen. Deterministic and per contract, but it does not
+read as one phone; the plan would also need `hide phone_back` during the insert. Authoring / human review, not an engine fix.
+
+### Runtime cost of the figure masks (measured, same machine)
+
+| Run | figure rasters | mask seconds | `action_coverage_visible` step |
+|-----|----------------|--------------|--------------------------------|
+| BENCH_F | 82 | 1.79 s | 9.70 s (0.5.0) → 9.93 s (tip) |
+| EP001 r4 | 322 | 5.60 s | 27.35 s (0.5.0) → 30.88 s (tip), +13 % |
+| EP001 original B05 | 320 | 6.27 s | — |
+| fallbacks | 0 | | |
+
+Recorded per run in `review/action_coverage.json` → `on_target_check` and the trace metric `COVERAGE_FIGURE_MASKS`.
+
+## Gates
+
+| Gate | Result |
 |------|--------|
-| 1 Fixtures / no speech models | **PASS** — 123 tests |
-| 2 EP001 r4 production re-render | **BLOCKED** — see `docs/TEST_ENVIRONMENT.md` (need run package from GrokBot). Seeded `rerender --stage render` path is implemented and unit-covered via hydrate logic; cannot execute against missing package. |
-| 3 Full E2E with Qwen/Whisper/Rhubarb | **NOT RUN** — models not installed here |
+| Tier 1 pytest (fixtures, no speech models), `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` | **137 passed** (55 s) on `57da32e` |
+| Tier 2 model-free render on real production inputs | **PASS with caveats** above (not the frozen r4 run dirs; parent runs = 0.5.0 runs of the same inputs) |
+| Tier 3 full E2E with Qwen3-TTS | **not run** (Qwen3 not available; voices are the imported r4 takes) |
+| Human visual review | **pending_human** — nothing in `visual_review` was written |
 
-## Remaining issues / blockers
+## Remaining gaps (honest)
 
-- **Tier-2 package still required:** complete immutable EP001 r4 run dir (`timeline.json`, `alignment.json`, `utterances.json`, `voice/*.wav`, `inputs/`, `frames.json`, `run_manifest.json`) outside the public repo.
-- Series reference commit `2a1d50d…` not present on current shallow series tip (`25c5b8f`).
-- Rhubarb / Whisper / Qwen not on PATH here (Tier-3 not claimed).
-- Capability matrix items marked M/B remain roadmap; backend choice still open.
+- Frozen r4 run dirs from GrokBot still not on this machine; evidence uses 0.5.0 parents built from the same inputs.
+- Original B05 plan is a reconstruction; the real one may differ (pose, prop order).
+- F02.a6: same-channel overlap resolution is list order, not start time. Options for a later release: resolve by
+  `(start_frame, index)` (changes existing renders, needs a contract note) or a validate-time warning when a later-listed event
+  fully covers an earlier one. Data fix today: list the line-start expression before the word event.
+- Two props in one hand: order is props-list order; no per-prop z within a hand.
+- Grip glyph placement on the medicine bottle (B09/B10) needs a human look.
+- From the earlier AQF round (unchanged): no prop landmarks in frame_meta, no automatic off-peg correction, no contour
+  spacing solver, no per-frame dynamic hand–prop checks, no side-by-side PNG sheets in `compare`.
 
-### Honest AQF measurement gaps (not implemented this round)
+## Roadmap after 0.5.1
 
-| Gap | Status |
-|-----|--------|
-| Prop landmarks in `frame_meta` for contact/hold derivation | Missing — contact stays `not_evaluated` without optional landmark/contact JSON |
-| Automatic off-peg / alignment correction | Missing — onion/diff PNGs are evidence only |
-| Contour spacing solver | Missing — landmark path spacing only when landmarks supplied |
-| Dynamic hand–prop compatibility during held motion | Partial — static metadata rules only; no per-frame grip dynamics |
-| Real side-by-side compare image outputs | Missing — `compare` is structured/json; no paired PNG sheets |
+Documented only, not implemented: `docs/CAPABILITY_MATRIX.md` → "Roadmap after 0.5.1" (variable exposures, independent
+head/body views, timing/overlap keys, arcs and breakdowns, grip anchors and contact phases, improved rigs, primary/secondary
+passes, Three.js raster after asset prototype acceptance), each on the existing pose / clip / timeline / review subsystems.
+
+## Explicitly not done
+
+OpenToonz integration, mesh / IK, Meshy / Three.js / Blender, PyPI, merge to `main`, changes to `otz`, new episodes or
+KATULU art edits, writes into the perf-audit tree.
 
 ## Commit refs
 
 - Base: `a02ed70ea76fec99ae585b7274380d124e2ce483`
-- Reviewed HEAD (CHANGES_REQUESTED): `d7024ab8b1eb4bdb157beca40496995838eeca5f`
-- Prior tip reviewed: `4f05c4fe9d32a99756aa7234d744946fe509f5a0`
-- Tip: `bdea9c7fb34f3e994818a53eecda4a2daad8c5a9` — pre-closeout corrections 1–5
+- Compared: `fix/0.5.1` @ `f7682c0c4c7cb2445d9dedb1acbd85ad68e07d51`
+- Previous tip: `f100279`
+- Consolidation (engine + tests): `57da32e7ca49f1751b4dc4cef82769708ae17611`
+- Docs / report: the commit that adds this file version

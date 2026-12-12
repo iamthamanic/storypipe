@@ -105,3 +105,12 @@ all words. It is kept as a known risk: alignment fails closed, so it can block b
 | 66 | Manifest patch may re-point eyes / mouths of a view | Six human rigs share one face geometry; one expression library instead of six copies |
 | 67 | Tests: 108 total (10 new) | Regression coverage |
 
+
+## 0.5.1 (animation quality foundation, consolidated with fix/0.5.1 from the OpenToonz evaluation)
+
+| # | Step | Why |
+|---|---|---|
+| 68 | Hide → hold: the prop appears in the hand (no tween); release/throw/drop/place of a hidden prop fail with PROP_STATE | r4: KeyError 'from' at the EP001 B05 insert; a tween from the layout spot would show a flight from an invisible place |
+| 69 | correct_target = changed pixels on the target's visible figure alpha (both compared frames, occluders subtracted) | r4 Benchmark F: hand events off target with the static box; a luminance mask on the black frame rect drops dark figure pixels; boxes tie at 0.5 on overlaps |
+| 70 | Figure cut from the composed frame (compose_svg layers_out + figure_svg) | reuses the pose of the frame already rendered; no second character compose |
+| 71 | animqa, construction checks, model-free rerender seed, frame_meta persistence | animation diagnostics and render regression without speech models |
