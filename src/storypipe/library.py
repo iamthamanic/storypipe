@@ -98,13 +98,17 @@ class Library:
                 if v.get("raster"):  # (0.8) typed raster prop: RGBA PNG or PNG sequence; viewBox = image px
                     rm_ = _raster.index_meta(self.root, v, "prop")
                     f0 = rm_["frames"][0]
+                    extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
+                             **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {})}
                     add(f"prop/{pid}/{view}", f0["path"], "prop", pr.get("description", pid), angle=view, viewBox=[0, 0, f0["w"], f0["h"]],
                         pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
-                        raster=rm_, **({"grips": v["grips"]} if v.get("grips") else {}))
+                        raster=rm_, **extra)
                     continue
+                extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
+                         **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {})}
                 add(f"prop/{pid}/{view}", v["path"], "prop", pr.get("description", pid), angle=view, viewBox=v["viewBox"],
                     pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
-                    **({"grips": v["grips"]} if v.get("grips") else {}))
+                    **extra)
         for bid, b in m.get("backgrounds", {}).items():
             for view, layers in b["views"].items():
                 for layer, rel in layers.items():

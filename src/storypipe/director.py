@@ -436,22 +436,43 @@ def _check_grip(library, props: list, pid: str, grip: str, where: str):
     grips = (library.get(row["asset_id"]).get("grips") or {}) if row else {}
     if grip not in grips:
         raise StoryPipeError("PROP_GRIP", f"{where}: prop {pid} has no grip {grip} (library props.<id>.views.<view>.grips: {sorted(grips)})")
+    g = grips[grip]
+    # (0.8.1 / SPX-06) optional grip class S/M/L vs declared diameter (±10 %)
+    cls, dia = g.get("class"), g.get("diameter_px")
+    class_px = {"S": 9.0, "M": 23.0, "L": 35.0}
+    if cls in class_px and dia is not None:
+        nom = class_px[cls]
+        if abs(float(dia) - nom) > 0.10 * nom:
+            raise StoryPipeError("PROP_GRIP_CLASS", f"{where}: grip {grip} class {cls} expects diameter ~{nom}px (±10 %), got {dia}")
 
 
 def _resolve_contact(value: str, actor: dict, by_id: dict, props: list, bg, block: dict, library, where: str) -> dict:
     """(0.7) contact value '<anchor>@<target>': anchor = a landmark of the target actor (hand id, rig anchor, hip, neck,
     ground, joint:<name>, walk-cycle foot); target = prop:<id> (its grip point) | bg:<contact point of the background view>
-    (world px, resolved here) | ground (the actor's ground line) | <actor id>:<landmark>."""
+    (world px, resolved here) | ground (the actor's ground line) | <actor id>:<landmark>.
+    (0.8.1 / SPX-13) prop:<id>:seat uses the prop view's seat_surface (y + x span) as target_xy at seat centre."""
     anchor, sep, target = value.partition("@")
     if not sep or not anchor or not target:
         raise StoryPipeError("EVENT_VALUE", f"{where}: contact value must be <anchor>@<target>, got {value!r}")
     out = {"contact_anchor": f"{actor['instance_id']}:{anchor}"}
     kind, _, rest = target.partition(":")
     if kind == "prop":
-        pid = rest.split(":")[0]
-        if pid not in {(q.get("prop_id") or q["requested"]) for q in props}:
+        bits = rest.split(":")
+        pid = bits[0]
+        row = next((q for q in props if (q.get("prop_id") or q["requested"]) == pid), None)
+        if row is None:
             raise StoryPipeError("EVENT_TARGET", f"{where}: contact target prop {pid} is not a prop of block {block['id']}")
-        out["contact_target"] = f"prop:{pid}"
+        if len(bits) > 1 and bits[1] == "seat":  # SPX-13 seat_surface on the prop view
+            meta = library.get(row["asset_id"]) or {}
+            seat = meta.get("seat_surface")
+            if not seat or seat.get("y") is None:
+                raise StoryPipeError("SEAT_SURFACE", f"{where}: prop {pid} has no seat_surface {{y, x:[lo,hi]}} on its view")
+            xs = seat.get("x") or [0, 0]
+            out.update(contact_target=f"prop:{pid}:seat",
+                       target_xy=[(float(xs[0]) + float(xs[1])) / 2.0, float(seat["y"])],
+                       kind=out.get("kind") or "seat")
+        else:
+            out["contact_target"] = f"prop:{pid}"
     elif kind == "bg":
         pts = (library.get(f"background/{bg['id']}/{bg['view']}/back").get("contacts") or {}) if bg else {}
         if rest not in pts:
@@ -462,7 +483,7 @@ def _resolve_contact(value: str, actor: dict, by_id: dict, props: list, bg, bloc
     elif kind in by_id and rest:
         out["contact_target"] = f"{kind}:{rest}"
     else:
-        raise StoryPipeError("EVENT_VALUE", f"{where}: contact target must be prop:<id> | bg:<point> | ground | <actor>:<landmark>, got {target!r}")
+        raise StoryPipeError("EVENT_VALUE", f"{where}: contact target must be prop:<id>[:seat] | bg:<point> | ground | <actor>:<landmark>, got {target!r}")
     return out
 
 

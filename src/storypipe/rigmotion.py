@@ -142,6 +142,24 @@ def pose_spec(rig: dict, name: str | None, angle: str) -> dict:
             spec[k] = {**spec[k], **{kk: ({**spec[k].get(kk, {}), **vv} if isinstance(vv, dict) else vv) for kk, vv in v.items()}}
         else:
             spec[k] = v
+    ik = spec.pop("ik", None)
+    chains_src = (rig.get("skeleton") or {}).get("ik_chains") or {}
+    if ik and chains_src:
+        from .ik import apply_ik_to_pose
+        chains, resolved = {}, {}
+        for cn, tgt in ik.items():
+            ch = dict(chains_src.get(cn) or {})
+            root = ch.get("root_pivot")
+            if isinstance(root, dict):
+                ch["root_pivot"] = root.get(angle) or root.get("*")
+            t = dict(tgt)
+            if "root" not in t and ch.get("root_pivot") is not None:
+                t["root"] = ch["root_pivot"]
+            chains[cn], resolved[cn] = ch, t
+        spec, _ = apply_ik_to_pose(spec, chains, resolved)
+    # Normalize jaw_deg → rot so downstream always sees joint channels
+    if spec.get("joints"):
+        spec["joints"] = {n: joint_values(v) for n, v in spec["joints"].items()}
     return spec
 
 
@@ -153,10 +171,49 @@ JOINT_CHANNELS = {"rot": 0.0, "sx": 1.0, "sy": 1.0, "dx": 0.0, "dy": 0.0}
 
 
 def joint_values(v) -> dict:
-    """(0.6) pose joint value: degrees, or {rot, sx, sy, dx, dy} (missing channels at rest)."""
+    """(0.6) pose joint value: degrees, or {rot, sx, sy, dx, dy} (missing channels at rest).
+    (0.8.1 / SPX-07a) jaw_deg is an alias for rot on jaw joints (Unterkiefer channel)."""
     if isinstance(v, (int, float)):
         return {**JOINT_CHANNELS, "rot": float(v)}
-    return {k: float((v or {}).get(k, d)) for k, d in JOINT_CHANNELS.items()}
+    raw = dict(v or {})
+    if "jaw_deg" in raw and "rot" not in raw:
+        raw["rot"] = raw["jaw_deg"]
+    return {k: float(raw.get(k, d)) for k, d in JOINT_CHANNELS.items()}
+
+
+def select_bend_parts(rig: dict, angle: str, joints: dict) -> dict:
+    """(0.8.1 / SPX-17) pick part drawing variants from joint rotation (bend / foreshorten tables).
+
+    skeleton.joints.<name>.drawings = [{min_deg, max_deg, variant}] or a view map {view: [...]}.
+    Also accepts skeleton.bend_drawings {part: [{min_deg, max_deg, variant, joint}]}.
+    Returns {part: variant} to merge into pose parts (exact swap; no scaling substitute).
+    """
+    out = {}
+    sk = rig.get("skeleton") or {}
+    for jn, jd in (sk.get("joints") or {}).items():
+        table = jd.get("drawings")
+        if isinstance(table, dict):
+            table = table.get(angle) or table.get("*")
+        if not table:
+            continue
+        deg = joint_values((joints or {}).get(jn, 0))["rot"]
+        for row in table:
+            if float(row["min_deg"]) <= deg <= float(row["max_deg"]):
+                out[jd.get("part", jn)] = row["variant"]
+                break
+    for part, rows in (sk.get("bend_drawings") or {}).items():
+        table = rows.get(angle) if isinstance(rows, dict) and not isinstance(rows, list) and "min_deg" not in rows else rows
+        if isinstance(table, dict):
+            table = table.get(angle) or table.get("*")
+        if not table:
+            continue
+        for row in table:
+            jn = row.get("joint")
+            deg = joint_values((joints or {}).get(jn, 0))["rot"] if jn else 0.0
+            if float(row["min_deg"]) <= deg <= float(row["max_deg"]):
+                out[part] = row["variant"]
+                break
+    return out
 
 
 def blend(a: dict, b: dict, w: float, swap_at_key: bool = False, via=None) -> dict:
@@ -398,7 +455,9 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
     root_xy = spec.get("root", [0, 0])
     root = mul(T(root_xy[0], root_xy[1]), motion_matrix(mot, gx, gy))
     # (0.4) drawing changes: pose 'parts' {part: variant} and the walk cycle (rig 'cycles.walk': {part, variants[]})
+    # (0.8.1 / SPX-17) bend/foreshorten tables override by joint angle after authored parts
     swaps = dict(spec.get("parts") or {})
+    swaps.update(select_bend_parts(rig, angle, spec.get("joints") or {}))
     cyc = (rig.get("cycles") or {}).get("walk")
     if cyc and mot.get("walk_phase") is not None and cyc.get("variants"):  # phase index into the variants (2-phase default)
         swaps[cyc.get("part", "legs")] = cyc["variants"][mot["walk_phase"] % len(cyc["variants"])]
@@ -573,7 +632,7 @@ def facing_of(rig: dict, angle: str, W) -> int:
     return int(f)
 
 
-POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale"}
+POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik"}
 KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold"}
 
 
@@ -655,8 +714,12 @@ def validate_rig(rig: dict) -> list[str]:
                 for jn, jv in (part.get("joints") or {}).items():
                     if jn not in ((sk or {}).get("joints") or {}):
                         errs.append(f"pose {name}: joint {jn} not in skeleton.joints")
-                    elif not isinstance(jv, (int, float)) and not (isinstance(jv, dict) and set(jv) <= set(JOINT_CHANNELS)):
-                        errs.append(f"pose {name}: joint {jn} must be degrees or {{{', '.join(JOINT_CHANNELS)}}}")
+                    elif not isinstance(jv, (int, float)):
+                        allowed = set(JOINT_CHANNELS) | {"jaw_deg"}  # SPX-07a alias
+                        if not (isinstance(jv, dict) and set(jv) <= allowed):
+                            errs.append(f"pose {name}: joint {jn} must be degrees or {{{', '.join(sorted(allowed))}}}")
+                if part.get("ik") is not None and not isinstance(part.get("ik"), dict):
+                    errs.append(f"pose {name}: ik must be an object of chain targets")
                 hs = part.get("head_scale")
                 if hs is not None and not (isinstance(hs, list) and len(hs) == 2 and all(isinstance(x, (int, float)) and 0.5 <= x <= 1.6 for x in hs)):
                     errs.append(f"pose {name}: head_scale must be [sx, sy] factors in [0.5, 1.6]")

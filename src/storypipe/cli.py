@@ -181,9 +181,14 @@ def cmd_contract(args):
 
 
 def cmd_import(args):
+    from .util import load_json, save_json
+    out = Path(args.out)
+    if args.format == "katulu-rig2-library":
+        from .rig2import import from_katulu_rig2_library
+        report, notes = from_katulu_rig2_library(Path(args.source), out, rig_id=getattr(args, "rig_id", None))
+        return emit(args, {"status": "ok", "out": str(out), "import_report": report, "notes": notes})
     from .episode import validate_plan_doc
     from .importers import from_episode_v2, from_katulu_authoring_v1
-    from .util import load_json, save_json
     src = load_json(Path(args.source))
     if args.format == "episode-v2":
         plan, report = from_episode_v2(src)
@@ -192,7 +197,6 @@ def cmd_import(args):
             raise StoryPipeError("USAGE", "katulu-authoring-v1 needs --episode <episode.json> for the dialogue")
         plan, report = from_katulu_authoring_v1(src, load_json(Path(args.episode)))
     errs, _ = validate_plan_doc(plan)
-    out = Path(args.out)
     if not errs:
         save_json(out, plan)
     return emit(args, {"status": "fail" if errs else "ok", "out": str(out) if not errs else None, "errors": errs, "import_report": report})
@@ -540,9 +544,12 @@ def build_parser():
     csub.add_parser("capabilities", parents=[nested])
     x = csub.add_parser("validate", parents=[nested]); x.add_argument("plan")
     c.set_defaults(fn=cmd_contract)
-    x = sub.add_parser("import", parents=[common], help="convert an older/authoring format into an episode_plan v3")
-    x.add_argument("source"); x.add_argument("--format", required=True, choices=["episode-v2", "katulu-authoring-v1"])
-    x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1"); x.add_argument("--out", "-o", required=True)
+    x = sub.add_parser("import", parents=[common], help="convert an older/authoring format into an episode_plan v3 (or rig2 → native library)")
+    x.add_argument("source")
+    x.add_argument("--format", required=True, choices=["episode-v2", "katulu-authoring-v1", "katulu-rig2-library"])
+    x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1")
+    x.add_argument("--rig-id", help="native rig id for katulu-rig2-library (default katulu_rig2)")
+    x.add_argument("--out", "-o", required=True, help="episode plan path, or library/ directory for katulu-rig2-library")
     x.set_defaults(fn=cmd_import)
     x = sub.add_parser("preflight", parents=[common], help="per-asset readiness: approved|present|compatible|missing")
     x.add_argument("plan"); x.add_argument("--out"); x.add_argument("--lang"); x.add_argument("--allow-remote", action="store_true")

@@ -814,17 +814,26 @@ def spacing_by_segment(tl: dict, frame_meta: dict, segments: list[dict], names: 
 # ====================================================================== (0.7) grips, contacts, feet, props over faces
 def grip_checks(frame_meta: dict) -> dict:
     """Per held frame: the hand shape shown, the hand side and the prop rotation against the grip's rules
-    (type, hand_shapes, sides, rot_range). Tweening frames are approach frames, not grips. No grip rules -> not_evaluated."""
+    (type, hand_shapes, sides, rot_range). Tweening frames are approach frames, not grips. No grip rules -> not_evaluated.
+    (0.8.1 / SPX-05/06) also measures hand↔prop grip distance in world px on every held frame (parent-transfer residual)."""
     phases = {}
     for f in sorted(frame_meta, key=lambda k: int(k)):
         m = frame_meta[f]
+        lm = m.get("landmarks") or {}
         for pid, ps in (m.get("prop_states") or {}).items():
             if ps.get("mode") != "held" or ps.get("tween"):
                 continue
             key = f"{pid}@{ps.get('actor')}:{ps.get('anchor')}:{ps.get('grip') or '-'}"
             ph = phases.setdefault(key, {"prop": pid, "actor": ps.get("actor"), "anchor": ps.get("anchor"), "grip": ps.get("grip"),
-                                         "frames": [], "violations": [], "rules": ps.get("grip_rules")})
+                                         "frames": [], "violations": [], "rules": ps.get("grip_rules"),
+                                         "lock_distances": [], "max_lock_px": 0.0})
             ph["frames"].append(int(f))
+            hand = lm.get(f"{ps.get('actor')}:{ps.get('anchor')}")
+            prop = lm.get(f"prop:{pid}") or (ps.get("grip_world") and list(ps["grip_world"][:2]))
+            if hand and prop:
+                dist = ((hand[0] - prop[0]) ** 2 + (hand[1] - prop[1]) ** 2) ** 0.5
+                ph["lock_distances"].append({"frame": int(f), "distance_px": round(dist, 3)})
+                ph["max_lock_px"] = max(ph["max_lock_px"], dist)
             rules = ps.get("grip_rules")
             if not rules:
                 continue
@@ -844,9 +853,15 @@ def grip_checks(frame_meta: dict) -> dict:
                 ph["violations"].append({"frame": int(f), "issues": bad})
     items = []
     for key, ph in phases.items():
-        st = "not_evaluated" if not ph["rules"] else "fail" if ph["violations"] else "pass"
-        items.append({"id": key, **{k: v for k, v in ph.items() if k != "frames"}, "frames": [ph["frames"][0], ph["frames"][-1]],
-                      "held_frames": len(ph["frames"]), "status": st,
+        lock_tol = float((ph.get("rules") or {}).get("lock_tolerance_px", 1.0))
+        lock_fail = ph["max_lock_px"] > lock_tol and ph["lock_distances"]
+        if lock_fail:
+            ph["violations"].append({"frame": "hold", "issues": [f"grip lock max {ph['max_lock_px']:.3f}px > {lock_tol}px (SPX-05)"]})
+        st = "not_evaluated" if not ph["rules"] and not ph["lock_distances"] else "fail" if ph["violations"] else "pass"
+        items.append({"id": key, **{k: v for k, v in ph.items() if k not in ("frames", "lock_distances")},
+                      "frames": [ph["frames"][0], ph["frames"][-1]],
+                      "held_frames": len(ph["frames"]), "lock_samples": len(ph["lock_distances"]),
+                      "status": st,
                       **({"reason": "prop grip has no rules (hand_shapes / sides / rot_range)"} if st == "not_evaluated" else {}),
                       "note": "a locked anchor alone is not evidence of a believable grip drawing (human review)"})
     return {"status": "evaluated" if any(i["status"] != "not_evaluated" for i in items) else "not_evaluated", "items": items}

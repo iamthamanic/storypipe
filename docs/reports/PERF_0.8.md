@@ -43,3 +43,10 @@ column excludes them (wall time is the comparable figure).
 | Parallel review stages / GPU audio inference (FR-032) | review after the QA cache is 2 s warm; Whisper is not run model-free | **NO-GO** (no measured bottleneck left that it would remove) |
 
 No speed-up is extrapolated to other episodes or machines.
+
+## Rig 2.0 candidate (0.8.1 addendum)
+
+Workload: private evidence `S2_GRAB` on `katulu_rig2` (60 anim / 120 delivery frames, preview 540), model-free produce with
+`force_stages=("render",)`, render pool workers=1. Wall **2.306 s**, verify pass (`INTEGRATION_0.8.1.md`,
+`~/storypipe-private/evidence-0.8.1-rig2/docs/perf_s2_rig2.json`). Not comparable 1:1 to EP001 (different shot count /
+library); establishes a baseline for the more complex rig before art completion.

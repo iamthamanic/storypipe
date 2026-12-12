@@ -19,6 +19,7 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | 0.8 cache / draft | `67b414c` | 182 passed | pytest | VERIFIED_FIXTURE |
 | 0.8 measured optimisations | `3aefd0a`, `3f95903` | 182 passed | pytest; EP001 benchmarks (3 runs) | BENCHMARK_GO / NO_GO list in `PERF_0.8.md` |
 | 0.8.0 docs / version | `4599e37` | 182 passed | pytest, build, twine check; legacy SVG identity 512/512 + 204/204; **GitHub CI green (py 3.11 + 3.13, Linux)** | candidate |
+| 0.8.1 Rig2 native contract + SPX close + S1–S3 + hybrid | *(this tip)* | **189 passed** | pytest; model-free EP001 r4 + Bench F ok; private S1/S2/S3 produce; Three.js bridge phone/chair/counter | candidate + art ND blockers (`ND_BLOCKERS_GROKBOT.md`, `SPX_STATUS_0.8.1.md`, `INTEGRATION_0.8.1.md`, `RIG2_NATIVE_CONTRACT.md`) |
 
 ## FR status
 
