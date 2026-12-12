@@ -1,6 +1,7 @@
 # Procedural hand — GrokBot visual review pointer
 
 **Status:** `READY_FOR_REVIEW` — Review-ID `PH-REV-20261212-1348`  
+**Engine tip:** `34387ea2bf74e74adbe0667f7cd7b7c3134e5ee6`  
 **Public coordination:** https://github.com/iamthamanic/storypipe/pull/1 (Draft; no merge)
 
 Private packages (not in this public repo):
