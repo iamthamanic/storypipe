@@ -18,7 +18,7 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | 0.8 hybrid layers | `f652cc1` | 179 passed | pytest; real PoC renderer through the contract | VERIFIED_FIXTURE + real PoC run |
 | 0.8 cache / draft | `67b414c` | 182 passed | pytest | VERIFIED_FIXTURE |
 | 0.8 measured optimisations | `3aefd0a`, `3f95903` | 182 passed | pytest; EP001 benchmarks (3 runs) | BENCHMARK_GO / NO_GO list in `PERF_0.8.md` |
-| 0.8.0 docs / version | this commit (see `git log`) | 182 passed | pytest, build, twine check; legacy SVG identity 512/512 + 204/204 | candidate |
+| 0.8.0 docs / version | `4599e37` | 182 passed | pytest, build, twine check; legacy SVG identity 512/512 + 204/204; **GitHub CI green (py 3.11 + 3.13, Linux)** | candidate |
 
 ## FR status
 
@@ -92,3 +92,9 @@ never relabelled VERIFIED_PRODUCTION. Machine: Apple M4 Pro, macOS 26.3.1, Pytho
 | Calibrated shared camera across views in the Three.js PoC (fixed px/m, fixed pivot) + split furniture layers (front / back) | 3D asset agent | real FR-025 / FR-026 multi-view sequences |
 | Approved phone scale and hand proportions (0.481 design vs 0.509 model; 15 / 24 cm) | Ben / GrokBot | FR-027 production scale |
 | Grip rules, contact points, walk feet, construction side rules in the series library | GrokBot | production grip / contact / laterality QA (now not_evaluated) |
+
+## Gates actually run
+Deterministic: full pytest after every package, `uv build` + `twine check`, ruff F/E9 delta on `src/` (0 new findings),
+composition-gate E2E tests through `Production`, real-data model-free reruns on the handoff package, GitHub CI on the final
+head. Not run in this train: separate AI review subagents (review-ticket / security-review / ECC narrative review); the new
+file / renderer boundaries are covered by negative tests listed in `.qa/acceptance/0.8-hybrid-performance.md`.
