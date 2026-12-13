@@ -1,0 +1,872 @@
+{
+  "schema": "storypipe.hand.contact/1.0",
+  "frame": 12,
+  "phase": "hold",
+  "tolerance_mm": 2,
+  "prop_tri_count": 384,
+  "fingers": [
+    {
+      "bone": "thumb-phalanx-proximal",
+      "present": true,
+      "sample_count": 51,
+      "min_dist_mm": 5.866545027976095,
+      "contact": false,
+      "penetration": false,
+      "nearest": [
+        {
+          "vi": 1294,
+          "dist_m": 0.0058665450279760945,
+          "dist_mm": 5.866545027976095,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.0286472841692856,
+            -0.030728043804669373,
+            -0.0025143977297999026
+          ]
+        },
+        {
+          "vi": 671,
+          "dist_m": 0.006298790264076886,
+          "dist_mm": 6.298790264076886,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.029105311427734187,
+            -0.0346123129421219,
+            -0.002273863377546252
+          ]
+        },
+        {
+          "vi": 1295,
+          "dist_m": 0.0071497252739227074,
+          "dist_mm": 7.149725273922708,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.029866698522680576,
+            -0.026807507156955124,
+            -0.0032248621668982402
+          ]
+        },
+        {
+          "vi": 65,
+          "dist_m": 0.008197623159810766,
+          "dist_mm": 8.197623159810766,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.030979985570494514,
+            -0.03844364006431921,
+            -0.0026124349552452547
+          ]
+        },
+        {
+          "vi": 1296,
+          "dist_m": 0.008748626302408406,
+          "dist_mm": 8.748626302408406,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.031434263439449855,
+            -0.030417436467952905,
+            0.003621571962392711
+          ]
+        },
+        {
+          "vi": 1297,
+          "dist_m": 0.009824802416575759,
+          "dist_mm": 9.824802416575759,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.032587605757591225,
+            -0.02682032685334577,
+            0.0028909596849975017
+          ]
+        },
+        {
+          "vi": 897,
+          "dist_m": 0.010159187429755976,
+          "dist_mm": 10.159187429755976,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.032837481745567124,
+            -0.034321915080778434,
+            0.0037654213007435253
+          ]
+        },
+        {
+          "vi": 49,
+          "dist_m": 0.010425446659396254,
+          "dist_mm": 10.425446659396254,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.0330338675989892,
+            -0.02390149083881809,
+            -0.0044879379077696555
+          ]
+        }
+      ]
+    },
+    {
+      "bone": "thumb-phalanx-distal",
+      "present": true,
+      "sample_count": 72,
+      "min_dist_mm": 0.173499002089969,
+      "contact": true,
+      "penetration": false,
+      "nearest": [
+        {
+          "vi": 72,
+          "dist_m": 0.00017349900208996899,
+          "dist_mm": 0.173499002089969,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            0.02276635791955719,
+            -0.044775119762885555,
+            -0.004142295721916794
+          ]
+        },
+        {
+          "vi": 616,
+          "dist_m": 0.00023476382832600626,
+          "dist_mm": 0.23476382832600626,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            0.021999098880127056,
+            -0.039136704160663144,
+            -0.007138466300762397
+          ]
+        },
+        {
+          "vi": 615,
+          "dist_m": 0.0004846632617005143,
+          "dist_mm": 0.4846632617005143,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            0.021740592477448247,
+            -0.041293591582929404,
+            -0.005512297493016238
+          ]
+        },
+        {
+          "vi": 75,
+          "dist_m": 0.0005129040918447417,
+          "dist_mm": 0.5129040918447416,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            0.019059471006898126,
+            -0.04851290450907725,
+            -0.009433279468731695
+          ]
+        },
+        {
+          "vi": 22,
+          "dist_m": 0.002203832206177093,
+          "dist_mm": 2.203832206177093,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.021847006469816486,
+            -0.049405483805158676,
+            -0.01128434948448366
+          ]
+        },
+        {
+          "vi": 78,
+          "dist_m": 0.002203832206177093,
+          "dist_mm": 2.203832206177093,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.021847006469816486,
+            -0.049405483805158676,
+            -0.01128434948448366
+          ]
+        },
+        {
+          "vi": 612,
+          "dist_m": 0.005164686491707544,
+          "dist_mm": 5.164686491707545,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.01683104199071533,
+            -0.05316468690894005,
+            -0.003999114779175972
+          ]
+        },
+        {
+          "vi": 19,
+          "dist_m": 0.005322528360675502,
+          "dist_mm": 5.322528360675501,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.024730604814252877,
+            -0.05031865592594101,
+            -0.01245181880624091
+          ]
+        }
+      ]
+    },
+    {
+      "bone": "thumb-tip",
+      "present": true,
+      "sample_count": 0,
+      "min_dist_mm": null,
+      "contact": false,
+      "penetration": false,
+      "nearest": []
+    },
+    {
+      "bone": "index-finger-phalanx-distal",
+      "present": true,
+      "sample_count": 52,
+      "min_dist_mm": 0.8820000494248668,
+      "contact": true,
+      "penetration": false,
+      "nearest": [
+        {
+          "vi": 317,
+          "dist_m": 0.0008820000494248667,
+          "dist_mm": 0.8820000494248668,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            0.0039091336238950974,
+            0.0483167817469391,
+            0.019432793659319166
+          ]
+        },
+        {
+          "vi": 312,
+          "dist_m": 0.002008523575767772,
+          "dist_mm": 2.008523575767772,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.0076614094497994695,
+            0.050008523993000285,
+            0.016692613670413255
+          ]
+        },
+        {
+          "vi": 314,
+          "dist_m": 0.002804273866258009,
+          "dist_mm": 2.8042738662580087,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.010912367992792743,
+            0.048198360922987744,
+            0.018779119285543277
+          ]
+        },
+        {
+          "vi": 295,
+          "dist_m": 0.0033007430633100396,
+          "dist_mm": 3.3007430633100396,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.001565950821045048,
+            0.05130074348054255,
+            0.01712033658896021
+          ]
+        },
+        {
+          "vi": 316,
+          "dist_m": 0.0038988293363051594,
+          "dist_mm": 3.8988293363051594,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.006878844794861422,
+            0.0460357605881395,
+            0.021746931868475906
+          ]
+        },
+        {
+          "vi": 319,
+          "dist_m": 0.004708882552379191,
+          "dist_mm": 4.708882552379191,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.0005803772217801845,
+            0.0500457577090863,
+            0.02320463853810152
+          ]
+        },
+        {
+          "vi": 1157,
+          "dist_m": 0.004708882552379191,
+          "dist_mm": 4.708882552379191,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.0005803772217801845,
+            0.0500457577090863,
+            0.02320463853810152
+          ]
+        },
+        {
+          "vi": 291,
+          "dist_m": 0.005144982469587216,
+          "dist_mm": 5.144982469587216,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.004236551532684575,
+            0.05314498288681973,
+            0.015298631913526695
+          ]
+        }
+      ]
+    },
+    {
+      "bone": "middle-finger-phalanx-distal",
+      "present": true,
+      "sample_count": 42,
+      "min_dist_mm": 0.5437175441260327,
+      "contact": true,
+      "penetration": false,
+      "nearest": [
+        {
+          "vi": 400,
+          "dist_m": 0.0005437175441260327,
+          "dist_mm": 0.5437175441260327,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.0055282455465403,
+            0.031382111986273505,
+            0.017514182495108166
+          ]
+        },
+        {
+          "vi": 411,
+          "dist_m": 0.0005437175441260327,
+          "dist_mm": 0.5437175441260327,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.0055282455465403,
+            0.031382111986273505,
+            0.017514182495108166
+          ]
+        },
+        {
+          "vi": 410,
+          "dist_m": 0.0007669416487549582,
+          "dist_mm": 0.7669416487549582,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.005045989757520797,
+            0.037698184652369626,
+            0.017427204669238423
+          ]
+        },
+        {
+          "vi": 409,
+          "dist_m": 0.0008821802857060257,
+          "dist_mm": 0.8821802857060257,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.008644375667060222,
+            0.03522146070958421,
+            0.017819912431355885
+          ]
+        },
+        {
+          "vi": 402,
+          "dist_m": 0.0009391842189412172,
+          "dist_mm": 0.9391842189412172,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.001911207776478685,
+            0.03565202912014087,
+            0.01786803399044004
+          ]
+        },
+        {
+          "vi": 412,
+          "dist_m": 0.0009391842189412172,
+          "dist_mm": 0.9391842189412172,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.001911207776478685,
+            0.03565202912014087,
+            0.01786803399044004
+          ]
+        },
+        {
+          "vi": 401,
+          "dist_m": 0.0024225096166063708,
+          "dist_mm": 2.4225096166063707,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            0.00012385209273402947,
+            0.033195531442570925,
+            0.02141934093205033
+          ]
+        },
+        {
+          "vi": 435,
+          "dist_m": 0.002907427835506829,
+          "dist_mm": 2.907427835506829,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.00032476604465115494,
+            0.039745395383927185,
+            0.021889508374320858
+          ]
+        }
+      ]
+    },
+    {
+      "bone": "ring-finger-phalanx-distal",
+      "present": true,
+      "sample_count": 42,
+      "min_dist_mm": 0.386664733692817,
+      "contact": true,
+      "penetration": false,
+      "nearest": [
+        {
+          "vi": 121,
+          "dist_m": 0.000386664733692817,
+          "dist_mm": 0.386664733692817,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.0036934054269814887,
+            0.012625596665232997,
+            0.02224769563526085
+          ]
+        },
+        {
+          "vi": 135,
+          "dist_m": 0.000386664733692817,
+          "dist_mm": 0.386664733692817,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.0036934054269814887,
+            0.012625596665232997,
+            0.02224769563526085
+          ]
+        },
+        {
+          "vi": 119,
+          "dist_m": 0.0004562933107368119,
+          "dist_mm": 0.4562933107368119,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.006361545154789372,
+            0.00842986223417519,
+            0.021512622536638104
+          ]
+        },
+        {
+          "vi": 134,
+          "dist_m": 0.0004562933107368119,
+          "dist_mm": 0.4562933107368119,
+          "inside": true,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.006361545154789372,
+            0.00842986223417519,
+            0.021512622536638104
+          ]
+        },
+        {
+          "vi": 133,
+          "dist_m": 0.0005418366995641316,
+          "dist_mm": 0.5418366995641316,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.0076034749207616326,
+            0.013914341560293364,
+            0.02217893035756553
+          ]
+        },
+        {
+          "vi": 132,
+          "dist_m": 0.0016010353506413662,
+          "dist_mm": 1.6010353506413662,
+          "inside": false,
+          "penetration": false,
+          "near_surface": true,
+          "xyz": [
+            -0.010280576120712537,
+            0.011122830080323443,
+            0.02227415864132286
+          ]
+        },
+        {
+          "vi": 120,
+          "dist_m": 0.0027111624222343187,
+          "dist_mm": 2.711162422234319,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.0013972842360798696,
+            0.01068211028748833,
+            0.025586660110924697
+          ]
+        },
+        {
+          "vi": 123,
+          "dist_m": 0.003270019792193168,
+          "dist_mm": 3.270019792193168,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.009324460231436842,
+            0.005431805300146864,
+            0.024507818946299238
+          ]
+        }
+      ]
+    },
+    {
+      "bone": "pinky-finger-phalanx-distal",
+      "present": true,
+      "sample_count": 47,
+      "min_dist_mm": 6.327012895400891,
+      "contact": false,
+      "penetration": false,
+      "nearest": [
+        {
+          "vi": 219,
+          "dist_m": 0.006327012895400891,
+          "dist_mm": 6.327012895400891,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.011201729767439605,
+            -0.007267415672763903,
+            0.02710337644982115
+          ]
+        },
+        {
+          "vi": 217,
+          "dist_m": 0.006564302363005203,
+          "dist_mm": 6.564302363005203,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.01200352065772358,
+            -0.010216377145872532,
+            0.026981014701190926
+          ]
+        },
+        {
+          "vi": 220,
+          "dist_m": 0.0073903397690027895,
+          "dist_mm": 7.390339769002789,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.013716241412692447,
+            -0.004544754092936195,
+            0.02700218066689687
+          ]
+        },
+        {
+          "vi": 237,
+          "dist_m": 0.0073903397690027895,
+          "dist_mm": 7.390339769002789,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.013716241412692447,
+            -0.004544754092936195,
+            0.02700218066689687
+          ]
+        },
+        {
+          "vi": 249,
+          "dist_m": 0.00786754808893292,
+          "dist_mm": 7.86754808893292,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.00929853574434853,
+            -0.011202131779724404,
+            0.02932008738660314
+          ]
+        },
+        {
+          "vi": 218,
+          "dist_m": 0.007971481014842971,
+          "dist_mm": 7.971481014842971,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.016731577992848752,
+            -0.007347864430179211,
+            0.026045842380504926
+          ]
+        },
+        {
+          "vi": 236,
+          "dist_m": 0.007971481014842971,
+          "dist_mm": 7.971481014842971,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.016731577992848752,
+            -0.007347864430179211,
+            0.026045842380504926
+          ]
+        },
+        {
+          "vi": 250,
+          "dist_m": 0.00798974176607614,
+          "dist_mm": 7.98974176607614,
+          "inside": false,
+          "penetration": false,
+          "near_surface": false,
+          "xyz": [
+            -0.008756472782318336,
+            -0.007085133439590052,
+            0.029612212442028402
+          ]
+        }
+      ]
+    }
+  ],
+  "thumb_opposition_contact": true,
+  "independent_finger_contacts": 3,
+  "contacting_bones": [
+    "thumb-phalanx-distal",
+    "index-finger-phalanx-distal",
+    "middle-finger-phalanx-distal",
+    "ring-finger-phalanx-distal"
+  ],
+  "tip_worlds": {
+    "thumb-phalanx-proximal": [
+      0.0492466434479674,
+      -0.03362557718178085,
+      0.008609712565703698
+    ],
+    "thumb-phalanx-distal": [
+      0.028049162243543996,
+      -0.056065135382827924,
+      -0.002205598355849145
+    ],
+    "thumb-tip": [
+      0.07017086314108534,
+      0.0646705321920239,
+      0.027075638062682685
+    ],
+    "index-finger-phalanx-distal": [
+      0.016150070562137797,
+      0.04813807615970421,
+      0.02976487818703194
+    ],
+    "middle-finger-phalanx-distal": [
+      -0.0054793013692073025,
+      0.04200698215959396,
+      0.039969097227081744
+    ],
+    "ring-finger-phalanx-distal": [
+      -0.011276981254103056,
+      0.017262639133181455,
+      0.04284554766876515
+    ],
+    "pinky-finger-phalanx-distal": [
+      -0.006553959937066291,
+      -0.011666665444374093,
+      0.044494818810142035
+    ],
+    "wrist": [
+      0.082808111312514,
+      -0.062355623084325636,
+      0.05095259664255933
+    ]
+  },
+  "bone_locals": {
+    "thumb-phalanx-proximal": {
+      "position": [
+        0.020983,
+        0.04136,
+        -0.0033340000000000036
+      ],
+      "bind": [
+        -0.003016524948179722,
+        -0.003232412040233612,
+        -0.03684177249670029
+      ]
+    },
+    "thumb-phalanx-distal": {
+      "position": [
+        0.038253,
+        0.055726,
+        0.02044
+      ],
+      "bind": [
+        0.006387657485902309,
+        -0.02713702619075775,
+        -0.058798640966415405
+      ]
+    },
+    "thumb-tip": {
+      "position": [
+        0.011587950401008129,
+        -0.03569181263446808,
+        -0.06978465616703033
+      ],
+      "bind": [
+        0.011587950401008129,
+        -0.03569181263446808,
+        -0.06978465616703033
+      ]
+    },
+    "index-finger-phalanx-distal": {
+      "position": [
+        0.039573,
+        -0.045519,
+        -0.021628
+      ],
+      "bind": [
+        -0.024555116891860962,
+        -0.1019338071346283,
+        -0.012577682733535767
+      ]
+    },
+    "middle-finger-phalanx-distal": {
+      "position": [
+        0.04383000000000001,
+        -0.054335,
+        0.0010369999999999997
+      ],
+      "bind": [
+        -0.02753138542175293,
+        -0.10936939716339111,
+        0.013799866661429405
+      ]
+    },
+    "ring-finger-phalanx-distal": {
+      "position": [
+        0.040719000000000005,
+        -0.03886,
+        0.021162
+      ],
+      "bind": [
+        -0.023155540227890015,
+        -0.09590168297290802,
+        0.04130611568689346
+      ]
+    },
+    "pinky-finger-phalanx-distal": {
+      "position": [
+        0.031372,
+        -0.015384000000000002,
+        0.03611
+      ],
+      "bind": [
+        -0.016352267935872078,
+        -0.07041695713996887,
+        0.05706878751516342
+      ]
+    }
+  },
+  "prop_world_t": [
+    -2.7755575615628914e-17,
+    0,
+    -1.3877787807814457e-17
+  ],
+  "ok": true,
+  "init": {
+    "skinned": true,
+    "skinnedName": "l_handMeshNode",
+    "boneCount": 25,
+    "hasSkinIndex": true,
+    "hasSkinWeight": true,
+    "verts": 1360,
+    "propFromGlb": true,
+    "propBounds": {
+      "min": [
+        -0.023,
+        -0.04800000000000001,
+        -0.023
+      ],
+      "max": [
+        0.023,
+        0.048,
+        0.023
+      ],
+      "size": [
+        0.046,
+        0.096,
+        0.046
+      ]
+    }
+  },
+  "mutate_offset_mm": 0,
+  "job": "job.json"
+}

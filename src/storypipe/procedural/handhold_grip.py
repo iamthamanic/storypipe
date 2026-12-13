@@ -106,6 +106,57 @@ def _mat_mul(a, b):
     return out
 
 
+def _mat_decompose_trs(m: list[float]) -> tuple[list[float], tuple[float, float, float, float], list[float]]:
+    """Decompose column-major TRS (uniform-ish scale) to position/quat/scale."""
+    sx = math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]) or 1.0
+    sy = math.sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]) or 1.0
+    sz = math.sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]) or 1.0
+    r = [
+        m[0] / sx, m[1] / sx, m[2] / sx,
+        m[4] / sy, m[5] / sy, m[6] / sy,
+        m[8] / sz, m[9] / sz, m[10] / sz,
+    ]
+    # Rotation matrix → quaternion (shepperd)
+    tr = r[0] + r[4] + r[8]
+    if tr > 0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        qw = 0.25 * s
+        qx = (r[5] - r[7]) / s
+        qy = (r[6] - r[2]) / s
+        qz = (r[1] - r[3]) / s
+    elif r[0] > r[4] and r[0] > r[8]:
+        s = math.sqrt(1.0 + r[0] - r[4] - r[8]) * 2.0
+        qw = (r[5] - r[7]) / s
+        qx = 0.25 * s
+        qy = (r[3] + r[1]) / s
+        qz = (r[6] + r[2]) / s
+    elif r[4] > r[8]:
+        s = math.sqrt(1.0 + r[4] - r[0] - r[8]) * 2.0
+        qw = (r[6] - r[2]) / s
+        qx = (r[3] + r[1]) / s
+        qy = 0.25 * s
+        qz = (r[7] + r[5]) / s
+    else:
+        s = math.sqrt(1.0 + r[8] - r[0] - r[4]) * 2.0
+        qw = (r[1] - r[3]) / s
+        qx = (r[6] + r[2]) / s
+        qy = (r[7] + r[5]) / s
+        qz = 0.25 * s
+    pos = [m[12], m[13], m[14]]
+    return pos, _quat_normalize((qx, qy, qz, qw)), [sx, sy, sz]
+
+
+def _mat_lerp_rigid(a: list[float], b: list[float], t: float) -> list[float]:
+    """Rigid TRS interpolation (slerp rotation + lerp translation/scale)."""
+    pa, qa, sa = _mat_decompose_trs(a)
+    pb, qb, sb = _mat_decompose_trs(b)
+    t = max(0.0, min(1.0, float(t)))
+    p = [pa[i] + (pb[i] - pa[i]) * t for i in range(3)]
+    s = [sa[i] + (sb[i] - sa[i]) * t for i in range(3)]
+    q = _quat_slerp(qa, qb, t)
+    return _mat_from_trs(p, q, s)
+
+
 def _mat_from_trs(position, quaternion, scale=(1.0, 1.0, 1.0)):
     x, y, z, w = _quat_normalize(tuple(quaternion))
     sx, sy, sz = scale
@@ -292,18 +343,38 @@ def solve_grip(
 
 
 def blend_bones(pose: dict, *, t_hold: float) -> list[dict]:
-    """Blend rest→hold bone locals. ``t_hold`` in [0,1]. Does not invent Euler angles."""
+    """Blend rest→hold bone locals. ``t_hold`` in [0,1]. Does not invent Euler angles.
+
+    Handhold free bones on flat WebXR hierarchies export local ``position`` for the
+    hold pose (see Ozbrett/handhold exporter). Rest translation is the GLB bind
+    local; the renderer lerps bind→hold using ``position_blend``. Omitting
+    ``position`` here was the PH-REV-2316 / issue #5 RED (quat-only transfer).
+    """
     t = max(0.0, min(1.0, float(t_hold)))
     out = []
     for b in pose.get("bones") or []:
         rest = tuple(b.get("restQuaternion") or b["quaternion"])
         hold = tuple(b["quaternion"])
         q = _quat_slerp(rest, hold, t)
-        out.append({
+        entry: dict = {
             "name": b["name"],
             "quaternion": list(q),
             "restQuaternion": list(rest),
-        })
+        }
+        if "position" in b and b["position"] is not None:
+            hold_pos = [float(x) for x in b["position"]]
+            if "restPosition" in b and b["restPosition"] is not None:
+                rp = [float(x) for x in b["restPosition"]]
+                entry["position"] = [
+                    rp[i] + (hold_pos[i] - rp[i]) * t for i in range(3)
+                ]
+                entry["restPosition"] = rp
+                entry["position_blend"] = 1.0
+            else:
+                # Bind rest lives in the GLB; pass hold position + blend weight.
+                entry["position"] = hold_pos
+                entry["position_blend"] = t
+        out.append(entry)
     return out
 
 
@@ -317,15 +388,24 @@ def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 2
 
     pose = grip.pose
     oih = pose["objectInHandBone"]
+    oar = pose.get("objectAtRest") or {
+        "position": [0.0, 0.0, 0.0],
+        "quaternion": [0.0, 0.0, 0.0, 1.0],
+        "scale": [1, 1, 1],
+    }
 
-    # Rest prop world: upright on the table (fixture), not Handhold's tilted objectAtRest.
-    # objectInHandBone stays the authoritative grip offset from the validated pose.
+    # Handhold solved against objectAtRest (often tilted). Keep that relative grip,
+    # then rigidly map the pair onto an upright table fixture at the origin so the
+    # skinned contact still matches the validated solve (issue #6).
     prop_rest = _mat_from_trs([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [1, 1, 1])
     t_oih = _mat_from_trs(oih["position"], oih["quaternion"], oih.get("scale", [1, 1, 1]))
     t_oih_inv = _mat_invert(t_oih)
-    # At contact: derive hand world so prop does not jump:
-    # T_hand = T_prop @ inverse(T_handBone_prop)
-    hand_at_contact = _mat_mul(prop_rest, t_oih_inv)
+    prop_at_solve = _mat_from_trs(
+        oar["position"], oar["quaternion"], oar.get("scale", [1, 1, 1])
+    )
+    hand_at_solve = _mat_mul(prop_at_solve, t_oih_inv)
+    align = _mat_mul(prop_rest, _mat_invert(prop_at_solve))
+    hand_at_contact = _mat_mul(align, hand_at_solve)
 
     # Lift: translate hand (+prop) up in world Y.
     lift = 0.055
@@ -366,9 +446,12 @@ def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 2
     )
     hand_at_place = _mat_mul(prop_place, t_oih_inv)
 
-    # Approach hand: back off along -Z from contact.
-    hand_approach = hand_at_contact[:]
-    hand_approach[14] = hand_at_contact[14] + 0.08  # tz
+    # Approach: start further back, move toward contact during the phase
+    # (static approach was PH-REV-2316 / issue #8 RED).
+    hand_approach_start = hand_at_contact[:]
+    hand_approach_start[14] = hand_at_contact[14] + 0.10  # tz further
+    hand_approach_end = hand_at_contact[:]
+    hand_approach_end[14] = hand_at_contact[14] + 0.04
 
     frames: list[dict] = []
     for i in range(n_frames):
@@ -378,16 +461,12 @@ def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 2
         # Bone close amount
         if phase == "approach":
             t_hold = 0.0
-            hand_world = hand_approach
+            hand_world = _mat_lerp_rigid(hand_approach_start, hand_approach_end, local)
             prop_world = prop_rest
             linked = False
         elif phase == "close":
             t_hold = local
-            # lerp hand approach → contact
-            hand_world = [
-                hand_approach[k] + (hand_at_contact[k] - hand_approach[k]) * _smooth(local)
-                for k in range(16)
-            ]
+            hand_world = _mat_lerp_rigid(hand_approach_end, hand_at_contact, local)
             # Keep prop at rest until linked at end of close
             if local >= 0.95:
                 linked = True
@@ -401,40 +480,29 @@ def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 2
             prop_world = _mat_mul(hand_world, t_oih)
         elif phase == "lift":
             t_hold = 1.0
-            hand_world = [
-                hand_at_contact[k] + (hand_lifted[k] - hand_at_contact[k]) * _smooth(local)
-                for k in range(16)
-            ]
+            hand_world = _mat_lerp_rigid(hand_at_contact, hand_lifted, local)
             prop_world = _mat_mul(hand_world, t_oih)
         elif phase == "rotate":
             t_hold = 1.0
-            pivot = (
-                hand_lifted[12] + t_oih[12],  # approx — use prop center from composed
-                hand_lifted[13] + t_oih[13],
-                hand_lifted[14] + t_oih[14],
-            )
-            # Better pivot: prop world translation at lift start
             prop0 = _mat_mul(hand_lifted, t_oih)
             pivot = (prop0[12], prop0[13], prop0[14])
-            R = yaw_mat(rot_yaw * _smooth(local), pivot)
+            R = yaw_mat(rot_yaw * local, pivot)
             hand_world = _mat_mul(R, hand_lifted)
             prop_world = _mat_mul(hand_world, t_oih)
         elif phase == "place":
             t_hold = 1.0
-            # from rotated-lifted toward place
+            # Rigid TRS from rotated-lifted toward place (not element-wise matrix lerp).
             prop0 = _mat_mul(hand_lifted, t_oih)
             pivot = (prop0[12], prop0[13], prop0[14])
             R = yaw_mat(rot_yaw, pivot)
             hand_from = _mat_mul(R, hand_lifted)
-            hand_world = [
-                hand_from[k] + (hand_at_place[k] - hand_from[k]) * _smooth(local)
-                for k in range(16)
-            ]
+            hand_world = _mat_lerp_rigid(hand_from, hand_at_place, local)
             prop_world = _mat_mul(hand_world, t_oih)
         else:  # release
             t_hold = 1.0 - local
-            hand_world = hand_at_place[:]
-            hand_world[14] = hand_at_place[14] + 0.05 * _smooth(local)
+            hand_release = hand_at_place[:]
+            hand_release[14] = hand_at_place[14] + 0.05
+            hand_world = _mat_lerp_rigid(hand_at_place, hand_release, local)
             prop_world = prop_place
             linked = False
 

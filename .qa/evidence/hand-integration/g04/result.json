@@ -1,0 +1,24 @@
+{
+  "gate": "g04",
+  "status": "PASS",
+  "reasons": [
+    "approach moves; place rigid; lift visible"
+  ],
+  "evidence": {
+    "approach_frames": 7,
+    "place_frames": 6,
+    "lift_delta_m": 0.05463772810711583
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0",
+  "command": "pytest tests/test_hand_integration_gates_g04.py",
+  "pytest_nodeids": [
+    "tests/test_hand_integration_gates_g04.py"
+  ],
+  "raw_evidence": {
+    "approach_frames": 7,
+    "place_frames": 6,
+    "lift_delta_m": 0.05463772810711583
+  },
+  "engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6"
+}

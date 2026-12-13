@@ -45,14 +45,27 @@ function quatFromArr(a) {
   return new THREE.Quaternion(a[0], a[1], a[2], a[3]).normalize();
 }
 
+function ensureBindPosition(bone) {
+  if (!bone.userData.bindPosition) {
+    bone.userData.bindPosition = bone.position.clone();
+  }
+  return bone.userData.bindPosition;
+}
+
 function applyBoneLocals(bonesByName, bonePayload) {
   if (!bonesByName || !bonePayload) return;
-  // WebXR generic-hand GLBs parent every bone under Armature (flat). Setting
-  // quaternion alone is not enough — updateMatrix() before skeleton.update().
+  // WebXR generic-hand GLBs parent every bone under Armature (flat). Handhold
+  // free bones export local position + quaternion — both must be applied.
   for (const b of bonePayload) {
     const bone = bonesByName.get(b.name);
     if (!bone || !b.quaternion) continue;
     bone.quaternion.copy(quatFromArr(b.quaternion));
+    if (b.position) {
+      const bind = ensureBindPosition(bone);
+      const hold = new THREE.Vector3(b.position[0], b.position[1], b.position[2]);
+      const t = Number.isFinite(b.position_blend) ? b.position_blend : 1.0;
+      bone.position.lerpVectors(bind, hold, Math.min(1, Math.max(0, t)));
+    }
     bone.updateMatrix();
   }
 }
@@ -64,8 +77,10 @@ function setBoneLocalsRest(bonesByName, bonePayload) {
     if (!bone) continue;
     if (b.restQuaternion) {
       bone.quaternion.copy(quatFromArr(b.restQuaternion));
-      bone.updateMatrix();
     }
+    const bind = ensureBindPosition(bone);
+    bone.position.copy(bind);
+    bone.updateMatrix();
   }
 }
 
@@ -183,17 +198,40 @@ async function loadGltf(url) {
 
 function styleHandMaterials(root, mats) {
   root.traverse((o) => {
-    if (!o.isMesh) return;
-    // Flat Katulu-ish fill; keep skinning.
+    if (!o.isMesh || o.userData.isOutline) return;
+    // Flat Katulu fill #aab494 / #8d9776; keep skinning.
     const fill = mats.fill.clone();
     o.material = fill;
-    // Soft silhouette: inverted hull scaled slightly (no inner-sphere outlines).
-    if (o.isSkinnedMesh && o.geometry) {
-      const outline = o.clone();
-      outline.material = mats.outline;
-      outline.scale.multiplyScalar(1.035);
-      outline.renderOrder = -1;
-      // Do not add a second skinned clone (would double skeleton). Use edge-ish emissive instead.
+    // Visible silhouette outline #302c32: inflate via shader-free back-face hull
+    // parented to the same skinned mesh (shares skeleton — no second bind).
+    if (o.isSkinnedMesh && o.geometry && !o.userData.outlineAdded) {
+      const outline = new THREE.SkinnedMesh(o.geometry, mats.outline.clone());
+      outline.skeleton = o.skeleton;
+      outline.bind(o.skeleton, o.bindMatrix);
+      outline.scale.multiplyScalar(1.04);
+      outline.renderOrder = o.renderOrder - 1;
+      outline.frustumCulled = false;
+      outline.userData.isOutline = true;
+      outline.userData.outlineAdded = true;
+      o.add(outline);
+      o.userData.outlineAdded = true;
+    }
+  });
+}
+
+/** Apply Katulu flat materials to the calibrated prop GLB meshes (issue #5/#7). */
+function stylePropMaterials(root, mats) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const n = String(o.name || '').toLowerCase();
+    if (n.includes('cap') || n.includes('lid')) {
+      o.material = mats.cap.clone();
+    } else if (n.includes('label')) {
+      o.material = mats.label.clone();
+    } else if (n.includes('cross')) {
+      o.material = mats.cross.clone();
+    } else {
+      o.material = mats.bottle.clone();
     }
   });
 }
@@ -320,10 +358,28 @@ window.HandPoC = {
     const wristLocal = new THREE.Matrix4().multiplyMatrices(rootInv, wrist.matrixWorld);
     state.wristBindLocal = wristLocal.toArray();
 
-    // Props may be parametric (contract). Prefer styled bottle mesh for visual QC;
-    // collider/hash still comes from the calibrated GLB asset id in the job.
-    state.propRoot = buildBottleFromSpec(job.prop || {}, state.materials);
-    state.propRoot.name = 'prop_root';
+    // Prop mesh must match the validated asset pin (issue #5). Parametric
+    // buildBottleFromSpec is debug-only when prop_glb_url is absent AND
+    // job.prop.allow_parametric is true — acceptance jobs always ship the GLB.
+    if (job.assets?.prop_glb_url) {
+      const propGltf = await loadGltf(job.assets.prop_glb_url);
+      state.propRoot = new THREE.Group();
+      state.propRoot.name = 'prop_root';
+      stylePropMaterials(propGltf.scene, state.materials);
+      state.propRoot.add(propGltf.scene);
+      // Record mesh AABB for QA (meters, local).
+      const box = new THREE.Box3().setFromObject(propGltf.scene);
+      state.propBounds = {
+        min: box.min.toArray(),
+        max: box.max.toArray(),
+        size: box.getSize(new THREE.Vector3()).toArray(),
+      };
+    } else if (job.prop?.allow_parametric) {
+      state.propRoot = buildBottleFromSpec(job.prop || {}, state.materials);
+      state.propRoot.name = 'prop_root';
+    } else {
+      throw new Error('job.assets.prop_glb_url required (calibrated prop GLB); no silent parametric fallback');
+    }
     state.scene.add(state.propRoot);
 
     state.renderer = new THREE.WebGLRenderer({
@@ -345,6 +401,8 @@ window.HandPoC = {
       hasSkinIndex: !!state.skinned.geometry.attributes.skinIndex,
       hasSkinWeight: !!state.skinned.geometry.attributes.skinWeight,
       verts: state.skinned.geometry.attributes.position.count,
+      propFromGlb: Boolean(job.assets?.prop_glb_url),
+      propBounds: state.propBounds || null,
     };
   },
 
@@ -383,5 +441,273 @@ window.HandPoC = {
     b.updateWorldMatrix(true, false);
     const e = b.matrixWorld.elements;
     return [e[12], e[13], e[14]];
+  },
+
+  /**
+   * Measure world-space contact between skinned fingertip surfaces and the
+   * rendered prop mesh (issue #6 / G02). Not joint-only / collider-only.
+   */
+  measureContact(frameIndex) {
+    if (!state.skinned || !state.propRoot) {
+      throw new Error('measureContact requires skinned hand + prop');
+    }
+    const frame = state.job.frames[frameIndex];
+    if (!frame) throw new Error('missing frame ' + frameIndex);
+    applyFrame(frame);
+    state.handRoot.updateMatrixWorld(true);
+    state.propRoot.updateMatrixWorld(true);
+    for (const b of state.skinned.skeleton.bones) b.updateMatrix();
+    state.skinned.skeleton.update();
+
+    // Include thumb proximal/tip — Handhold's thumb contact often lands on the
+    // pad (proximal/distal), not only the distal joint centre.
+    const tipBones = [
+      'thumb-phalanx-proximal',
+      'thumb-phalanx-distal',
+      'thumb-tip',
+      'index-finger-phalanx-distal',
+      'middle-finger-phalanx-distal',
+      'ring-finger-phalanx-distal',
+      'pinky-finger-phalanx-distal',
+    ];
+    const boneIndex = new Map();
+    state.skinned.skeleton.bones.forEach((b, i) => boneIndex.set(b.name, i));
+
+    const geom = state.skinned.geometry;
+    const pos = geom.attributes.position;
+    const skinIndex = geom.attributes.skinIndex;
+    const skinWeight = geom.attributes.skinWeight;
+    if (!pos || !skinIndex || !skinWeight) {
+      throw new Error('skinned geometry missing position/skinIndex/skinWeight');
+    }
+
+    // Bone matrices for LBS — match three.js skinning_vertex.glsl.js exactly:
+    //   skinVertex = bindMatrix * position
+    //   skinned = Σ boneMat_i * skinVertex * w_i
+    //   local = bindMatrixInverse * skinned
+    //   world = modelMatrix * local
+    // boneMat_i = bone.matrixWorld * boneInverse (already world-space offset).
+    state.handRoot.updateMatrixWorld(true);
+    state.skinned.updateMatrixWorld(true);
+    state.skinned.skeleton.update();
+    const boneMats = state.skinned.skeleton.boneMatrices;
+    const bindMatrix = state.skinned.bindMatrix;
+    const bindMatrixInverse = state.skinned.bindMatrixInverse;
+    const meshWorld = state.skinned.matrixWorld;
+
+    function skinnedVertexWorld(vi) {
+      const skinVertex = new THREE.Vector4(pos.getX(vi), pos.getY(vi), pos.getZ(vi), 1.0);
+      skinVertex.applyMatrix4(bindMatrix);
+      const skinned = new THREE.Vector4(0, 0, 0, 0);
+      for (let k = 0; k < 4; k++) {
+        const bi = skinIndex.getComponent(vi, k);
+        const w = skinWeight.getComponent(vi, k);
+        if (w === 0) continue;
+        const m = new THREE.Matrix4().fromArray(boneMats, bi * 16);
+        const tmp = skinVertex.clone().applyMatrix4(m);
+        skinned.x += tmp.x * w;
+        skinned.y += tmp.y * w;
+        skinned.z += tmp.z * w;
+        skinned.w += tmp.w * w;
+      }
+      const local = skinned.applyMatrix4(bindMatrixInverse);
+      return new THREE.Vector3(local.x, local.y, local.z).applyMatrix4(meshWorld);
+    }
+
+    // Prop world-space triangle soup (calibrated bottle is tiny — OK).
+    const propTris = [];
+    state.propRoot.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+      const p = g.attributes.position;
+      o.updateWorldMatrix(true, false);
+      const mw = o.matrixWorld;
+      for (let i = 0; i < p.count; i += 3) {
+        const a = new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(mw);
+        const b = new THREE.Vector3().fromBufferAttribute(p, i + 1).applyMatrix4(mw);
+        const c = new THREE.Vector3().fromBufferAttribute(p, i + 2).applyMatrix4(mw);
+        propTris.push([a, b, c]);
+      }
+    });
+    if (!propTris.length) throw new Error('prop mesh has no triangles');
+
+    function distPointTriangle(p, a, b, c) {
+      // Ericson: closest point on triangle.
+      const ab = new THREE.Vector3().subVectors(b, a);
+      const ac = new THREE.Vector3().subVectors(c, a);
+      const ap = new THREE.Vector3().subVectors(p, a);
+      const d1 = ab.dot(ap);
+      const d2 = ac.dot(ap);
+      if (d1 <= 0 && d2 <= 0) return p.distanceTo(a);
+      const bp = new THREE.Vector3().subVectors(p, b);
+      const d3 = ab.dot(bp);
+      const d4 = ac.dot(bp);
+      if (d3 >= 0 && d4 <= d3) return p.distanceTo(b);
+      const vc = d1 * d4 - d3 * d2;
+      if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+        const v = d1 / (d1 - d3);
+        return p.distanceTo(new THREE.Vector3().copy(a).addScaledVector(ab, v));
+      }
+      const cp = new THREE.Vector3().subVectors(p, c);
+      const d5 = ab.dot(cp);
+      const d6 = ac.dot(cp);
+      if (d6 >= 0 && d5 <= d6) return p.distanceTo(c);
+      const vb = d5 * d2 - d1 * d6;
+      if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+        const w = d2 / (d2 - d6);
+        return p.distanceTo(new THREE.Vector3().copy(a).addScaledVector(ac, w));
+      }
+      const va = d3 * d6 - d5 * d4;
+      if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+        const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return p.distanceTo(new THREE.Vector3().copy(b).addScaledVector(new THREE.Vector3().subVectors(c, b), w));
+      }
+      const denom = 1 / (va + vb + vc);
+      const v = vb * denom;
+      const w = vc * denom;
+      return p.distanceTo(new THREE.Vector3().copy(a).addScaledVector(ab, v).addScaledVector(ac, w));
+    }
+
+    function minDistToProp(p) {
+      let best = Infinity;
+      for (const [a, b, c] of propTris) {
+        const d = distPointTriangle(p, a, b, c);
+        if (d < best) best = d;
+      }
+      return best;
+    }
+
+    // Inside test via +X ray parity against prop triangles. Handhold allows
+    // ≤2 mm skin penetration: inside && surfaceDist > 2mm ⇒ deep penetration.
+    const maxPenM = 0.002;
+
+    function rayHitTri(orig, dir, a, b, c) {
+      const eps = 1e-8;
+      const ab = new THREE.Vector3().subVectors(b, a);
+      const ac = new THREE.Vector3().subVectors(c, a);
+      const pvec = new THREE.Vector3().crossVectors(dir, ac);
+      const det = ab.dot(pvec);
+      if (Math.abs(det) < eps) return false;
+      const invDet = 1 / det;
+      const tvec = new THREE.Vector3().subVectors(orig, a);
+      const u = tvec.dot(pvec) * invDet;
+      if (u < 0 || u > 1) return false;
+      const qvec = new THREE.Vector3().crossVectors(tvec, ab);
+      const v = dir.dot(qvec) * invDet;
+      if (v < 0 || u + v > 1) return false;
+      const t = ac.dot(qvec) * invDet;
+      return t > eps;
+    }
+
+    function pointInsideProp(p) {
+      const dir = new THREE.Vector3(1, 0.02, 0.01).normalize();
+      let hits = 0;
+      for (const [a, b, c] of propTris) {
+        if (rayHitTri(p, dir, a, b, c)) hits += 1;
+      }
+      return hits % 2 === 1;
+    }
+
+    const perFinger = [];
+    for (const name of tipBones) {
+      const bi = boneIndex.get(name);
+      if (bi === undefined) {
+        perFinger.push({ bone: name, present: false });
+        continue;
+      }
+      // Vertices whose dominant skin bone is this tip (weight >= 0.45),
+      // restricted to a neighbourhood around the tip bone.
+      const tipPos = this.tipWorld(name);
+      const tipVec = tipPos ? new THREE.Vector3(...tipPos) : null;
+      const samples = [];
+      for (let vi = 0; vi < pos.count; vi++) {
+        let bestW = 0;
+        let bestB = -1;
+        for (let k = 0; k < 4; k++) {
+          const w = skinWeight.getComponent(vi, k);
+          if (w > bestW) {
+            bestW = w;
+            bestB = skinIndex.getComponent(vi, k);
+          }
+        }
+        if (bestB !== bi || bestW < 0.45) continue;
+        const world = skinnedVertexWorld(vi);
+        if (tipVec && world.distanceTo(tipVec) > 0.025) continue;
+        const dist = minDistToProp(world);
+        const inside = pointInsideProp(world);
+        const deepPen = inside && dist > maxPenM;
+        const nearSurface = dist <= maxPenM;
+        samples.push({
+          vi,
+          dist_m: dist,
+          dist_mm: dist * 1000,
+          inside,
+          penetration: deepPen,
+          near_surface: nearSurface,
+          xyz: [world.x, world.y, world.z],
+        });
+      }
+      samples.sort((a, b) => a.dist_m - b.dist_m);
+      const nearest = samples.slice(0, 8);
+      const closest = nearest[0] || null;
+      const minMm = closest ? closest.dist_mm : null;
+      // Judge contact on the closest skinned sample (not a farther outlier).
+      const hasContact = Boolean(closest && closest.near_surface && !closest.penetration);
+      const deepPen = Boolean(closest && closest.penetration);
+      perFinger.push({
+        bone: name,
+        present: true,
+        sample_count: samples.length,
+        min_dist_mm: minMm,
+        contact: hasContact,
+        penetration: deepPen,
+        nearest,
+      });
+    }
+
+    const thumbParts = perFinger.filter((f) => f.present && f.bone.startsWith('thumb'));
+    const thumb = thumbParts.find((f) => f.contact) || thumbParts[0];
+    const others = perFinger.filter((f) => f.present && !f.bone.startsWith('thumb') && f.contact);
+    const contacting = perFinger.filter((f) => f.contact);
+    // Far non-contacting digits (e.g. open pinky) may omit contact; deep
+    // penetration within 5 mm of the prop still fails the grip.
+    const deepNearProp = perFinger.some(
+      (f) => f.penetration && f.min_dist_mm != null && f.min_dist_mm <= 5.0,
+    );
+    const ok =
+      Boolean(thumb?.contact) &&
+      others.length >= 2 &&
+      !deepNearProp;
+
+    // Bone-tip worlds (debug / secondary metric; primary remains skinned verts).
+    const tipWorlds = {};
+    for (const name of tipBones.concat(['wrist'])) {
+      tipWorlds[name] = this.tipWorld(name);
+    }
+    const boneLocals = {};
+    for (const name of tipBones) {
+      const bone = state.bonesByName.get(name);
+      if (!bone) continue;
+      boneLocals[name] = {
+        position: bone.position.toArray(),
+        bind: (bone.userData.bindPosition || bone.position).toArray?.() || null,
+      };
+    }
+
+    return {
+      schema: 'storypipe.hand.contact/1.0',
+      frame: frameIndex,
+      phase: frame.phase,
+      tolerance_mm: 2.0,
+      prop_tri_count: propTris.length,
+      fingers: perFinger,
+      thumb_opposition_contact: Boolean(thumb?.contact),
+      independent_finger_contacts: others.length,
+      contacting_bones: contacting.map((f) => f.bone),
+      tip_worlds: tipWorlds,
+      bone_locals: boneLocals,
+      prop_world_t: state.propRoot.position.toArray(),
+      ok,
+    };
   },
 };

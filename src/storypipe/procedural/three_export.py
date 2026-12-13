@@ -101,12 +101,16 @@ def export_clip_json(
         },
         "prop": {
             "id": "medicine_bottle_calibrated",
-            "radius": bottle.radius,
-            "height": 0.07,
+            # Match calibrated GLB AABB (Y −0.048…+0.048 → 0.096 m). Parametric
+            # fields are metadata only; the renderer loads assets.prop_glb.
+            "radius": 0.023,
+            "height": 0.096,
             "cap_radius": bottle.cap_radius,
             "cap_height": bottle.cap_height,
             "neck_height": 0.008,
             "units": "m",
+            "mesh": "glb",
+            "allow_parametric": False,
             "source": bottle.source,
         },
         "s2_camera_doc": S2_CAMERA_DOC,

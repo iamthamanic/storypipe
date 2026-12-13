@@ -1,0 +1,42 @@
+{
+  "gate": "g03",
+  "status": "PASS",
+  "reasons": [
+    "Katulu palette + outline + 0.096m bottle"
+  ],
+  "evidence": {
+    "materials": {
+      "profile": "katulu_flat_toon",
+      "fill": "#aab494",
+      "stroke": "#302c32",
+      "stroke_width_px": 2.5,
+      "bottle_body": "#c98e4d",
+      "bottle_cap": "#ede5d7",
+      "bottle_label": "#f3eddf",
+      "bottle_cross": "#ab4545"
+    },
+    "prop_height": 0.096,
+    "phr03_ok": true
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0",
+  "command": "pytest tests/test_hand_integration_gates_g03.py",
+  "pytest_nodeids": [
+    "tests/test_hand_integration_gates_g03.py"
+  ],
+  "raw_evidence": {
+    "materials": {
+      "profile": "katulu_flat_toon",
+      "fill": "#aab494",
+      "stroke": "#302c32",
+      "stroke_width_px": 2.5,
+      "bottle_body": "#c98e4d",
+      "bottle_cap": "#ede5d7",
+      "bottle_label": "#f3eddf",
+      "bottle_cross": "#ab4545"
+    },
+    "prop_height": 0.096,
+    "phr03_ok": true
+  },
+  "engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6"
+}

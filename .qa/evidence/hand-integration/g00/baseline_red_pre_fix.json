@@ -1,0 +1,157 @@
+{
+  "engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+  "baseline_engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+  "pose_position_drop": {
+    "side": "right",
+    "source_bones_with_position": 14,
+    "blended_bones": 14,
+    "missing_position_count": 14,
+    "missing_position_bones": [
+      "thumb-metacarpal",
+      "thumb-phalanx-proximal",
+      "thumb-phalanx-distal",
+      "index-finger-phalanx-intermediate",
+      "index-finger-phalanx-distal",
+      "middle-finger-phalanx-proximal",
+      "middle-finger-phalanx-intermediate",
+      "middle-finger-phalanx-distal",
+      "ring-finger-phalanx-proximal",
+      "ring-finger-phalanx-intermediate",
+      "ring-finger-phalanx-distal",
+      "pinky-finger-phalanx-proximal",
+      "pinky-finger-phalanx-intermediate",
+      "pinky-finger-phalanx-distal"
+    ],
+    "samples": [
+      {
+        "name": "thumb-metacarpal",
+        "source_position": [
+          0.019398,
+          0.019874,
+          -0.018318
+        ],
+        "blended_keys": [
+          "name",
+          "quaternion",
+          "restQuaternion"
+        ]
+      },
+      {
+        "name": "thumb-phalanx-proximal",
+        "source_position": [
+          0.002898,
+          -0.003334,
+          -0.03401
+        ],
+        "blended_keys": [
+          "name",
+          "quaternion",
+          "restQuaternion"
+        ]
+      },
+      {
+        "name": "thumb-phalanx-distal",
+        "source_position": [
+          -0.011784,
+          -0.027726,
+          -0.05208
+        ],
+        "blended_keys": [
+          "name",
+          "quaternion",
+          "restQuaternion"
+        ]
+      },
+      {
+        "name": "index-finger-phalanx-intermediate",
+        "source_position": [
+          -0.01434,
+          -0.038821,
+          -0.018995
+        ],
+        "blended_keys": [
+          "name",
+          "quaternion",
+          "restQuaternion"
+        ]
+      },
+      {
+        "name": "index-finger-phalanx-distal",
+        "source_position": [
+          -0.038117,
+          -0.03978,
+          -0.02093
+        ],
+        "blended_keys": [
+          "name",
+          "quaternion",
+          "restQuaternion"
+        ]
+      }
+    ],
+    "defect": true
+  },
+  "prop_mesh_mismatch": {
+    "glb_height_m": 0.096,
+    "export_prop_height_m": 0.07,
+    "height_delta_m": 0.025999999999999995,
+    "app_uses_buildBottleFromSpec": true,
+    "app_loads_prop_glb_mesh": false,
+    "defect": true
+  },
+  "known_defects": [
+    {
+      "id": "RED-POSE-POSITION-DROP",
+      "gates": [
+        "g01"
+      ],
+      "summary": "blend_bones and app.js apply quaternion only; Handhold free-bone local position discarded",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:blend_bones",
+        "experimental/procedural-hand-three/src/app.js:applyBoneLocals"
+      ]
+    },
+    {
+      "id": "RED-PROP-MESH-MISMATCH",
+      "gates": [
+        "g01",
+        "g02"
+      ],
+      "summary": "Renderer builds parametric cylinder (~0.07\u20130.124 m) instead of loading medicine_bottle_calibrated.glb (0.096 m AABB)",
+      "files": [
+        "experimental/procedural-hand-three/src/app.js:buildBottleFromSpec",
+        "src/storypipe/procedural/three_export.py:prop"
+      ]
+    },
+    {
+      "id": "RED-APPROACH-STATIC",
+      "gates": [
+        "g04"
+      ],
+      "summary": "approach phase keeps constant hand_approach and t_hold=0; first frames identical",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:sample_skinned_clip"
+      ]
+    },
+    {
+      "id": "RED-PLACE-MATRIX-LERP",
+      "gates": [
+        "g04"
+      ],
+      "summary": "place interpolates 4x4 matrix elements instead of rigid TRS/quaternion",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:sample_skinned_clip place"
+      ]
+    },
+    {
+      "id": "RED-OUTLINE-NOT-ADDED",
+      "gates": [
+        "g03"
+      ],
+      "summary": "styleHandMaterials clones outline mesh but never adds it to the scene",
+      "files": [
+        "experimental/procedural-hand-three/src/app.js:styleHandMaterials"
+      ]
+    }
+  ]
+}

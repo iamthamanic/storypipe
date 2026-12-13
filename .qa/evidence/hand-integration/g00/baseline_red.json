@@ -1,0 +1,77 @@
+{
+  "engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+  "baseline_engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+  "pose_position_drop": {
+    "side": "right",
+    "source_bones_with_position": 14,
+    "blended_bones": 14,
+    "missing_position_count": 0,
+    "missing_position_bones": [],
+    "samples": [],
+    "defect": false
+  },
+  "prop_mesh_mismatch": {
+    "glb_height_m": 0.096,
+    "export_prop_height_m": 0.096,
+    "height_delta_m": 0.0,
+    "app_uses_buildBottleFromSpec": true,
+    "app_loads_prop_glb_mesh": true,
+    "allow_parametric": false,
+    "defect": false
+  },
+  "known_defects": [
+    {
+      "id": "RED-POSE-POSITION-DROP",
+      "gates": [
+        "g01"
+      ],
+      "summary": "blend_bones and app.js apply quaternion only; Handhold free-bone local position discarded",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:blend_bones",
+        "experimental/procedural-hand-three/src/app.js:applyBoneLocals"
+      ]
+    },
+    {
+      "id": "RED-PROP-MESH-MISMATCH",
+      "gates": [
+        "g01",
+        "g02"
+      ],
+      "summary": "Renderer builds parametric cylinder (~0.07\u20130.124 m) instead of loading medicine_bottle_calibrated.glb (0.096 m AABB)",
+      "files": [
+        "experimental/procedural-hand-three/src/app.js:buildBottleFromSpec",
+        "src/storypipe/procedural/three_export.py:prop"
+      ]
+    },
+    {
+      "id": "RED-APPROACH-STATIC",
+      "gates": [
+        "g04"
+      ],
+      "summary": "approach phase keeps constant hand_approach and t_hold=0; first frames identical",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:sample_skinned_clip"
+      ]
+    },
+    {
+      "id": "RED-PLACE-MATRIX-LERP",
+      "gates": [
+        "g04"
+      ],
+      "summary": "place interpolates 4x4 matrix elements instead of rigid TRS/quaternion",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:sample_skinned_clip place"
+      ]
+    },
+    {
+      "id": "RED-OUTLINE-NOT-ADDED",
+      "gates": [
+        "g03"
+      ],
+      "summary": "styleHandMaterials clones outline mesh but never adds it to the scene",
+      "files": [
+        "experimental/procedural-hand-three/src/app.js:styleHandMaterials"
+      ]
+    }
+  ]
+}

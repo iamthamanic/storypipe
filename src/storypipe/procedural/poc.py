@@ -617,19 +617,22 @@ def run_poc(*, out_dir: Path | None = None, n_frames: int = 48, fps: int = 24,
         _acceptance_md(acceptance, run, mp4s, s2_paths, pkg), encoding="utf-8",
     )
 
-    reports = Path(__file__).resolve().parents[3] / "docs" / "reports"
-    if reports.is_dir():
-        (reports / "PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md").write_text(
-            "# Procedural hand — GrokBot visual review pointer\n\n"
-            f"**Status:** pending new Review-ID (PH-REV-20261212-1348 was VISUAL FAIL)\n\n"
-            f"- **Skinned Three.js package:** `{pkg}`\n"
-            f"- **Engine tip:** `{tip}`\n"
-            f"- **PoC run:** `{run}`\n"
-            f"- **Contract:** `.qa/design/storypipe-hand-integration.md`\n\n"
-            "SVG capsule is archived history only — not acceptance. "
-            "CLI: `storypipe procedural-hand --experimental`.\n",
-            encoding="utf-8",
-        )
+    # Pointer stays out of tracked docs/ (issue #9 / PH-REV-2316: repro must not
+    # mutate git-tracked files). Write under the private evidence root + .qa/.
+    pointer = (
+        "# Procedural hand — GrokBot visual review pointer\n\n"
+        f"**Status:** pending new Review-ID (PH-REV-20261212-1348 was VISUAL FAIL)\n\n"
+        f"- **Skinned Three.js package:** `{pkg}`\n"
+        f"- **Engine tip:** `{tip}`\n"
+        f"- **PoC run:** `{run}`\n"
+        f"- **Contract:** `.qa/design/storypipe-hand-integration.md`\n\n"
+        "SVG capsule is archived history only — not acceptance. "
+        "CLI: `storypipe procedural-hand --experimental`.\n"
+    )
+    (run.parent / "PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md").write_text(pointer, encoding="utf-8")
+    qa_ptr = Path(__file__).resolve().parents[3] / ".qa" / "evidence" / "hand-integration" / "VISUAL_REVIEW_POINTER.md"
+    qa_ptr.parent.mkdir(parents=True, exist_ok=True)
+    qa_ptr.write_text(pointer, encoding="utf-8")
     return manifest
 
 

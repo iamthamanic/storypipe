@@ -1,0 +1,96 @@
+{
+  "schema": "storypipe.hand_integration.baseline/1.0",
+  "frozen_at": "2026-12-13T23:00:00Z",
+  "baseline_engine_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+  "handhold_commit": "270b74ee4d5c64f8e7d7ac19aea760115d3aba59",
+  "webxr_assets_commit": "f4992299601614adbfefd398dc8e281556bb7444",
+  "rejected_review_id": "PH-REV-20261213-2316",
+  "prior_rejected_review_id": "PH-REV-20261212-1348",
+  "assets": {
+    "webxr-right.glb": {
+      "path": "experimental/procedural-hand-three/assets/webxr-right.glb",
+      "sha256": "291790c14f7f88a7f9bd35330c47392ed8e8d395ae6728f4bb7089f1bc1f2b96"
+    },
+    "webxr-left.glb": {
+      "path": "experimental/procedural-hand-three/assets/webxr-left.glb",
+      "sha256": "bc67783144944ea1cda54d9247885825ea5fb9d4651469fe7d00be517a5c2b87"
+    },
+    "medicine_bottle_calibrated.glb": {
+      "path": "experimental/procedural-hand-three/assets/medicine_bottle_calibrated.glb",
+      "sha256": "9d2edeab4cb78ff34c27246ce4e9b7f6106c6b2798c9b06ded43f936e78fe3e9",
+      "aabb_y_min_m": -0.048,
+      "aabb_y_max_m": 0.048,
+      "height_m": 0.096,
+      "radius_m": 0.023
+    },
+    "grips/webxr-right-medicine-bottle.pose.json": {
+      "path": "experimental/procedural-hand-three/assets/grips/webxr-right-medicine-bottle.pose.json",
+      "sha256": "08733dc6eed07c9b1b75ac93aa5b40a1b4e71f0344fc0b1ca73f5091617f70d1"
+    },
+    "grips/webxr-left-medicine-bottle.pose.json": {
+      "path": "experimental/procedural-hand-three/assets/grips/webxr-left-medicine-bottle.pose.json",
+      "sha256": "5b0835d06a43ceab310cd3f4b08f3b88f0043c5c715c3f0eaffda5471dc1f3ba"
+    }
+  },
+  "private_refs": {
+    "phr03": {
+      "path": "~/storypipe-private/evidence-hand-integration/gate0/refs/PHR1348-05_zielreferenz_PHR-03.png",
+      "sha256": "82d18d3080e42825994a0f32508086fb7fa9e0cca87a1a2a627f11220e338c50",
+      "required_for": ["g03", "g05", "g06"],
+      "public_repo": false
+    }
+  },
+  "tolerances_pre_fix": {
+    "note": "Frozen BEFORE G01–G04 fixes. Do not loosen after FAIL without explicit approval.",
+    "bone_position_mm": 0.1,
+    "bone_rotation_deg": 0.1,
+    "skinned_vertex_mm": 0.2,
+    "skin_contact_mm": 2.0,
+    "skin_contact_mm_source": "Handhold upstream default (Gate 0); Katulu recalibration may tighten, never loosen without approval",
+    "max_slip_mm": 1.0,
+    "max_slip_mm_source": "Handhold motion-check default",
+    "units": "meters in engine; millimetres in QA reports"
+  },
+  "known_baseline_defects_red": [
+    {
+      "id": "RED-POSE-POSITION-DROP",
+      "gates": ["g01"],
+      "summary": "blend_bones and app.js apply quaternion only; Handhold free-bone local position discarded",
+      "files": [
+        "src/storypipe/procedural/handhold_grip.py:blend_bones",
+        "experimental/procedural-hand-three/src/app.js:applyBoneLocals"
+      ]
+    },
+    {
+      "id": "RED-PROP-MESH-MISMATCH",
+      "gates": ["g01", "g02"],
+      "summary": "Renderer builds parametric cylinder (~0.07–0.124 m) instead of loading medicine_bottle_calibrated.glb (0.096 m AABB)",
+      "files": [
+        "experimental/procedural-hand-three/src/app.js:buildBottleFromSpec",
+        "src/storypipe/procedural/three_export.py:prop"
+      ]
+    },
+    {
+      "id": "RED-APPROACH-STATIC",
+      "gates": ["g04"],
+      "summary": "approach phase keeps constant hand_approach and t_hold=0; first frames identical",
+      "files": ["src/storypipe/procedural/handhold_grip.py:sample_skinned_clip"]
+    },
+    {
+      "id": "RED-PLACE-MATRIX-LERP",
+      "gates": ["g04"],
+      "summary": "place interpolates 4x4 matrix elements instead of rigid TRS/quaternion",
+      "files": ["src/storypipe/procedural/handhold_grip.py:sample_skinned_clip place"]
+    },
+    {
+      "id": "RED-OUTLINE-NOT-ADDED",
+      "gates": ["g03"],
+      "summary": "styleHandMaterials clones outline mesh but never adds it to the scene",
+      "files": ["experimental/procedural-hand-three/src/app.js:styleHandMaterials"]
+    }
+  ],
+  "gates": ["g00", "g01", "g02", "g03", "g04", "g05", "g06", "g07"],
+  "ready_requires": ["g00", "g01", "g02", "g03", "g04", "g05"],
+  "production_requires": ["g00", "g01", "g02", "g03", "g04", "g05", "g06", "g07"],
+  "visual_external_separate": true
+}

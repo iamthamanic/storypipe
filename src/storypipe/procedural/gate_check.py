@@ -1,0 +1,626 @@
+"""Fail-closed hand-integration acceptance gates (PH-G00 … PH-G07).
+
+Evaluates raw evidence artefacts and exit codes. Never invents PASS from test
+counts or a bare status flag. Missing later checks are BLOCKED, not dummy PASS.
+External visual PASS (GrokBot / human) stays separate from technical READY.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..errors import StoryPipeError
+
+REPO = Path(__file__).resolve().parents[3]
+BASELINE_PATH = REPO / ".qa/acceptance/hand-integration-baseline.json"
+EVIDENCE_ROOT = REPO / ".qa/evidence/hand-integration"
+PRIVATE_EVIDENCE = Path.home() / "storypipe-private/evidence-hand-integration"
+
+GATE_IDS = ("g00", "g01", "g02", "g03", "g04", "g05", "g06", "g07")
+TECHNICAL_READY = ("g00", "g01", "g02", "g03", "g04", "g05")
+
+VALID_STATUSES = frozenset({"PASS", "FAIL", "BLOCKED", "NOT_IMPLEMENTED", "WAITING_HUMAN", "SKIP"})
+# SKIP of a required check is never READY.
+BLOCKING = frozenset({"FAIL", "BLOCKED", "NOT_IMPLEMENTED", "WAITING_HUMAN", "SKIP"})
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_baseline(path: Path | None = None) -> dict:
+    p = Path(path) if path else BASELINE_PATH
+    if not p.is_file():
+        raise StoryPipeError("GATE_BASELINE_MISSING", f"baseline not found: {p}", stage="g00")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def git_head(repo: Path | None = None) -> str:
+    root = Path(repo) if repo else REPO
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        raise StoryPipeError("GATE_GIT_HEAD", f"cannot read git HEAD: {e}", stage="g00") from e
+    return out
+
+
+def git_dirty(repo: Path | None = None) -> bool:
+    root = Path(repo) if repo else REPO
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return True
+    return bool(out.strip())
+
+
+@dataclass
+class GateResult:
+    gate: str
+    status: str
+    reasons: list[str] = field(default_factory=list)
+    evidence: dict[str, Any] = field(default_factory=dict)
+    exit_code: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "gate": self.gate,
+            "status": self.status,
+            "reasons": list(self.reasons),
+            "evidence": dict(self.evidence),
+            "exit_code": int(self.exit_code),
+        }
+
+
+def _fail(gate: str, *reasons: str, evidence: dict | None = None, code: int = 1) -> GateResult:
+    return GateResult(gate=gate, status="FAIL", reasons=list(reasons), evidence=evidence or {}, exit_code=code)
+
+
+def _pass(gate: str, *, evidence: dict | None = None, reasons: list[str] | None = None) -> GateResult:
+    return GateResult(gate=gate, status="PASS", reasons=list(reasons or []), evidence=evidence or {}, exit_code=0)
+
+
+def _blocked(gate: str, *reasons: str, evidence: dict | None = None) -> GateResult:
+    return GateResult(
+        gate=gate, status="BLOCKED", reasons=list(reasons), evidence=evidence or {}, exit_code=2
+    )
+
+
+def _not_impl(gate: str, *reasons: str) -> GateResult:
+    return GateResult(
+        gate=gate, status="NOT_IMPLEMENTED", reasons=list(reasons), evidence={}, exit_code=3
+    )
+
+
+def verify_asset_pins(baseline: dict, *, repo: Path | None = None) -> list[str]:
+    """Return error strings for missing or hash-mismatched pinned assets."""
+    root = Path(repo) if repo else REPO
+    errs: list[str] = []
+    assets = baseline.get("assets") or {}
+    if not assets:
+        errs.append("baseline.assets empty")
+        return errs
+    for name, meta in assets.items():
+        rel = meta.get("path")
+        expect = meta.get("sha256")
+        if not rel or not expect:
+            errs.append(f"{name}: missing path/sha256 in baseline")
+            continue
+        path = root / rel
+        if not path.is_file():
+            errs.append(f"{name}: file missing at {rel}")
+            continue
+        got = _sha256(path)
+        if got != expect:
+            errs.append(f"{name}: sha256 mismatch got={got} expected={expect}")
+    return errs
+
+
+def verify_private_phr03(baseline: dict) -> list[str]:
+    refs = (baseline.get("private_refs") or {}).get("phr03") or {}
+    path_s = refs.get("path") or ""
+    expect = refs.get("sha256")
+    path = Path(path_s).expanduser()
+    if not path_s:
+        return ["phr03 path missing in baseline"]
+    if not path.is_file():
+        return [f"phr03 missing (private): {path}"]
+    if expect and _sha256(path) != expect:
+        return [f"phr03 sha256 mismatch at {path}"]
+    return []
+
+
+def detect_pose_position_drop(*, side: str = "right") -> dict[str, Any]:
+    """Reproduce RED-POSE-POSITION-DROP on current blend_bones output.
+
+    Handhold free bones carry local ``position``; StoryPipe blend must preserve it.
+    """
+    from .handhold_grip import blend_bones, load_validated_grip
+
+    grip = load_validated_grip(side=side)
+    pose_bones = {b["name"]: b for b in (grip.pose.get("bones") or []) if "name" in b}
+    blended = blend_bones(grip.pose, t_hold=1.0)
+    missing_pos: list[str] = []
+    dropped: list[dict] = []
+    for b in blended:
+        name = b.get("name")
+        src = pose_bones.get(name) or {}
+        if "position" not in src:
+            continue
+        if "position" not in b:
+            missing_pos.append(str(name))
+            dropped.append({
+                "name": name,
+                "source_position": src["position"],
+                "blended_keys": sorted(b.keys()),
+            })
+    return {
+        "side": side,
+        "source_bones_with_position": sum(1 for b in pose_bones.values() if "position" in b),
+        "blended_bones": len(blended),
+        "missing_position_count": len(missing_pos),
+        "missing_position_bones": missing_pos,
+        "samples": dropped[:5],
+        "defect": len(missing_pos) > 0,
+    }
+
+
+def detect_prop_mesh_mismatch() -> dict[str, Any]:
+    """Detect RED-PROP-MESH-MISMATCH: job prop dims vs calibrated GLB + renderer load path."""
+    baseline = load_baseline()
+    bottle = baseline["assets"]["medicine_bottle_calibrated.glb"]
+    glb_h = float(bottle["height_m"])
+    from .three_export import export_clip_json
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        doc = export_clip_json(None, out_path=Path(td) / "job.json", n_frames=4)
+    prop = doc.get("prop") or {}
+    export_h = float(prop.get("height") or 0.0)
+    app_js = (REPO / "experimental/procedural-hand-three/src/app.js").read_text(encoding="utf-8")
+    # Acceptance path must load the pinned GLB (not silent parametric default).
+    loads_prop_glb = "job.assets?.prop_glb_url" in app_js or "job.assets.prop_glb_url" in app_js
+    requires_glb = "prop_glb_url required" in app_js
+    allow_parametric = bool(prop.get("allow_parametric"))
+    height_mismatch = abs(export_h - glb_h) > 0.005
+    defect = height_mismatch or (not loads_prop_glb) or (not requires_glb) or allow_parametric
+    return {
+        "glb_height_m": glb_h,
+        "export_prop_height_m": export_h,
+        "height_delta_m": abs(export_h - glb_h),
+        "app_uses_buildBottleFromSpec": "buildBottleFromSpec" in app_js,
+        "app_loads_prop_glb_mesh": loads_prop_glb and requires_glb,
+        "allow_parametric": allow_parametric,
+        "defect": defect,
+    }
+
+
+def check_g00(*, repo: Path | None = None, require_phr03: bool = False) -> GateResult:
+    """G00: pinned baseline + executable gate infra + archived RED defects."""
+    root = Path(repo) if repo else REPO
+    baseline = load_baseline()
+    head = git_head(root)
+    pin = baseline.get("baseline_engine_sha")
+    evidence: dict[str, Any] = {"git_head": head, "baseline_sha": pin}
+
+    pin_errs = verify_asset_pins(baseline, repo=root)
+    if pin_errs:
+        return _fail("g00", *pin_errs, evidence=evidence)
+
+    # PHR-03 is required for later gates; G00 records availability without blocking
+    # the baseline freeze when private store is absent (then g03+ BLOCKED).
+    phr_errs = verify_private_phr03(baseline)
+    evidence["phr03"] = {"ok": not phr_errs, "errors": phr_errs}
+    if require_phr03 and phr_errs:
+        return _blocked("g00", *phr_errs, evidence=evidence)
+
+    # Demonstrate known RED detectors still return structured findings on tip.
+    pose_red = detect_pose_position_drop(side="right")
+    prop_red = detect_prop_mesh_mismatch()
+    evidence["red_pose_position"] = pose_red
+    evidence["red_prop_mesh"] = prop_red
+
+    red_dir = EVIDENCE_ROOT / "g00"
+    red_dir.mkdir(parents=True, exist_ok=True)
+    red_path = red_dir / "baseline_red.json"
+    red_doc = {
+        "engine_sha": head,
+        "baseline_engine_sha": pin,
+        "pose_position_drop": pose_red,
+        "prop_mesh_mismatch": prop_red,
+        "known_defects": baseline.get("known_baseline_defects_red"),
+    }
+    red_path.write_text(json.dumps(red_doc, indent=2), encoding="utf-8")
+    evidence["red_archive"] = str(red_path.relative_to(root))
+
+    # G00 itself PASSes when pins + infra + RED archive exist.
+    # Known defects being present is expected on the RED baseline — they do not
+    # fail G00; they fail G01+/READY until fixed and re-evidenced.
+    reasons = [
+        "asset pins verified",
+        f"RED archive written ({red_path.name})",
+        f"pose_position_defect={pose_red['defect']}",
+        f"prop_mesh_defect={prop_red['defect']}",
+    ]
+    if head != pin:
+        reasons.append(
+            f"WARNING: working HEAD {head[:12]} != frozen baseline {pin[:12]} "
+            "(expected after fixes; G00 pin still verified against files)"
+        )
+    return _pass("g00", evidence=evidence, reasons=reasons)
+
+
+def _load_gate_record(gate: str) -> GateResult | None:
+    """Load a previously written gate result from evidence dir if present."""
+    for base in (EVIDENCE_ROOT / gate, PRIVATE_EVIDENCE / gate):
+        path = base / "result.json"
+        if not path.is_file():
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return _fail(gate, f"corrupt result.json at {path}")
+        status = str(doc.get("status") or "").upper()
+        if status not in VALID_STATUSES:
+            return _fail(gate, f"invalid status {status!r} in {path}")
+        # Bare PASS without raw_evidence / command is rejected.
+        if status == "PASS":
+            raw = doc.get("raw_evidence")
+            cmd = doc.get("command")
+            if not raw and not cmd and not doc.get("pytest_nodeids"):
+                return _fail(
+                    gate,
+                    "PASS flag without raw_evidence/command/pytest_nodeids (fail-closed)",
+                    evidence={"path": str(path)},
+                )
+        return GateResult(
+            gate=gate,
+            status=status,
+            reasons=list(doc.get("reasons") or []),
+            evidence=dict(doc.get("evidence") or {"record": str(path)}),
+            exit_code=int(doc.get("exit_code") or (0 if status == "PASS" else 1)),
+        )
+    return None
+
+
+def check_g01() -> GateResult:
+    """G01: bone local position+quaternion transfer + prop GLB identity."""
+    pose_red = detect_pose_position_drop(side="right")
+    pose_left = detect_pose_position_drop(side="left")
+    prop_red = detect_prop_mesh_mismatch()
+    evidence = {"right": pose_red, "left": pose_left, "prop": prop_red}
+    reasons: list[str] = []
+    if pose_red["defect"]:
+        reasons.append(
+            f"RED-POSE-POSITION-DROP right: {pose_red['missing_position_count']} bones lack position"
+        )
+    if pose_left["defect"]:
+        reasons.append(
+            f"RED-POSE-POSITION-DROP left: {pose_left['missing_position_count']} bones lack position"
+        )
+    if prop_red["defect"]:
+        reasons.append(
+            f"RED-PROP-MESH-MISMATCH export_h={prop_red['export_prop_height_m']} "
+            f"glb_h={prop_red['glb_height_m']} loads_glb={prop_red['app_loads_prop_glb_mesh']}"
+        )
+    rec = _load_gate_record("g01")
+    if reasons:
+        # Prefer live detector over stale PASS record.
+        return _fail("g01", *reasons, evidence=evidence)
+    if rec and rec.status == "PASS":
+        return rec
+    return _pass("g01", evidence=evidence, reasons=["position+prop parity detectors clean"])
+
+
+def check_g02() -> GateResult:
+    """G02: skinned fingertip surface vs rendered prop contact (issue #6)."""
+    from .skin_contact import evaluate_contact, run_contact_measure
+
+    evid_dir = EVIDENCE_ROOT / "g02"
+    evid_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        right = run_contact_measure(
+            side="right",
+            out_path=evid_dir / "contact_right.json",
+        )
+        left = run_contact_measure(
+            side="left",
+            out_path=evid_dir / "contact_left.json",
+        )
+        neg = run_contact_measure(
+            side="right",
+            out_path=evid_dir / "contact_right_offset15mm.json",
+            mutate_offset_mm=15.0,
+        )
+    except StoryPipeError as e:
+        return _blocked("g02", e.message, evidence={"error": e.as_dict()})
+
+    reasons: list[str] = []
+    reasons.extend(f"right:{x}" for x in evaluate_contact(right, expect_ok=True))
+    reasons.extend(f"left:{x}" for x in evaluate_contact(left, expect_ok=True))
+    reasons.extend(f"neg5mm:{x}" for x in evaluate_contact(neg, expect_ok=False))
+    evidence = {
+        "right_ok": right.get("ok"),
+        "left_ok": left.get("ok"),
+        "neg_ok": neg.get("ok"),
+        "right_fingers": right.get("contacting_bones"),
+        "left_fingers": left.get("contacting_bones"),
+        "paths": {
+            "right": str((evid_dir / "contact_right.json").relative_to(REPO)),
+            "left": str((evid_dir / "contact_left.json").relative_to(REPO)),
+            "neg": str((evid_dir / "contact_right_offset15mm.json").relative_to(REPO)),
+        },
+    }
+    if reasons:
+        return _fail("g02", *reasons, evidence=evidence)
+    return _pass(
+        "g02",
+        evidence=evidence,
+        reasons=["L/R skinned contact within 2mm; 15mm away-offset negative fails"],
+    )
+
+
+def check_g03() -> GateResult:
+    """G03: Katulu palette / outline / calibrated prop proportions (issue #7)."""
+    phr = verify_private_phr03(load_baseline())
+    if phr:
+        return _blocked("g03", *phr, "Katulu calibration requires PHR-03")
+    from .three_export import export_clip_json
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        doc = export_clip_json(None, out_path=Path(td) / "j.json", n_frames=4)
+    mats = doc.get("materials") or {}
+    prop = doc.get("prop") or {}
+    reasons: list[str] = []
+    if mats.get("fill") not in ("#aab494", "#8d9776"):
+        reasons.append(f"fill colour {mats.get('fill')!r} not Katulu")
+    if mats.get("stroke") != "#302c32":
+        reasons.append(f"stroke {mats.get('stroke')!r} != #302c32")
+    if mats.get("bottle_body") != "#c98e4d":
+        reasons.append("bottle_body colour mismatch")
+    if abs(float(prop.get("height") or 0) - 0.096) > 0.005:
+        reasons.append(f"prop height {prop.get('height')} != 0.096m PHR/series")
+    app_js = (REPO / "experimental/procedural-hand-three/src/app.js").read_text(encoding="utf-8")
+    if "outlineAdded" not in app_js or "isOutline" not in app_js:
+        reasons.append("hand outline not added to scene (styleHandMaterials)")
+    evidence = {"materials": mats, "prop_height": prop.get("height"), "phr03_ok": True}
+    if reasons:
+        return _fail("g03", *reasons, evidence=evidence)
+    return _pass("g03", evidence=evidence, reasons=["Katulu palette + outline + 0.096m bottle"])
+
+
+def check_g04() -> GateResult:
+    """G04: approach motion + rigid place + lift (issue #8)."""
+    from .handhold_grip import load_validated_grip, sample_skinned_clip
+
+    def det3(m: list[float]) -> float:
+        a = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
+        return (
+            a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+            - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+        )
+
+    grip = load_validated_grip(side="right")
+    frames = sample_skinned_clip(grip, n_frames=36, fps=24)
+    approach = [f for f in frames if f["phase"] == "approach"]
+    place = [f for f in frames if f["phase"] == "place"]
+    hold_y = [f["prop_world"][13] for f in frames if f["phase"] == "hold"]
+    lift_y = [f["prop_world"][13] for f in frames if f["phase"] == "lift"]
+    reasons: list[str] = []
+    if len(approach) < 2 or approach[0]["hand_world"] == approach[-1]["hand_world"]:
+        reasons.append("approach phase static (no hand motion)")
+    for f in place:
+        if abs(det3(f["hand_world"]) - 1.0) > 1e-3:
+            reasons.append(f"place frame {f['i']} non-rigid det3={det3(f['hand_world']):.4f}")
+            break
+    if not hold_y or not lift_y or max(lift_y) - min(hold_y) < 0.01:
+        reasons.append("lift does not raise prop ≥10mm vs hold")
+    evidence = {
+        "approach_frames": len(approach),
+        "place_frames": len(place),
+        "lift_delta_m": (max(lift_y) - min(hold_y)) if hold_y and lift_y else None,
+    }
+    if reasons:
+        return _fail("g04", *reasons, evidence=evidence)
+    return _pass("g04", evidence=evidence, reasons=["approach moves; place rigid; lift visible"])
+
+
+def check_g05() -> GateResult:
+    """G05: reproducible candidate package + READY evidence (issue #9)."""
+    rec = _load_gate_record("g05")
+    if rec:
+        return rec
+    # Require package-lock + prior technical gates.
+    lock = REPO / "experimental/procedural-hand-three/package-lock.json"
+    reasons: list[str] = []
+    if not lock.is_file():
+        reasons.append("package-lock.json missing (npm ci pin required)")
+    for g in ("g00", "g01", "g02", "g03", "g04"):
+        st = run_gate(g).status
+        if st != "PASS":
+            reasons.append(f"prerequisite {g}={st}")
+    if reasons:
+        return _fail("g05", *reasons)
+    return _not_impl(
+        "g05",
+        "technical prereqs OK but READY package/manifest not yet written — run candidate build",
+    )
+
+
+def check_g06() -> GateResult:
+    rec = _load_gate_record("g06")
+    if rec:
+        return rec
+    return _blocked(
+        "g06",
+        "WAITING_HUMAN / independent GrokBot VISUAL PASS required (issue #10); no self-approval",
+    )
+
+
+def check_g07() -> GateResult:
+    rec = _load_gate_record("g07")
+    if rec:
+        return rec
+    return _blocked("g07", "production integration blocked until g06 human approval (issue #11)")
+
+
+CHECKERS = {
+    "g00": check_g00,
+    "g01": check_g01,
+    "g02": check_g02,
+    "g03": check_g03,
+    "g04": check_g04,
+    "g05": check_g05,
+    "g06": check_g06,
+    "g07": check_g07,
+}
+
+
+def run_gate(gate: str, **kwargs) -> GateResult:
+    g = gate.lower().strip()
+    if g not in CHECKERS:
+        raise StoryPipeError("GATE_UNKNOWN", f"unknown gate {gate!r}; expected {GATE_IDS}", stage="gate")
+    fn = CHECKERS[g]
+    if g == "g00":
+        return fn(**kwargs)  # type: ignore[misc]
+    return fn()  # type: ignore[misc]
+
+
+def write_gate_result(result: GateResult, *, private: bool = False) -> Path:
+    base = (PRIVATE_EVIDENCE if private else EVIDENCE_ROOT) / result.gate
+    base.mkdir(parents=True, exist_ok=True)
+    path = base / "result.json"
+    doc = result.to_dict()
+    doc["schema"] = "storypipe.hand_integration.gate_result/1.0"
+    # For PASS records written by builders, require callers to attach raw fields.
+    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return path
+
+
+def aggregate(
+    *,
+    gates: tuple[str, ...] | None = None,
+    mode: str = "ready",
+    allow_dirty: bool = False,
+) -> dict[str, Any]:
+    """Aggregate gate results. Fail closed.
+
+    mode:
+      - ``matrix``: report all requested gates, exit 0 only if none FAIL (BLOCKED ok)
+      - ``ready``: READY_FOR_REVIEW requires TECHNICAL_READY all PASS; else not ready
+      - ``production``: all g00–g07 PASS including human g06
+    """
+    wanted = gates or GATE_IDS
+    results: dict[str, GateResult] = {}
+    for g in wanted:
+        results[g] = run_gate(g)
+
+    head = git_head()
+    dirty = git_dirty()
+    matrix = {g: results[g].to_dict() for g in wanted}
+
+    blocking_reasons: list[str] = []
+    if dirty and not allow_dirty and mode in ("ready", "production"):
+        blocking_reasons.append("dirty git tree — refuse READY/production")
+
+    def _status_blocks_ready(st: str) -> bool:
+        return st in BLOCKING
+
+    ready_ok = True
+    for g in TECHNICAL_READY:
+        st = results[g].status if g in results else "NOT_IMPLEMENTED"
+        if _status_blocks_ready(st):
+            ready_ok = False
+            blocking_reasons.append(f"{g}={st}")
+
+    prod_ok = ready_ok
+    for g in ("g06", "g07"):
+        st = results[g].status if g in results else "NOT_IMPLEMENTED"
+        if st != "PASS":
+            prod_ok = False
+            if mode == "production":
+                blocking_reasons.append(f"{g}={st}")
+
+    # Reject SKIP anywhere in required set.
+    for g, r in results.items():
+        if r.status == "SKIP" and g in (TECHNICAL_READY if mode != "production" else GATE_IDS):
+            ready_ok = False
+            prod_ok = False
+            blocking_reasons.append(f"{g}=SKIP (required checks may not skip)")
+
+    if mode == "ready":
+        status = "READY_FOR_REVIEW" if ready_ok and not blocking_reasons else "NOT_READY"
+        ok = status == "READY_FOR_REVIEW"
+    elif mode == "production":
+        status = "PRODUCTION_OK" if prod_ok and not blocking_reasons else "NOT_READY"
+        ok = status == "PRODUCTION_OK"
+    else:
+        # matrix: exit non-zero if any FAIL (BLOCKED/NOT_IMPLEMENTED reported but exit 0
+        # only when no FAIL — still useful for dashboards)
+        any_fail = any(r.status == "FAIL" for r in results.values())
+        status = "MATRIX_FAIL" if any_fail else "MATRIX_OK"
+        ok = not any_fail
+
+    exit_code = 0 if ok else 1
+    return {
+        "ok": ok,
+        "status": status,
+        "mode": mode,
+        "engine_sha": head,
+        "dirty": dirty,
+        "matrix": matrix,
+        "blocking_reasons": blocking_reasons,
+        "visual_external": "separate — GrokBot/human PASS not implied by technical READY",
+        "exit_code": exit_code,
+    }
+
+
+def assert_evidence_record_valid(doc: dict) -> list[str]:
+    """Negative-test helper: list violations for a claimed gate evidence doc."""
+    errs: list[str] = []
+    status = str(doc.get("status") or "").upper()
+    if status == "SKIP":
+        errs.append("SKIP not allowed for required gate evidence")
+    if status == "PASS":
+        if not doc.get("raw_evidence") and not doc.get("command") and not doc.get("pytest_nodeids"):
+            errs.append("PASS without raw evidence")
+        if doc.get("pass_flag_only"):
+            errs.append("bare pass_flag_only rejected")
+        eng = doc.get("engine_sha")
+        if eng and eng != git_head() and doc.get("require_current_head", True):
+            # Stale relative to HEAD when require_current_head
+            if doc.get("stale_ok"):
+                pass
+            else:
+                # Only error when explicitly marked as claiming current tip
+                if doc.get("claims_current_tip"):
+                    errs.append(f"stale engine_sha {eng} != HEAD")
+        expect_hash = doc.get("artifact_sha256_expected")
+        art = doc.get("artifact_path")
+        if expect_hash and art:
+            p = Path(str(art)).expanduser()
+            if not p.is_file():
+                errs.append(f"artifact missing: {art}")
+            elif _sha256(p) != expect_hash:
+                errs.append("artifact sha256 mismatch (stale/manipulated)")
+    if "engine_sha_expected" in doc and doc.get("engine_sha") != doc["engine_sha_expected"]:
+        errs.append("wrong commit/hash vs expected")
+    return errs
