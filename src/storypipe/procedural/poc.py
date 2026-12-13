@@ -16,9 +16,8 @@ from pathlib import Path
 
 from ..errors import StoryPipeError
 from . import POC_SCHEMA
-from .grasp import best_grasp, grasp_to_dict, search_grasps
-from .hand import HandProportions, build_bones, fk
-from .motion import assert_no_slip, sample_clip
+from .hand import HandProportions
+from .handhold_grip import load_validated_grip
 from .object import KATULU_MEDICINE_BOTTLE
 from .scene import (
     S2_CAMERA_DOC,
@@ -29,8 +28,7 @@ from .scene import (
     forearm_attach_anchor,
     scene_manifest,
 )
-from .svg_render import render_frame
-from .three_export import export_clip_json
+from .three_export import export_clip_json, stage_assets_into
 
 
 VIEWS = ("front", "side", "q34")
@@ -473,85 +471,68 @@ def assemble_visual_review(run: Path, clip, *, props: HandProportions, tip: str,
 def run_poc(*, out_dir: Path | None = None, n_frames: int = 48, fps: int = 24,
             side: str = "right", make_mp4: bool = True, compare_s2: bool = True,
             width: int = 480, height: int = 480) -> dict:
-    out = Path(out_dir or (Path.home() / "storypipe-private/evidence-procedural-hand"))
+    """Skinned Handhold-authority PoC. SVG capsule is not an acceptance path."""
+    del width, height  # SVG raster size unused on skinned path
+    out = Path(out_dir or (Path.home() / "storypipe-private/evidence-hand-integration"))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run = out / f"poc-{stamp}"
-    frames_dir = run / "frames"
-    views_dir = run / "views"
-    seq_dir = run / "seq"
-    for d in (frames_dir, views_dir, seq_dir):
-        d.mkdir(parents=True, exist_ok=True)
+    run.mkdir(parents=True, exist_ok=True)
 
     tip = _engine_tip_sha()
     props = HandProportions.katulu_rig2()
     bottle = KATULU_MEDICINE_BOTTLE
     cam = POC_CLOSEUP_CAMERA
 
-    cands = search_grasps(bottle, side=side, props=props, yaw_samples=16)
-    try:
-        grasp = best_grasp(bottle, side=side, props=props, yaw_samples=16)
-        grasp_ok = True
-        grasp_err = None
-    except RuntimeError as e:
-        grasp = cands[0]
-        grasp_ok = False
-        grasp_err = str(e)
+    grip = load_validated_grip(side=side)
+    stage_assets_into(run, grip)
 
-    clip = sample_clip(grasp, n_frames=n_frames, fps=fps, side=side)
-    slip = assert_no_slip(clip, grasp, bottle)
+    three_job = run / "three_poses.json"
+    job_doc = export_clip_json(
+        None, out_path=three_job, n_frames=n_frames, side=side, grip=grip, fps=fps,
+    )
+    three_out = run / "three_renders"
+    _run_three_renderer(three_job, three_out, frames="all")
 
-    bones = build_bones(props, side=side)
-    pen_issues = []
-    finger_order_ok = True
-    from .grasp import _point_pen
-    for i, st in enumerate(clip):
-        if st.phase not in ("hold", "lift", "rotate", "place"):
-            continue
-        joints = fk(bones, st.pose, props, wrist_xyz=st.wrist_xyz, wrist_yaw=st.wrist_yaw,
-                    wrist_pitch=st.wrist_pitch, wrist_roll=st.wrist_roll)
-        for j in joints:
-            if not j.name.endswith("_2"):
-                continue
-            pen = _point_pen(bottle, j.tip, j.radius)
-            if pen > 0.01:
-                pen_issues.append(f"f{i}:{j.name}:pen={pen:.4f}")
-        tips = {j.name.split("_")[0]: j.tip for j in joints if j.name.endswith("_2")}
-        if not all(k in tips for k in ("thumb", "index", "middle", "ring", "pinky")):
-            finger_order_ok = False
-        elif len({(round(tips[k][0], 3), round(tips[k][1], 3), round(tips[k][2], 3)) for k in tips}) < 5:
-            finger_order_ok = False
-
-    key_idxs = sorted({0, n_frames // 5, n_frames // 3, n_frames // 2, (2 * n_frames) // 3, n_frames - 1})
-    # Also pin phase representatives
-    for ph in ("close", "hold", "lift", "rotate", "place", "release"):
-        key_idxs.append(_phase_index(clip, ph))
-    key_idxs = sorted(set(key_idxs))
-
-    for view in VIEWS:
-        vdir = views_dir / view
-        vdir.mkdir(exist_ok=True)
-        sdir = seq_dir / view
-        sdir.mkdir(exist_ok=True)
-        for i in key_idxs:
-            svg = render_frame(clip[i], view=view, side=side, props=props, cam=cam,
-                               width=width, height=height, bottle=bottle)
-            (vdir / f"k{i:03d}.svg").write_text(svg, encoding="utf-8")
-            _cairosvg_png(svg, vdir / f"k{i:03d}.png")
-        for i, st in enumerate(clip):
-            svg = render_frame(st, view=view, side=side, props=props, cam=cam,
-                               width=width, height=height, bottle=bottle)
-            (sdir / f"f{i:04d}.svg").write_text(svg, encoding="utf-8")
-            _cairosvg_png(svg, sdir / f"f{i:04d}.png")
-            if view == "front":
-                (frames_dir / f"f{i:04d}.svg").write_text(svg, encoding="utf-8")
-                _cairosvg_png(svg, frames_dir / f"f{i:04d}.png")
-
+    # Encode MP4s from fresh Three.js sequences only (never SVG capsules).
     mp4s: dict[str, str | None] = {}
     if make_mp4:
         for view in VIEWS:
-            dest = run / f"procedural_grab_{view}.mp4"
-            got = _ffmpeg_mp4(seq_dir / view, "f%04d.png", dest, fps)
-            mp4s[view] = str(got) if got else None
+            # ffmpeg needs sequential %04d — rewrite to numbered links.
+            src = three_out / view
+            seq = run / "seq_three" / view
+            seq.mkdir(parents=True, exist_ok=True)
+            pngs = sorted(src.glob("f*_*.png"))
+            for i, p in enumerate(pngs):
+                dest = seq / f"f{i:04d}.png"
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                dest.symlink_to(p.resolve())
+            dest_mp4 = run / f"procedural_grab_{view}.mp4"
+            got = _ffmpeg_mp4(seq, "f%04d.png", dest_mp4, fps)
+            if got is None:
+                raise StoryPipeError(
+                    "THREE_MP4_ENCODE_FAILED",
+                    f"ffmpeg failed for view {view}",
+                    stage="procedural.encode",
+                )
+            mp4s[view] = str(got)
+
+    # Lift vs hold must differ in world Y on linked frames (Gate 4 motion).
+    hold_ys = [f["prop_world"][13] for f in job_doc["frames"] if f["phase"] == "hold"]
+    lift_ys = [f["prop_world"][13] for f in job_doc["frames"] if f["phase"] == "lift"]
+    if not hold_ys or not lift_ys:
+        raise StoryPipeError(
+            "MOTION_PHASES_MISSING",
+            f"hold/lift missing in clip phases={[f['phase'] for f in job_doc['frames']]}",
+            stage="procedural.motion",
+        )
+    lift_delta = max(lift_ys) - min(hold_ys)
+    if lift_delta < 0.01:
+        raise StoryPipeError(
+            "MOTION_LIFT_INVISIBLE",
+            f"hold/lift prop Y delta {lift_delta:.5f} < 0.01 m",
+            stage="procedural.motion",
+        )
 
     s2_paths = {}
     if compare_s2:
@@ -560,52 +541,40 @@ def run_poc(*, out_dir: Path | None = None, n_frames: int = 48, fps: int = 24,
             p = s2_root / name
             if p.is_file():
                 s2_paths[name] = str(p)
-        rep = s2_root / "S2_GRAB_24fps_reports"
-        if rep.is_dir():
-            s2_paths["reports"] = str(rep)
-        (run / "S2_COMPARISON.md").write_text(
-            "# S2 comparison\n\n"
-            f"- Stable GrokBot package: `{out / 'VISUAL_REVIEW_FOR_GROKBOT'}`\n"
-            f"- PoC q34 MP4: `{mp4s.get('q34')}`\n"
-            f"- S2: `{s2_paths.get('S2_GRAB_24fps.mp4')}`\n",
-            encoding="utf-8",
-        )
 
     acceptance = {
-        "grasp_holds": grasp_ok and grasp.holds,
-        "grasp_error": grasp_err,
-        "no_finger_bottle_penetration": len(pen_issues) == 0,
-        "penetration_samples": pen_issues[:12],
-        "no_slip_while_holding": len(slip) == 0,
-        "slip_samples": slip[:12],
-        "finger_tips_present": finger_order_ok,
+        "renderer": "skinned_glb_threejs",
+        "handhold_stable": grip.stable,
+        "handhold_pose_sha256": grip.pose_sha256,
+        "hand_glb_sha256": grip.hand_sha256,
+        "prop_glb_sha256": grip.prop_sha256,
+        "handedness": grip.handedness,
         "views_rendered": list(VIEWS),
         "primary_view": PRIMARY_VIEW,
-        "forearm_attached": True,
-        "katulu_stroke_tokens": {"stroke": "#302c32", "fill": "#a8b78f", "stroke_width": 2.5},
-        "katulu_proportions": True,
-        "series_bottle_svg": bool(bottle.svg_inner),
+        "frames_all": True,
+        "lift_prop_delta_m": lift_delta,
+        "katulu_stroke_tokens": {"stroke": "#302c32", "fill": "#aab494", "stroke_width": 2.5},
+        "proportions_profile": props.source,
+        "series_bottle_fixture": bottle.source,
         "headless_storypipe_cli": True,
         "production_path_untouched": True,
+        "svg_capsule_acceptance": False,
+        "pending_external_visual_review": True,
         "misses": [
-            "SVG path remains capsule cartoon; Three.js skinned mesh is the next visual prototype (private)",
-            "volume correctives are light mid-ring swell only — not full muscle/joint bags",
+            "WebXR generic-hand is base mesh — Katulu style/silhouette still pending visual PASS",
             "not wired into compose/interact/produce",
-            "both-hands grasp not in this scene",
-            "wrist transition is a stub sleeve, not the series forearm drawing",
-            "style match is series bottle + stroke/fill tokens, not glyph-identical to hold_bottle.svg",
+            "series forearm drawing not bound",
             "S2 is full-body 9:16; PoC is shared-CRS orthographic hand+bottle close-up",
         ],
     }
 
-    hold = next((st for st in clip if st.phase == "hold"), clip[len(clip) // 2])
+    oih = grip.pose.get("objectInHandBone") or {}
     scene = scene_manifest(
         camera=cam,
         anchors=[
-            AnchorRef("wrist", "world", hold.wrist_xyz, "wrist"),
-            forearm_attach_anchor(hold.wrist_xyz),
-            AnchorRef("grip_wrap_M", "medicine_bottle", bottle.center, "grip"),
-            AnchorRef("bottle_origin", "world", hold.bottle_xyz, "contact"),
+            AnchorRef("handBone", "world", (0.0, 0.0, 0.0), grip.hand_bone),
+            AnchorRef("grip_objectInHandBone", "handBone", tuple(oih.get("position") or (0, 0, 0)), "grip"),
+            AnchorRef("bottle_fixture", "world", bottle.center, "contact"),
         ],
     )
 
@@ -617,73 +586,162 @@ def run_poc(*, out_dir: Path | None = None, n_frames: int = 48, fps: int = 24,
         "proportions": props.source,
         "bottle": bottle.source,
         "cameras": {"s2": S2_CAMERA_DOC, "poc_closeup": cam.__dict__, "view_roles": VIEW_TO_S2},
-        "grasp": grasp_to_dict(grasp),
-        "candidates": [{"score": c.score, "holds": c.holds, "yaw": c.approach_yaw, "reason": c.reason}
-                       for c in cands[:8]],
+        "grip": {
+            "handedness": grip.handedness,
+            "handBone": grip.hand_bone,
+            "stable": grip.stable,
+            "pose_sha256": grip.pose_sha256,
+            "hand_sha256": grip.hand_sha256,
+            "prop_sha256": grip.prop_sha256,
+            "pose_path": str(grip.pose_path),
+        },
         "n_frames": n_frames,
         "fps": fps,
         "mp4": mp4s.get(PRIMARY_VIEW) or mp4s.get("front"),
         "mp4s": mp4s,
-        "frames_dir": str(frames_dir),
-        "views_dir": str(views_dir),
+        "three_job": str(three_job),
+        "three_renders": str(three_out),
+        "three_renderer_ok": True,
         "s2_comparison": s2_paths,
         "acceptance": acceptance,
+        "contract": ".qa/design/storypipe-hand-integration.md",
     }
 
-    # Three.js job (shared CRS) — private renderer consumes this; SVG package left intact.
-    three_job = run / "three_poses.json"
-    export_clip_json(grasp, out_path=three_job, n_frames=n_frames, props=props, side=side)
-    three_out = run / "three_renders"
-    three_ok = _run_three_renderer(three_job, three_out)
-    manifest["three_job"] = str(three_job)
-    manifest["three_renders"] = str(three_out) if three_ok else None
-    manifest["three_renderer_ok"] = three_ok
-
-    pkg = assemble_visual_review(run, clip, props=props, tip=tip, fps=fps, man=manifest)
-    manifest["visual_review_package"] = str(pkg)
-    # Next prototype comparison (does NOT modify VISUAL_REVIEW_FOR_GROKBOT).
-    cmp_pkg = assemble_visual_compare_threejs(
-        run, clip, props=props, tip=tip, fps=fps, man=manifest, three_out=three_out if three_ok else None,
-    )
-    manifest["visual_compare_threejs"] = str(cmp_pkg)
-
     (run / "manifest.json").write_text(json.dumps(manifest, indent=2, default=list), encoding="utf-8")
-    (run / "ACCEPTANCE.md").write_text(_acceptance_md(acceptance, run, mp4s, s2_paths, pkg), encoding="utf-8")
 
-    # Pointer in engine reports (for agents who start from the repo)
+    # Review package: Three.js evidence only (SVG capsule is historical, not READY).
+    pkg = _assemble_skinned_review_package(run, tip=tip, fps=fps, man=manifest, three_out=three_out)
+    manifest["visual_review_package"] = str(pkg)
+    (run / "manifest.json").write_text(json.dumps(manifest, indent=2, default=list), encoding="utf-8")
+    (run / "ACCEPTANCE.md").write_text(
+        _acceptance_md(acceptance, run, mp4s, s2_paths, pkg), encoding="utf-8",
+    )
+
     reports = Path(__file__).resolve().parents[3] / "docs" / "reports"
     if reports.is_dir():
         (reports / "PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md").write_text(
             "# Procedural hand — GrokBot visual review pointer\n\n"
-            f"- **SVG capsule package (unchanged inbox):** `{pkg}`\n"
-            f"- **Three.js comparison package:** `{cmp_pkg}`\n"
+            f"**Status:** pending new Review-ID (PH-REV-20261212-1348 was VISUAL FAIL)\n\n"
+            f"- **Skinned Three.js package:** `{pkg}`\n"
             f"- **Engine tip:** `{tip}`\n"
             f"- **PoC run:** `{run}`\n"
-            f"- **S2 run:** `{S2_RUN_ID}`\n\n"
-            "Integration into produce waits for GrokBot visual PASS. "
+            f"- **Contract:** `.qa/design/storypipe-hand-integration.md`\n\n"
+            "SVG capsule is archived history only — not acceptance. "
             "CLI: `storypipe procedural-hand --experimental`.\n",
             encoding="utf-8",
         )
     return manifest
 
 
-def _run_three_renderer(job: Path, out: Path) -> bool:
-    """Invoke experimental (or private) Playwright+Three renderer. Fail soft (SVG PoC still valid)."""
+def _assemble_skinned_review_package(run: Path, *, tip: str, fps: int, man: dict, three_out: Path) -> Path:
+    """Immutable review package for GrokBot — Three.js MP4s + frames, no private series secrets."""
+    root = run.parent
+    pkg = root / f"REVIEW_SKINNED_{run.name}"
+    if pkg.exists():
+        shutil.rmtree(pkg)
+    for sub in ("mp4", "threejs", "docs", "tests", "refs"):
+        (pkg / sub).mkdir(parents=True, exist_ok=True)
+    for view in VIEWS:
+        src = three_out / view
+        if src.is_dir():
+            dest = pkg / "threejs" / view
+            dest.mkdir(parents=True, exist_ok=True)
+            for p in sorted(src.glob("*.png")):
+                shutil.copy2(p, dest / p.name)
+        mp4 = run / f"procedural_grab_{view}.mp4"
+        if mp4.is_file():
+            shutil.copy2(mp4, pkg / "mp4" / mp4.name)
+    if (three_out / "manifest.json").is_file():
+        shutil.copy2(three_out / "manifest.json", pkg / "threejs" / "manifest.json")
+    if (three_out / "SHA256SUMS").is_file():
+        shutil.copy2(three_out / "SHA256SUMS", pkg / "threejs" / "SHA256SUMS")
+    if (run / "three_poses.json").is_file():
+        shutil.copy2(run / "three_poses.json", pkg / "docs" / "three_poses.json")
+    if (run / "manifest.json").is_file():
+        shutil.copy2(run / "manifest.json", pkg / "docs" / "run_manifest.json")
+    phr = Path.home() / "storypipe-private/evidence-hand-integration/gate0/refs/PHR1348-05_zielreferenz_PHR-03.png"
+    if phr.is_file():
+        shutil.copy2(phr, pkg / "refs" / phr.name)
+    (pkg / "COMMITS.txt").write_text(
+        f"Review package for skinned Handhold path\n"
+        f"Engine tip: {tip}\n"
+        f"Handhold: 270b74ee4d5c64f8e7d7ac19aea760115d3aba59\n"
+        f"fps: {fps}\n"
+        f"run: {run}\n",
+        encoding="utf-8",
+    )
+    (pkg / "REVIEW.md").write_text(
+        "# READY candidate — skinned Handhold / WebXR hand\n\n"
+        f"**Engine tip:** `{tip}`\n"
+        "**Gate:** `--experimental` only. No produce / main / PyPI / EP001 r5.\n"
+        "**Self-approval:** evidence only — not a visual PASS.\n\n"
+        "Watch `mp4/procedural_grab_q34.mp4` first. Confirm skinned hand (not capsules), "
+        "visible lift vs hold, and contact.\n",
+        encoding="utf-8",
+    )
+    return pkg
+
+
+def _run_three_renderer(job: Path, out: Path, *, frames: str = "all", timeout_s: int = 600) -> None:
+    """Invoke experimental Playwright+Three skinned renderer. Errors propagate (no fail-soft)."""
     renderer = _three_renderer_path()
     if renderer is None or not renderer.is_file():
-        return False
+        raise StoryPipeError(
+            "THREE_RENDERER_MISSING",
+            "experimental/procedural-hand-three/src/render.mjs not found",
+            stage="procedural.three",
+        )
     out.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ}
+    env = {**os.environ, "E2E_CHANNEL": os.environ.get("E2E_CHANNEL", "chrome")}
     browsers = Path.home() / "storypipe-private/poc/KATULU_EP001_PoC/renderer/.browsers"
     if browsers.is_dir():
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(browsers)
-    r = subprocess.run(
-        ["node", str(renderer), "--job", str(job), "--out", str(out),
-         "--views", "front,side,q34", "--frames", "keyframes", "--size", "640"],
-        capture_output=True, text=True, env=env,
-    )
-    (out / "render_stdout.txt").write_text((r.stdout or "") + "\n" + (r.stderr or ""), encoding="utf-8")
-    return r.returncode == 0 and (out / "manifest.json").is_file()
+    try:
+        r = subprocess.run(
+            [
+                "node", str(renderer),
+                "--job", str(job),
+                "--out", str(out),
+                "--views", "front,side,q34",
+                "--frames", frames,
+                "--size", "640",
+            ],
+            capture_output=True, text=True, env=env, timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise StoryPipeError(
+            "THREE_RENDERER_TIMEOUT",
+            f"renderer exceeded {timeout_s}s",
+            stage="procedural.three",
+            retryable=True,
+        ) from e
+    log = (r.stdout or "") + "\n" + (r.stderr or "")
+    (out / "render_stdout.txt").write_text(log, encoding="utf-8")
+    man = out / "manifest.json"
+    if r.returncode != 0 or not man.is_file():
+        raise StoryPipeError(
+            "THREE_RENDERER_FAILED",
+            f"render.mjs exit {r.returncode}; see {out / 'render_stdout.txt'}",
+            stage="procedural.three",
+            details={"stdout_tail": log[-4000:]},
+        )
+    # Manifest completeness before any encode.
+    data = json.loads(man.read_text(encoding="utf-8"))
+    frames_list = data.get("frames") or []
+    if not frames_list:
+        raise StoryPipeError("THREE_MANIFEST_EMPTY", "no frames in manifest", stage="procedural.three")
+    missing = []
+    for fr in frames_list:
+        p = out / fr["path"]
+        if not p.is_file() or p.stat().st_size < 64:
+            missing.append(fr["path"])
+    if missing:
+        raise StoryPipeError(
+            "THREE_FRAMES_INCOMPLETE",
+            f"missing/stale frames: {missing[:12]}",
+            stage="procedural.three",
+            details={"missing": missing},
+        )
 
 
 def assemble_visual_compare_threejs(run: Path, clip, *, props: HandProportions, tip: str,
@@ -852,26 +910,20 @@ def _build_triple_sheets(pkg: Path) -> None:
 
 
 def _acceptance_md(acc: dict, run: Path, mp4s, s2, pkg: Path) -> str:
-    def yn(k):
-        return "PASS" if acc.get(k) else "FAIL/MISS"
-
     lines = [
-        "# Procedural hand PoC — acceptance\n",
+        "# Procedural hand PoC — acceptance (skinned Handhold path)\n",
         f"Run: `{run}`\n",
         f"GrokBot package: `{pkg}`\n",
         f"| Criterion | Result |",
         f"|---|---|",
-        f"| Grasp holds (auto) | {yn('grasp_holds')} |",
-        f"| No finger–bottle penetration | {yn('no_finger_bottle_penetration')} |",
-        f"| No slip while holding | {yn('no_slip_while_holding')} |",
-        f"| Finger tips present / ordered | {yn('finger_tips_present')} |",
-        f"| Katulu proportions | {yn('katulu_proportions')} |",
-        f"| Series bottle SVG | {yn('series_bottle_svg')} |",
+        f"| Renderer | `{acc.get('renderer')}` |",
+        f"| Handhold stable | {'PASS' if acc.get('handhold_stable') else 'FAIL'} |",
+        f"| Frames all | {'PASS' if acc.get('frames_all') else 'FAIL'} |",
+        f"| Lift vs hold (prop ΔY) | {acc.get('lift_prop_delta_m')} m |",
         f"| Multi-view renders | {'PASS' if acc.get('views_rendered') else 'FAIL'} |",
-        f"| Forearm attach stub | PASS |",
-        f"| Katulu stroke tokens | PASS (tokens + series bottle) |",
-        f"| Headless via StoryPipe CLI | PASS |",
-        f"| Existing episodes untouched | PASS |",
+        f"| SVG capsule as acceptance | {'FAIL (forbidden)' if acc.get('svg_capsule_acceptance') is False else 'UNEXPECTED'} |",
+        f"| External visual review | pending |",
+        f"| Production path untouched | PASS |",
         "",
         "## Misses (honest)",
         *[f"- {m}" for m in acc.get("misses", [])],

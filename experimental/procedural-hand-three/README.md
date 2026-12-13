@@ -1,41 +1,42 @@
 # Experimental — procedural hand Three.js renderer
 
 **Status:** gated PoC only. Not wired into `produce` / `compose` / `interact`.  
-**Scene contract:** consumes `storypipe.procedural.hand_three/0.1` JSON from
+**Scene contract:** consumes `storypipe.procedural.hand_three/0.2` JSON from
 `storypipe.procedural.three_export` (same CRS as `scene.py`).  
-**No private series assets** live in this folder — poses + materials come from the engine export.
+**Hand authority:** validated Handhold v3 pose + skinned WebXR GLB (MIT).  
+**No private series assets** — only pinned MIT WebXR hands, calibrated prop GLB, and grip poses under `assets/`.
 
 ## Why this exists
 
-The earlier renderer lived only under `~/storypipe-private/procedural-hand-three/`.
-This in-repo copy is the **versioned, reproducible** experimental module for Draft PR review.
-Private Katulu SVGs / WAVs stay in the private series / evidence trees.
+Replaces the primitive capsule/tube hand with a real SkinnedMesh. Camera is fixed
+per test view (does not track the hand). Full `--frames all` sequences are required
+for acceptance; keyframe-only is not enough.
 
 ## Run
 
 ```bash
 cd experimental/procedural-hand-three
 npm install
-# optional: reuse Playwright browsers from the private Katulu EP001 PoC
-export PLAYWRIGHT_BROWSERS_PATH="$HOME/storypipe-private/poc/KATULU_EP001_PoC/renderer/.browsers"
-npx playwright install chromium   # if no browsers path
+export E2E_CHANNEL=chrome
 
 node src/render.mjs \
   --job /path/to/three_poses.json \
   --out /path/to/out \
   --views front,side,q34 \
-  --frames keyframes
+  --frames all
 ```
 
 Engine CLI (still gated):
 
 ```bash
-uv run storypipe procedural-hand --experimental --json
-# prefers experimental/procedural-hand-three/src/render.mjs when present
+DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
+  uv run storypipe procedural-hand --experimental --json
 ```
 
 ## Contract rules
 
 - One shared world CRS (`storypipe.scene.shared/0.1-poc`) — no second hand timeline.
-- FK joints from the Python grasp/motion solver are authoritative each frame.
+- Handhold pose bone locals are authoritative; Python grasp does not overwrite them.
+- Transform while linked: `T_world_prop = T_world_handBone @ T_handBone_prop`.
 - Produce path unchanged until external visual PASS + human release approval.
+- See `.qa/design/storypipe-hand-integration.md`.

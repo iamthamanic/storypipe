@@ -17,24 +17,39 @@ def test_shared_scene_commits_no_private_crs():
 
 
 def test_three_export_schema_and_katulu_materials(tmp_path):
-    from storypipe.procedural.grasp import best_grasp
-
-    g = best_grasp(yaw_samples=16)
     out = tmp_path / "three_poses.json"
-    doc = export_clip_json(g, out_path=out, n_frames=8)
-    assert doc["schema"] == "storypipe.procedural.hand_three/0.1"
+    doc = export_clip_json(None, out_path=out, n_frames=36)
+    assert doc["schema"] == "storypipe.procedural.hand_three/0.2"
+    assert doc["renderer"] == "skinned_glb"
     assert doc["materials"]["bottle_body"] == "#c98e4d"
+    assert doc["assets"]["hand_glb"].endswith(".glb")
+    assert doc["grip"]["stable"] is True
+    assert doc["notes"]["python_grasp_overwrite"] is False
     assert out.is_file()
-    assert len(doc["frames"]) == 8
+    assert len(doc["frames"]) == 36
+    # Linked frames keep prop via handBone transform invariant marker.
+    hold = next(f for f in doc["frames"] if f["phase"] == "hold")
+    assert hold["linked"] is True
+    assert len(hold["hand_world"]) == 16
+    assert len(hold["prop_world"]) == 16
+    phases = {f["phase"] for f in doc["frames"]}
+    for need in ("approach", "close", "hold", "lift", "rotate", "place", "release"):
+        assert need in phases
 
 
 def test_experimental_three_module_in_repo():
     root = Path(__file__).resolve().parents[1]
     render = root / "experimental/procedural-hand-three/src/render.mjs"
     app = root / "experimental/procedural-hand-three/src/app.js"
+    assets = root / "experimental/procedural-hand-three/assets/webxr-right.glb"
     assert render.is_file()
     assert app.is_file()
-    assert "storypipe.procedural.hand_three" in (root / "experimental/procedural-hand-three/README.md").read_text()
+    assert assets.is_file()
+    text = (root / "experimental/procedural-hand-three/README.md").read_text()
+    assert "storypipe.procedural.hand_three" in text
+    assert "buildPalmSurface" not in app.read_text()
+    assert "GLTFLoader" in app.read_text()
+    assert "gripLookAt" not in app.read_text()
 
 
 def test_produce_does_not_import_procedural_runtime():

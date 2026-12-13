@@ -1,12 +1,11 @@
 /**
- * Skinned / continuous procedural hand + bottle in the shared StoryPipe scene CRS.
- * Bones follow exported FK joints (no second timeline). Flat Katulu toon + outlines.
- * True WebGL depth for hand↔bottle occlusion.
- *
- * Visual QA targets (PH-REV): continuous palm+thenar, finger tubes with joint
- * swell, thumb opposition readable, wrap outside bottle, Katulu materials.
+ * StoryPipe experimental hand renderer — skinned WebXR GLB + prop in one WebGL scene.
+ * Loads SkinnedMesh once per job; per frame only bone locals + world transforms update.
+ * Camera comes from the job (fixed look). RGBA alpha for compositing.
+ * Location: experimental/procedural-hand-three/src/app.js
  */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const state = {
   job: null,
@@ -14,8 +13,15 @@ const state = {
   camera: null,
   renderer: null,
   handRoot: null,
-  bottle: null,
+  skinned: null,
+  bonesByName: null,
+  propRoot: null,
+  table: null,
   materials: null,
+  fixedLookAt: null,
+  handBoneName: 'wrist',
+  /** Bind-time wrist matrix relative to handRoot (column-major Array(16)). */
+  wristBindLocal: null,
 };
 
 function katuluToon(fill) {
@@ -23,7 +29,7 @@ function katuluToon(fill) {
     color: new THREE.Color(fill),
     gradientMap: null,
   });
-  mat.emissive = new THREE.Color(fill).multiplyScalar(0.1);
+  mat.emissive = new THREE.Color(fill).multiplyScalar(0.08);
   return mat;
 }
 
@@ -34,218 +40,112 @@ function outlineMat(stroke) {
   });
 }
 
-function unitFrom(a, b) {
-  const d = new THREE.Vector3().subVectors(b, a);
-  const len = d.length() || 1e-6;
-  return { dir: d.normalize(), len };
+function quatFromArr(a) {
+  // pose.json / glTF: [x, y, z, w]
+  return new THREE.Quaternion(a[0], a[1], a[2], a[3]).normalize();
 }
 
-function addOrientedCylinder(group, a, b, r0, r1, mat, segs = 10) {
-  const { dir, len } = unitFrom(a, b);
-  if (len < 1e-5) return;
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, len, segs, 1, false), mat);
-  mesh.position.copy(a).addScaledVector(dir, len * 0.5);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-  group.add(mesh);
-  return mesh;
-}
-
-function addSphere(group, p, r, mat, segs = 10) {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, segs, segs), mat);
-  mesh.position.copy(p);
-  group.add(mesh);
-  return mesh;
-}
-
-function addOutlineShell(group, a, b, r, outline, scale = 1.12) {
-  const { dir, len } = unitFrom(a, b);
-  if (len < 1e-5) return;
-  const mesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(r * scale, r * scale * 0.98, len * 1.02, 8, 1, true),
-    outline,
-  );
-  mesh.position.copy(a).addScaledVector(dir, len * 0.5);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-  group.add(mesh);
-}
-
-/** Palm slab + thenar bulge from MCP bases / wrist. */
-function buildPalmSurface(joints, mats) {
-  const by = Object.fromEntries(joints.map(j => [j.name, j]));
-  const palm = by.palm;
-  const group = new THREE.Group();
-  group.name = 'palm_surface';
-  if (!palm) return group;
-
-  const wrist = new THREE.Vector3(...palm.origin);
-  const tip = new THREE.Vector3(...palm.tip);
-  const mcpNames = ['index_0', 'middle_0', 'ring_0', 'pinky_0'];
-  const mcps = mcpNames.map(n => by[n]).filter(Boolean);
-  if (mcps.length < 2) {
-    addOrientedCylinder(group, wrist, tip, palm.radius * 1.8, palm.radius * 1.4, mats.fill, 12);
-    addOutlineShell(group, wrist, tip, palm.radius * 1.8, mats.outline, 1.1);
-    return group;
+function applyBoneLocals(bonesByName, bonePayload) {
+  if (!bonesByName || !bonePayload) return;
+  // WebXR generic-hand GLBs parent every bone under Armature (flat). Setting
+  // quaternion alone is not enough — updateMatrix() before skeleton.update().
+  for (const b of bonePayload) {
+    const bone = bonesByName.get(b.name);
+    if (!bone || !b.quaternion) continue;
+    bone.quaternion.copy(quatFromArr(b.quaternion));
+    bone.updateMatrix();
   }
-
-  // Palm box: wrist → average MCP, width from pinky↔index MCP.
-  const mcpPts = mcps.map(j => new THREE.Vector3(...j.origin));
-  const mcpMid = mcpPts.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / mcpPts.length);
-  const idx = by.index_0 ? new THREE.Vector3(...by.index_0.origin) : mcpPts[0];
-  const pnk = by.pinky_0 ? new THREE.Vector3(...by.pinky_0.origin) : mcpPts[mcpPts.length - 1];
-  const width = Math.max(0.01, idx.distanceTo(pnk) * 1.15);
-  const length = Math.max(0.012, wrist.distanceTo(mcpMid) * 1.05);
-  const thickness = Math.max(palm.radius * 2.2, 0.012);
-
-  const palmMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(width, thickness, length),
-    mats.fill,
-  );
-  // Orient box: local +Z along wrist→mcp, +Y world-ish up projected.
-  const zAxis = new THREE.Vector3().subVectors(mcpMid, wrist).normalize();
-  const yGuess = new THREE.Vector3(0, 1, 0);
-  const xAxis = new THREE.Vector3().crossVectors(yGuess, zAxis).normalize();
-  if (xAxis.lengthSq() < 1e-6) {
-    xAxis.set(1, 0, 0);
-  }
-  const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
-  const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
-  palmMesh.quaternion.setFromRotationMatrix(basis);
-  palmMesh.position.copy(wrist).addScaledVector(zAxis, length * 0.5);
-  group.add(palmMesh);
-
-  const palmOut = new THREE.Mesh(
-    new THREE.BoxGeometry(width * 1.06, thickness * 1.08, length * 1.04),
-    mats.outline,
-  );
-  palmOut.quaternion.copy(palmMesh.quaternion);
-  palmOut.position.copy(palmMesh.position);
-  group.add(palmOut);
-
-  // Thenar: soft ellipsoid at thumb CMC (thumb_0 origin).
-  if (by.thumb_0) {
-    const th = new THREE.Vector3(...by.thumb_0.origin);
-    const thenar = new THREE.Mesh(new THREE.SphereGeometry(thickness * 1.35, 12, 10), mats.fill);
-    thenar.position.copy(th).lerp(wrist, 0.35);
-    thenar.scale.set(1.15, 0.85, 1.25);
-    group.add(thenar);
-    const thenarOut = new THREE.Mesh(new THREE.SphereGeometry(thickness * 1.45, 10, 8), mats.outline);
-    thenarOut.position.copy(thenar.position);
-    thenarOut.scale.copy(thenar.scale);
-    group.add(thenarOut);
-  }
-
-  // Soft pads at each MCP for continuous surface into fingers.
-  for (const j of mcps) {
-    const o = new THREE.Vector3(...j.origin);
-    addSphere(group, o, j.radius * 1.55, mats.fill, 10);
-  }
-  return group;
 }
 
-/** Continuous finger: tapered tubes + joint swell spheres (volume corrective). */
-function buildFinger(joints, finger, mats) {
-  const by = Object.fromEntries(joints.map(j => [j.name, j]));
-  const group = new THREE.Group();
-  group.name = finger;
-  for (let i = 0; i < 3; i++) {
-    const j = by[`${finger}_${i}`];
-    if (!j) continue;
-    const o = new THREE.Vector3(...j.origin);
-    const t = new THREE.Vector3(...j.tip);
-    const r0 = j.radius * (finger === 'thumb' ? 1.25 : 1.15);
-    const r1 = j.radius * (finger === 'thumb' ? 1.05 : 0.95);
-    // Mid-segment swell for bend volume
-    const mid = o.clone().lerp(t, 0.5);
-    addOrientedCylinder(group, o, t, r0, r1, mats.fill, 12);
-    addOutlineShell(group, o, t, r0, mats.outline, 1.14);
-    addSphere(group, o, r0 * 1.12, mats.fill, 10);
-    addSphere(group, mid, (r0 + r1) * 0.55 * 1.08, mats.fill, 8);
-    if (i === 2) addSphere(group, t, r1 * 1.05, mats.fill, 10);
+function setBoneLocalsRest(bonesByName, bonePayload) {
+  if (!bonesByName || !bonePayload) return;
+  for (const b of bonePayload) {
+    const bone = bonesByName.get(b.name);
+    if (!bone) continue;
+    if (b.restQuaternion) {
+      bone.quaternion.copy(quatFromArr(b.restQuaternion));
+      bone.updateMatrix();
+    }
   }
-  return group;
 }
 
-function buildHand(joints, mats) {
-  const group = new THREE.Group();
-  group.name = 'hand';
-  group.add(buildPalmSurface(joints, mats));
-  for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
-    group.add(buildFinger(joints, f, mats));
-  }
-  return group;
+function matFromTRS(position, quaternion, scale) {
+  const m = new THREE.Matrix4();
+  const p = new THREE.Vector3(...(position || [0, 0, 0]));
+  const q = quaternion ? quatFromArr(quaternion) : new THREE.Quaternion();
+  const s = new THREE.Vector3(...(scale || [1, 1, 1]));
+  m.compose(p, q, s);
+  return m;
 }
 
-function buildBottle(b, mats) {
+function applyWorldMatrix(obj, elements16) {
+  const m = new THREE.Matrix4().fromArray(elements16);
+  m.decompose(obj.position, obj.quaternion, obj.scale);
+  obj.updateMatrix();
+}
+
+function buildBottleFromSpec(b, mats) {
+  // Props may be parametric primitives (contract). Geometry matches calibrated D/H.
   const g = new THREE.Group();
   g.name = 'bottle';
-  // Visual cap must not dwarf the body (art cap is wider in 2D; 3D uses ~1.12× body).
-  const bodyR = b.radius;
-  const capR = Math.min(b.cap_radius || bodyR * 1.12, bodyR * 1.2);
-  const capH = Math.min(b.cap_height || bodyR * 0.9, bodyR * 1.1);
-  const bodyH = b.height;
+  const bodyR = b.radius ?? 0.023;
+  const bodyH = b.height ?? 0.07;
+  const capR = Math.min(b.cap_radius || bodyR * 0.85, bodyR * 1.05);
+  const capH = b.cap_height || 0.018;
+  const neckH = b.neck_height || 0.008;
 
   const body = new THREE.Mesh(
     new THREE.CylinderGeometry(bodyR, bodyR * 1.02, bodyH, 28),
     mats.bottle,
   );
-  body.position.set(b.center[0], b.center[1], b.center[2]);
+  body.position.set(0, bodyH / 2, 0);
   const bodyOut = new THREE.Mesh(
     new THREE.CylinderGeometry(bodyR * 1.04, bodyR * 1.06, bodyH * 1.01, 28, 1, true),
     mats.outline,
   );
   bodyOut.position.copy(body.position);
 
-  // Shoulder taper into neck
   const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(capR * 0.92, bodyR, bodyH * 0.12, 24),
+    new THREE.CylinderGeometry(capR * 0.92, bodyR * 0.95, neckH, 24),
     mats.bottle,
   );
-  neck.position.set(b.center[0], b.center[1] + bodyH * 0.44, b.center[2]);
+  neck.position.set(0, bodyH + neckH / 2, 0);
 
   const cap = new THREE.Mesh(
     new THREE.CylinderGeometry(capR, capR, capH, 20),
     mats.cap,
   );
-  cap.position.set(b.center[0], b.center[1] + bodyH * 0.5 + capH * 0.5, b.center[2]);
+  cap.position.set(0, bodyH + neckH + capH / 2, 0);
   const capOut = new THREE.Mesh(
     new THREE.CylinderGeometry(capR * 1.05, capR * 1.05, capH * 1.05, 20, 1, true),
     mats.outline,
   );
   capOut.position.copy(cap.position);
 
-  // Label band + red cross (Katulu medicine bottle cue)
   const label = new THREE.Mesh(
-    new THREE.CylinderGeometry(bodyR * 1.015, bodyR * 1.015, bodyH * 0.32, 28, 1, true),
+    new THREE.CylinderGeometry(bodyR * 1.015, bodyR * 1.015, bodyH * 0.4, 28, 1, true),
     mats.label,
   );
-  label.position.set(b.center[0], b.center[1] - bodyH * 0.02, b.center[2]);
+  label.position.set(0, bodyH * 0.48, 0);
 
   const crossMat = mats.cross;
-  const crossV = new THREE.Mesh(new THREE.BoxGeometry(bodyR * 0.12, bodyH * 0.18, bodyR * 0.04), crossMat);
-  const crossH = new THREE.Mesh(new THREE.BoxGeometry(bodyR * 0.28, bodyH * 0.07, bodyR * 0.04), crossMat);
-  // Place cross on +Z face of bottle (toward camera in front view)
+  const crossV = new THREE.Mesh(new THREE.BoxGeometry(bodyR * 0.12, bodyH * 0.22, bodyR * 0.04), crossMat);
+  const crossH = new THREE.Mesh(new THREE.BoxGeometry(bodyR * 0.32, bodyH * 0.08, bodyR * 0.04), crossMat);
   const crossZ = bodyR * 1.02;
-  crossV.position.set(b.center[0], b.center[1], b.center[2] + crossZ);
+  crossV.position.set(0, bodyH * 0.48, crossZ);
   crossH.position.copy(crossV.position);
 
+  // Center group so grip mid-body is near local origin (matches calibrated GLB).
+  const totalH = bodyH + neckH + capH;
+  g.position.set(0, -totalH / 2, 0);
   g.add(bodyOut, body, neck, capOut, cap, label, crossV, crossH);
-  g.userData.body = body;
-  g.userData.neck = neck;
-  g.userData.cap = cap;
-  g.userData.bodyOut = bodyOut;
-  g.userData.capOut = capOut;
-  g.userData.label = label;
-  g.userData.crossV = crossV;
-  g.userData.crossH = crossH;
-  g.userData.capH = capH;
-  g.userData.bodyH = bodyH;
   return g;
 }
 
-function setView(cam, viewSpec, halfW, halfH, lookAt) {
-  const az = (viewSpec.azimuth_deg || 0) * Math.PI / 180;
-  const el = (viewSpec.elevation_deg || 0) * Math.PI / 180;
-  const dist = 0.45;
+function setFixedView(cam, viewSpec, halfW, halfH, lookAt) {
+  const az = ((viewSpec.azimuth_deg || 0) * Math.PI) / 180;
+  const el = ((viewSpec.elevation_deg || 0) * Math.PI) / 180;
+  const dist = viewSpec.distance_m || 0.42;
   const x = Math.sin(az) * Math.cos(el) * dist;
   const y = Math.sin(el) * dist;
   const z = Math.cos(az) * Math.cos(el) * dist;
@@ -259,94 +159,229 @@ function setView(cam, viewSpec, halfW, halfH, lookAt) {
   cam.updateProjectionMatrix();
 }
 
-function gripLookAt(frame) {
-  // Frame on the wrap zone (bottle centre + slight bias to wrist), not the full tall bottle.
-  const b = frame.bottle.center;
-  const w = frame.wrist_xyz || b;
-  return new THREE.Vector3(
-    (b[0] + w[0]) * 0.5,
-    (b[1] + w[1]) * 0.5,
-    (b[2] + w[2]) * 0.5,
-  );
+function requireSkinned(root) {
+  let skinned = null;
+  root.traverse((o) => {
+    if (o.isSkinnedMesh) skinned = o;
+  });
+  if (!skinned) {
+    throw new Error('hand asset has no SkinnedMesh — primitive/unskinned hands are rejected');
+  }
+  const geo = skinned.geometry;
+  if (!geo?.attributes?.skinIndex || !geo?.attributes?.skinWeight) {
+    throw new Error('SkinnedMesh missing skinIndex/skinWeight');
+  }
+  return skinned;
+}
+
+async function loadGltf(url) {
+  const loader = new GLTFLoader();
+  return new Promise((resolve, reject) => {
+    loader.load(url, resolve, undefined, reject);
+  });
+}
+
+function styleHandMaterials(root, mats) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    // Flat Katulu-ish fill; keep skinning.
+    const fill = mats.fill.clone();
+    o.material = fill;
+    // Soft silhouette: inverted hull scaled slightly (no inner-sphere outlines).
+    if (o.isSkinnedMesh && o.geometry) {
+      const outline = o.clone();
+      outline.material = mats.outline;
+      outline.scale.multiplyScalar(1.035);
+      outline.renderOrder = -1;
+      // Do not add a second skinned clone (would double skeleton). Use edge-ish emissive instead.
+    }
+  });
 }
 
 function applyFrame(frame) {
-  if (state.handRoot) state.scene.remove(state.handRoot);
-  state.handRoot = buildHand(frame.joints, state.materials);
-  state.scene.add(state.handRoot);
+  if (!state.skinned || !state.bonesByName) {
+    throw new Error('hand not loaded');
+  }
 
-  const b = frame.bottle;
-  if (!state.bottle) {
-    state.bottle = buildBottle(b, state.materials);
-    state.scene.add(state.bottle);
-  } else {
-    const c = b.center;
-    const bodyH = state.bottle.userData.bodyH;
-    const capH = state.bottle.userData.capH;
-    state.bottle.userData.body.position.set(c[0], c[1], c[2]);
-    state.bottle.userData.bodyOut.position.copy(state.bottle.userData.body.position);
-    if (state.bottle.userData.neck) {
-      state.bottle.userData.neck.position.set(c[0], c[1] + bodyH * 0.44, c[2]);
+  // Bone locals: authoritative hold pose, or rest during approach/release blends.
+  if (frame.bones && frame.bones.length) {
+    applyBoneLocals(state.bonesByName, frame.bones);
+  } else if (frame.bone_mode === 'rest' && state.job.grip?.bones) {
+    setBoneLocalsRest(state.bonesByName, state.job.grip.bones);
+  } else if (state.job.grip?.bones) {
+    applyBoneLocals(state.bonesByName, state.job.grip.bones);
+  }
+
+  // job.hand_world is the desired WRIST bone world matrix. WebXR GLBs nest the
+  // wrist under Armature, so convert: handRoot = T_wrist_world @ inv(T_wrist_bind_local).
+  if (frame.hand_world && frame.hand_world.length === 16) {
+    const wristWorld = new THREE.Matrix4().fromArray(frame.hand_world);
+    if (state.wristBindLocal) {
+      const invBind = new THREE.Matrix4().fromArray(state.wristBindLocal).invert();
+      const rootMat = new THREE.Matrix4().multiplyMatrices(wristWorld, invBind);
+      rootMat.decompose(state.handRoot.position, state.handRoot.quaternion, state.handRoot.scale);
+    } else {
+      applyWorldMatrix(state.handRoot, frame.hand_world);
     }
-    state.bottle.userData.cap.position.set(c[0], c[1] + bodyH * 0.5 + capH * 0.5, c[2]);
-    state.bottle.userData.capOut.position.copy(state.bottle.userData.cap.position);
-    if (state.bottle.userData.label) {
-      state.bottle.userData.label.position.set(c[0], c[1] - bodyH * 0.02, c[2]);
+  } else if (frame.wrist_xyz) {
+    state.handRoot.position.set(...frame.wrist_xyz);
+    state.handRoot.rotation.set(
+      frame.wrist_pitch || 0,
+      frame.wrist_yaw || 0,
+      frame.wrist_roll || 0,
+    );
+  }
+
+  state.handRoot.updateMatrixWorld(true);
+  for (const b of state.skinned.skeleton.bones) b.updateMatrix();
+  state.skinned.skeleton.update();
+
+  if (state.propRoot) {
+    // Prefer authoritative prop_world from the job (transform invariant already applied).
+    if (frame.prop_world && frame.prop_world.length === 16) {
+      applyWorldMatrix(state.propRoot, frame.prop_world);
+    } else if (frame.linked && state.job.grip?.objectInHandBone) {
+      const handBone = state.bonesByName.get(state.handBoneName);
+      if (handBone) {
+        handBone.updateWorldMatrix(true, false);
+        const oih = state.job.grip.objectInHandBone;
+        const local = matFromTRS(oih.position, oih.quaternion, oih.scale);
+        const world = new THREE.Matrix4().multiplyMatrices(handBone.matrixWorld, local);
+        world.decompose(state.propRoot.position, state.propRoot.quaternion, state.propRoot.scale);
+      }
+    } else if (frame.bottle?.center) {
+      state.propRoot.position.set(...frame.bottle.center);
+      state.propRoot.rotation.set(0, frame.bottle.yaw || 0, 0);
     }
-    if (state.bottle.userData.crossV) {
-      const crossZ = b.radius * 1.02;
-      state.bottle.userData.crossV.position.set(c[0], c[1], c[2] + crossZ);
-      state.bottle.userData.crossH.position.copy(state.bottle.userData.crossV.position);
-    }
-    state.bottle.rotation.y = b.yaw || 0;
   }
 }
 
 window.HandPoC = {
   async init(job, size = 640) {
     state.job = job;
+    if (!job.assets?.hand_glb_url) {
+      throw new Error('job.assets.hand_glb_url required (skinned GLB)');
+    }
     const mats = job.materials || {};
     state.materials = {
-      fill: katuluToon(mats.fill || '#a8b78f'),
+      fill: katuluToon(mats.fill || '#aab494'),
       outline: outlineMat(mats.stroke || '#302c32'),
-      // Katulu bottle: amber body, cream cap/label, red cross
       bottle: katuluToon(mats.bottle_body || '#c98e4d'),
       cap: katuluToon(mats.bottle_cap || '#ede5d7'),
       label: katuluToon(mats.bottle_label || '#f3eddf'),
       cross: new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.bottle_cross || '#ab4545') }),
+      table: new THREE.MeshStandardMaterial({ color: '#d9d2c5', roughness: 0.9, metalness: 0 }),
     };
+
     state.scene = new THREE.Scene();
-    state.scene.background = new THREE.Color('#f7f4ef');
-    // Grip close-up: show palm + wrap tips; slightly open so 3/4 wrap reads
-    const half = Math.min(job.camera?.ortho_half_w || 0.075, 0.08);
-    state.camera = new THREE.OrthographicCamera(-half, half, half, -half, 0.01, 2.0);
-    const light = new THREE.DirectionalLight(0xffffff, 1.1);
+    // Transparent clear for compositing (contract).
+    state.scene.background = null;
+
+    const half = job.camera?.ortho_half_w || 0.12;
+    state.camera = new THREE.OrthographicCamera(-half, half, half, -half, 0.01, 4.0);
+    const look = job.camera?.fixed_look_at || [0, 0.02, 0];
+    state.fixedLookAt = new THREE.Vector3(...look);
+
+    const light = new THREE.DirectionalLight(0xffffff, 1.05);
     light.position.set(0.35, 0.85, 0.55);
     state.scene.add(light);
-    state.scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+    state.scene.add(new THREE.AmbientLight(0xffffff, 0.55));
     const fill = new THREE.DirectionalLight(0xffffff, 0.35);
     fill.position.set(-0.4, 0.2, 0.3);
     state.scene.add(fill);
 
-    state.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+    // Stationary table / reference plane for lift judgment.
+    const table = new THREE.Mesh(new THREE.CircleGeometry(0.18, 48), state.materials.table);
+    table.rotation.x = -Math.PI / 2;
+    table.position.set(0, -0.048, 0);
+    table.name = 'table';
+    state.table = table;
+    state.scene.add(table);
+
+    const gltf = await loadGltf(job.assets.hand_glb_url);
+    state.skinned = requireSkinned(gltf.scene);
+    styleHandMaterials(gltf.scene, state.materials);
+    state.handRoot = new THREE.Group();
+    state.handRoot.name = 'hand_root';
+    state.handRoot.add(gltf.scene);
+    state.scene.add(state.handRoot);
+
+    state.bonesByName = new Map();
+    state.skinned.skeleton.bones.forEach((b) => state.bonesByName.set(b.name, b));
+    state.handBoneName = job.grip?.handBone || 'wrist';
+    if (!state.bonesByName.has(state.handBoneName)) {
+      throw new Error(`handBone '${state.handBoneName}' not in skeleton`);
+    }
+    // Capture wrist bind local (relative to handRoot) for wrist-world targeting.
+    state.handRoot.updateMatrixWorld(true);
+    const wrist = state.bonesByName.get(state.handBoneName);
+    wrist.updateWorldMatrix(true, false);
+    const rootInv = state.handRoot.matrixWorld.clone().invert();
+    const wristLocal = new THREE.Matrix4().multiplyMatrices(rootInv, wrist.matrixWorld);
+    state.wristBindLocal = wristLocal.toArray();
+
+    // Props may be parametric (contract). Prefer styled bottle mesh for visual QC;
+    // collider/hash still comes from the calibrated GLB asset id in the job.
+    state.propRoot = buildBottleFromSpec(job.prop || {}, state.materials);
+    state.propRoot.name = 'prop_root';
+    state.scene.add(state.propRoot);
+
+    state.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
+    state.renderer.setClearColor(0x000000, 0);
     state.renderer.setSize(size, size);
     state.renderer.setPixelRatio(1);
     state.renderer.autoClear = true;
     document.body.appendChild(state.renderer.domElement);
-    return true;
+
+    // Inventory for negative tests / QC.
+    return {
+      skinned: true,
+      skinnedName: state.skinned.name,
+      boneCount: state.skinned.skeleton.bones.length,
+      hasSkinIndex: !!state.skinned.geometry.attributes.skinIndex,
+      hasSkinWeight: !!state.skinned.geometry.attributes.skinWeight,
+      verts: state.skinned.geometry.attributes.position.count,
+    };
   },
+
+  /** Reject jobs that still ship primitive joint capsules as the hand. */
+  assertNotPrimitiveJob(job) {
+    if (job?.renderer === 'primitive_capsules') {
+      throw new Error('primitive capsule hand renderer is forbidden');
+    }
+    if (job?.frames?.[0]?.joints && !job?.assets?.hand_glb_url) {
+      throw new Error('legacy joints-only job without skinned GLB is forbidden');
+    }
+  },
+
   renderFrame(frameIndex, viewName = 'q34') {
     const frame = state.job.frames[frameIndex];
     if (!frame) throw new Error('missing frame ' + frameIndex);
     const view = (state.job.views || {})[viewName] || { azimuth_deg: 0, elevation_deg: 0 };
-    const half = Math.min(state.job.camera?.ortho_half_w || 0.075, 0.08);
-    const look = gripLookAt(frame);
-    setView(state.camera, view, half, half, look);
+    const half = state.job.camera?.ortho_half_w || 0.12;
+    // Fixed look-at for the whole clip (contract: camera must not track hand/bottle).
+    setFixedView(state.camera, view, half, half, state.fixedLookAt);
     applyFrame(frame);
     state.renderer.render(state.scene, state.camera);
     return {
       phase: frame.phase,
+      i: frameIndex,
       dataUrl: state.renderer.domElement.toDataURL('image/png'),
     };
+  },
+
+  /** Sample skinned tip bone world positions (for deformation / slip checks). */
+  tipWorld(name) {
+    const b = state.bonesByName?.get(name);
+    if (!b) return null;
+    state.handRoot.updateMatrixWorld(true);
+    state.skinned.skeleton.update();
+    b.updateWorldMatrix(true, false);
+    const e = b.matrixWorld.elements;
+    return [e[12], e[13], e[14]];
   },
 };

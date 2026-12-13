@@ -1,8 +1,12 @@
-"""Deterministic object-centric grasp candidates + scoring.
+"""Legacy Python cylinder-grasp candidates + scoring (validation / unit tests).
 
-Provenance: high-level *ideas* (sample approach angles, wrap fingers knuckle-first,
-score contact vs penetration, mark slip) align with the public Handhold MIT design
-docs. Algorithms here are StoryPipe-owned Python — not a port of Handhold TypeScript.
+Gate 1 (``.qa/design/storypipe-hand-integration.md``): the **active** skinned-hand
+path uses Handhold v3 poses via ``handhold_grip.py``. Do **not** overwrite those
+bone quaternions with this module. Keep ``best_grasp`` / ``search_grasps`` for
+legacy tests and no-grip / contact validation ideas only.
+
+Provenance: high-level *ideas* align with Handhold MIT design docs; algorithms
+here are StoryPipe-owned Python — not a port of Handhold TypeScript.
 See ``docs/reports/PROCEDURAL_HAND_LICENSES.md``.
 
 Fail-closed: if no candidate clears penetration + contact minima, returns

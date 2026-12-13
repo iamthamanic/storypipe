@@ -1,118 +1,132 @@
-"""Export shared-scene pose frames for the private Three.js skinned-hand PoC.
+"""Export skinned-hand Three.js jobs from a validated Handhold pose (schema 0.2).
 
-Writes JSON only — no WebGL in the engine. The private renderer under
-``~/storypipe-private/procedural-hand-three/`` consumes this contract and renders
-hand + bottle together with true depth (P1/P3). Same CRS as ``scene.py``.
+Legacy capsule/joint export (0.1) is no longer produced for the active renderer path.
 """
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
-from .grasp import GraspCandidate, grasp_to_dict
-from .hand import HandProportions, build_bones, fk
-from .motion import sample_clip
+from .handhold_grip import ValidatedGrip, load_validated_grip, sample_skinned_clip
 from .object import KATULU_MEDICINE_BOTTLE
-from .scene import (
-    AXIS,
-    POC_CLOSEUP_CAMERA,
-    SCENE_SCHEMA,
-    S2_CAMERA_DOC,
-    scene_manifest,
-)
+from .scene import AXIS, POC_CLOSEUP_CAMERA, SCENE_SCHEMA, S2_CAMERA_DOC, scene_manifest
 
-
-def _joints_payload(joints) -> list[dict]:
-    return [
-        {
-            "name": j.name,
-            "origin": list(j.origin),
-            "tip": list(j.tip),
-            "radius": j.radius,
-        }
-        for j in joints
-    ]
+JOB_SCHEMA = "storypipe.procedural.hand_three/0.2"
 
 
 def export_clip_json(
-    grasp: GraspCandidate,
+    grasp=None,
     *,
     out_path: Path,
     n_frames: int = 48,
-    props: HandProportions | None = None,
+    props=None,
     side: str = "right",
+    grip: ValidatedGrip | None = None,
+    fps: int = 24,
+    assets_dir: Path | None = None,
 ) -> dict:
-    """Write a Three.js job: shared camera + per-frame wrist/pose/joints/bottle."""
-    props = props or HandProportions.katulu_rig2()
-    bones = build_bones(props, side=side)
-    clip = sample_clip(grasp, n_frames=n_frames)
-    frames = []
-    for i, st in enumerate(clip):
-        joints = fk(
-            bones, st.pose, props,
-            wrist_xyz=st.wrist_xyz,
-            wrist_yaw=st.wrist_yaw,
-            wrist_pitch=st.wrist_pitch,
-            wrist_roll=st.wrist_roll,
-        )
-        bottle = {
-            "center": list(st.bottle_xyz),
-            "yaw": float(st.bottle_yaw),
-            "radius": KATULU_MEDICINE_BOTTLE.radius,
-            "height": KATULU_MEDICINE_BOTTLE.height,
-            "cap_radius": KATULU_MEDICINE_BOTTLE.cap_radius,
-            "cap_height": KATULU_MEDICINE_BOTTLE.cap_height,
-        }
-        frames.append({
-            "i": i,
-            "phase": st.phase,
-            "wrist_xyz": list(st.wrist_xyz),
-            "wrist_yaw": st.wrist_yaw,
-            "wrist_pitch": st.wrist_pitch,
-            "wrist_roll": st.wrist_roll,
-            "pose": st.pose,
-            "joints": _joints_payload(joints),
-            "bottle": bottle,
-        })
+    """Write a Three.js job with skinned GLB asset IDs + per-frame bone/world transforms.
+
+    ``grasp`` is accepted for call-site compatibility but is **not** applied over
+    Handhold bone quaternions (Gate 1: no double solver).
+    """
+    del grasp, props  # unused — Handhold pose is authoritative
+    grip = grip or load_validated_grip(side=side, assets_dir=assets_dir)
+    frames = sample_skinned_clip(grip, n_frames=n_frames, fps=fps)
     cam = POC_CLOSEUP_CAMERA
+    bottle = KATULU_MEDICINE_BOTTLE
+
+    # Paths relative to experimental package assets/ (served by render.mjs).
+    hand_name = grip.hand_glb.name
+    prop_name = grip.prop_glb.name
+
     doc = {
-        "schema": "storypipe.procedural.hand_three/0.1",
+        "schema": JOB_SCHEMA,
+        "renderer": "skinned_glb",
+        "fps": fps,
         "scene": scene_manifest(camera=cam),
         "axis": AXIS,
         "scene_schema": SCENE_SCHEMA,
         "camera": {
             "kind": cam.kind,
-            "ortho_half_w": cam.ortho_half_w,
-            "ortho_half_h": cam.ortho_half_h,
+            "ortho_half_w": max(float(cam.ortho_half_w), 0.12),
+            "ortho_half_h": max(float(cam.ortho_half_h), 0.12),
             "near": cam.near,
             "far": cam.far,
             "eye": list(cam.eye),
             "target": list(cam.target),
             "up": list(cam.up),
             "px_per_meter": cam.px_per_meter,
+            # Fixed look for the whole clip — must not track hand/bottle.
+            "fixed_look_at": [0.0, 0.02, 0.0],
         },
         "views": {
-            "front": {"azimuth_deg": 0, "elevation_deg": 0},
-            "side": {"azimuth_deg": 90, "elevation_deg": 0},
-            "q34": {"azimuth_deg": 40, "elevation_deg": 8},
+            "front": {"azimuth_deg": 0, "elevation_deg": 8, "distance_m": 0.42},
+            "side": {"azimuth_deg": 90, "elevation_deg": 8, "distance_m": 0.42},
+            "q34": {"azimuth_deg": 40, "elevation_deg": 10, "distance_m": 0.42},
         },
         "materials": {
             "profile": "katulu_flat_toon",
-            "fill": "#a8b78f",
+            "fill": "#aab494",
             "stroke": "#302c32",
             "stroke_width_px": 2.5,
-            # Match series medicine_bottle.svg tokens (amber body, cream cap/label, red cross).
             "bottle_body": "#c98e4d",
             "bottle_cap": "#ede5d7",
             "bottle_label": "#f3eddf",
             "bottle_cross": "#ab4545",
         },
-        "proportions": props.source,
-        "grasp": grasp_to_dict(grasp),
+        "assets": {
+            "hand_glb": f"assets/{hand_name}",
+            "prop_glb": f"assets/{prop_name}",
+            "pose_json": str(grip.pose_path.name),
+            "sha256": {
+                "hand": grip.hand_sha256,
+                "prop": grip.prop_sha256,
+                "pose": grip.pose_sha256,
+            },
+            "handhold_commit": "270b74ee4d5c64f8e7d7ac19aea760115d3aba59",
+            "webxr_profile": "generic-hand",
+        },
+        "grip": {
+            "format": grip.pose.get("format"),
+            "version": grip.pose.get("version"),
+            "handedness": grip.handedness,
+            "handBone": grip.hand_bone,
+            "stable": grip.stable,
+            "objectInHandBone": grip.pose.get("objectInHandBone"),
+            "objectAtRest": grip.pose.get("objectAtRest"),
+            "bones": grip.pose.get("bones"),
+            "arm": grip.pose.get("arm"),
+        },
+        "prop": {
+            "id": "medicine_bottle_calibrated",
+            "radius": bottle.radius,
+            "height": 0.07,
+            "cap_radius": bottle.cap_radius,
+            "cap_height": bottle.cap_height,
+            "neck_height": 0.008,
+            "units": "m",
+            "source": bottle.source,
+        },
         "s2_camera_doc": S2_CAMERA_DOC,
         "frames": frames,
+        "notes": {
+            "double_solver": False,
+            "python_grasp_overwrite": False,
+            "transform_invariant": "T_world_prop = T_world_handBone @ T_handBone_prop",
+        },
     }
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return doc
+
+
+def stage_assets_into(run_dir: Path, grip: ValidatedGrip) -> None:
+    """Copy pinned GLBs next to the job for provenance (not private series art)."""
+    dest = Path(run_dir) / "assets"
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(grip.hand_glb, dest / grip.hand_glb.name)
+    shutil.copy2(grip.prop_glb, dest / grip.prop_glb.name)
+    shutil.copy2(grip.pose_path, dest / grip.pose_path.name)
