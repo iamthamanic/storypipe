@@ -1,0 +1,30 @@
+{
+  "schema": "storypipe.hand_integration.gate_result/1.0",
+  "gate": "g05",
+  "status": "PASS",
+  "exit_code": 0,
+  "engine_sha": "d06b387f034b6ce8739cb242a2dccbaf979fac5a",
+  "command": "storypipe procedural-hand --experimental --frames 36",
+  "pytest_nodeids": [
+    "tests/test_hand_integration_gates_g05.py"
+  ],
+  "raw_evidence": {
+    "review_id": "PH-REV-20261214-0015",
+    "package": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/REVIEW_SKINNED_poc-20261213T232607Z",
+    "zip": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/MOBILE_REVIEW_PH-REV-20261214-0015.zip",
+    "zip_sha256": "dda4d5d08b0abc3fac649985befb8cf2e1d25b33bcd8da8b825351c3c6e5a0f9",
+    "manifest_sha256": "d4f7fe79bd79a95db6dfee64ababd8a282729d49b8ec5f9ee0ae520fb4eb4262",
+    "png_count": 109,
+    "mp4_count": 3,
+    "repro_tracked_clean": true,
+    "package_lock": true
+  },
+  "reasons": [
+    "candidate package + g00-g04 PASS; READY_FOR_REVIEW for GrokBot/human"
+  ],
+  "evidence": {
+    "review_id": "PH-REV-20261214-0015",
+    "manifest_sha256": "d4f7fe79bd79a95db6dfee64ababd8a282729d49b8ec5f9ee0ae520fb4eb4262",
+    "zip_sha256": "dda4d5d08b0abc3fac649985befb8cf2e1d25b33bcd8da8b825351c3c6e5a0f9"
+  }
+}
