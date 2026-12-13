@@ -236,18 +236,25 @@ def check_g00(*, repo: Path | None = None, require_phr03: bool = False) -> GateR
     evidence["red_pose_position"] = pose_red
     evidence["red_prop_mesh"] = prop_red
 
+    # Immutable pre-fix RED stays tracked; live detector snapshot goes private
+    # so `hand-gates` does not dirty the git tree (issue #9).
     red_dir = EVIDENCE_ROOT / "g00"
     red_dir.mkdir(parents=True, exist_ok=True)
-    red_path = red_dir / "baseline_red.json"
+    pre_fix = red_dir / "baseline_red_pre_fix.json"
+    live_dir = PRIVATE_EVIDENCE / "g00"
+    live_dir.mkdir(parents=True, exist_ok=True)
+    red_path = live_dir / "baseline_red_live.json"
     red_doc = {
         "engine_sha": head,
         "baseline_engine_sha": pin,
         "pose_position_drop": pose_red,
         "prop_mesh_mismatch": prop_red,
         "known_defects": baseline.get("known_baseline_defects_red"),
+        "pre_fix_archive": str(pre_fix.relative_to(root)) if pre_fix.is_file() else None,
     }
     red_path.write_text(json.dumps(red_doc, indent=2), encoding="utf-8")
-    evidence["red_archive"] = str(red_path.relative_to(root))
+    evidence["red_archive"] = str(red_path)
+    evidence["pre_fix_archive"] = str(pre_fix.relative_to(root)) if pre_fix.is_file() else None
 
     # G00 itself PASSes when pins + infra + RED archive exist.
     # Known defects being present is expected on the RED baseline — they do not
