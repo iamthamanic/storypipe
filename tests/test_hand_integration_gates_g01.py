@@ -60,14 +60,6 @@ def test_prop_mesh_detector_green():
 def test_g01_gate_pass():
     r = gc.check_g01()
     assert r.status == "PASS", r.reasons
-    path = gc.write_gate_result(r)
-    # Attach raw evidence fields for fail-closed loader rules
-    doc = json.loads(path.read_text())
-    doc["command"] = "pytest tests/test_hand_integration_gates_g01.py"
-    doc["pytest_nodeids"] = ["tests/test_hand_integration_gates_g01.py"]
-    doc["raw_evidence"] = r.evidence
-    doc["engine_sha"] = gc.git_head()
-    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
 
 
 def test_negative_missing_free_bone_position_fails():

@@ -3,7 +3,7 @@
   "gate": "g05",
   "status": "PASS",
   "exit_code": 0,
-  "engine_sha": "1078f1ae9a68f2c98181e77296c5c883ff599148",
+  "engine_sha": "d460f7db8105394e00293efa4b8d0fc6713785ce",
   "command": "storypipe procedural-hand --experimental --frames 36",
   "pytest_nodeids": [
     "tests/test_hand_integration_gates_g05.py"
@@ -19,7 +19,7 @@
     "repro_tracked_clean": true,
     "package_lock": true,
     "package_engine_sha_at_render": "12519108bae1000b03c92500058b9782ef506025",
-    "evidence_tip": "1078f1ae9a68f2c98181e77296c5c883ff599148"
+    "evidence_tip": "d460f7db8105394e00293efa4b8d0fc6713785ce"
   },
   "reasons": [
     "candidate package + g00-g04 PASS; READY_FOR_REVIEW for GrokBot/human"

@@ -51,10 +51,3 @@ def test_contact_negative_offset_fails(tmp_path):
 def test_g02_gate_pass():
     r = gc.check_g02()
     assert r.status == "PASS", r.reasons
-    path = gc.write_gate_result(r)
-    doc = json.loads(path.read_text())
-    doc["command"] = "pytest tests/test_hand_integration_gates_g02.py"
-    doc["pytest_nodeids"] = ["tests/test_hand_integration_gates_g02.py"]
-    doc["raw_evidence"] = r.evidence
-    doc["engine_sha"] = gc.git_head()
-    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")

@@ -12,13 +12,6 @@ REPO = Path(__file__).resolve().parents[1]
 def test_g03_gate_pass():
     r = gc.check_g03()
     assert r.status == "PASS", r.reasons
-    path = gc.write_gate_result(r)
-    doc = json.loads(path.read_text())
-    doc["command"] = "pytest tests/test_hand_integration_gates_g03.py"
-    doc["pytest_nodeids"] = ["tests/test_hand_integration_gates_g03.py"]
-    doc["raw_evidence"] = r.evidence
-    doc["engine_sha"] = gc.git_head()
-    path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
 
 
 def test_outline_code_present():
