@@ -775,7 +775,7 @@ def main():
         "source_commit": source_commit,
         "measured_inscribed_diameter_mm": {"right": d_r, "left": d_l},
         "bottle_body_diameter_mm": d_body,
-        "method": "wrist_aligned_segment_direction_copy",
+        "method": "wrist_aligned_rest_relative_outgoing",
         "guide_55mm_note": "Ø55 mm was a G02a HL-scaled guide only; bottle uses measured target D.",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

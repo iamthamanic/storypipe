@@ -3,14 +3,19 @@
 Does **not** copy local quaternions 1:1 (Godot nested +Y vs flat WebXR −Z).
 Preserves target bone lengths, bind inverse-binds and skin weights.
 
-Method (``wrist_aligned_segment_direction_copy``):
-1. FK the source pose (nested) to model-space joint positions.
+Method (``wrist_aligned_rest_relative_outgoing``):
+1. FK the source rest and posed skeletons (nested) to model-space joints.
 2. Align source→target model frames via rest wrist bases:
    ``A = R_tgt_wrist_rest @ inv(R_src_wrist_rest)``.
-3. For each mapped anatomical segment, copy the **posed direction**
-   (parent→bone) through ``A``, scaled to the **target rest length**.
-4. Orient each target bone by swinging its rest aim onto the posed segment
-   direction (tips: incoming segment). Emit flat Armature locals.
+3. For each anatomical parent→bone segment, map source rest/pose dirs through
+   ``A``, then swing the aligned source pose by the rotation that registers
+   aligned source rest onto the **target rest** segment (preserves curl when
+   rests differ). Scale to the target rest length. Neutral source ⇒ target rest.
+4. Orient each non-tip bone by swinging its **rest outgoing** (bone→child)
+   onto the **posed outgoing** segment — never the incoming parent→bone
+   direction. Tips use the incoming segment. Twist from the target rest
+   basis is preserved by the pure swing.
+5. Emit flat Armature locals.
 
 Pose contract: handhold-pose v3 with ``provenance.retargeted=true``.
 """
@@ -127,6 +132,35 @@ def _rot_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         dtype=float,
     )
     return np.eye(3) + np.sin(ang) * k + (1 - np.cos(ang)) * (k @ k)
+
+
+def _transfer_segment_delta(
+    src_rest_dir: np.ndarray,
+    src_pose_dir: np.ndarray,
+    tgt_rest_dir: np.ndarray,
+    align: np.ndarray,
+) -> np.ndarray:
+    """Rest-relative segment direction onto the target rest vector.
+
+    Map source rest/pose dirs into target space via ``align``, then rotate the
+    aligned source pose by the swing that takes aligned source rest onto the
+    target rest. Neutral source ⇒ ``tgt_rest_dir``; curl magnitude is preserved
+    even when source and target rest segment directions disagree.
+    """
+    src_rest_dir = np.asarray(src_rest_dir, dtype=float).reshape(3)
+    src_pose_dir = np.asarray(src_pose_dir, dtype=float).reshape(3)
+    tgt_rest_dir = np.asarray(tgt_rest_dir, dtype=float).reshape(3)
+    sn = float(np.linalg.norm(src_rest_dir)) or 1.0
+    pn = float(np.linalg.norm(src_pose_dir)) or 1.0
+    tn = float(np.linalg.norm(tgt_rest_dir)) or 1.0
+    src_rest_a = align @ (src_rest_dir / sn)
+    src_pose_a = align @ (src_pose_dir / pn)
+    src_rest_a = src_rest_a / (np.linalg.norm(src_rest_a) or 1.0)
+    src_pose_a = src_pose_a / (np.linalg.norm(src_pose_a) or 1.0)
+    tgt_rest_u = tgt_rest_dir / tn
+    # Swing that registers aligned source rest onto target rest; carry pose with it.
+    out = _rot_between(src_rest_a, tgt_rest_u) @ src_pose_a
+    return out / (np.linalg.norm(out) or 1.0)
 
 
 def _nodes_by_name(rig: dict) -> dict[str, dict]:
@@ -276,6 +310,7 @@ def retarget_pose(
     r_t_pose: dict[str, np.ndarray] = {}
     diagnostics: list[dict[str, Any]] = []
 
+    # Pass 1: rest-relative anatomical FK positions (axis-angle segment transfer).
     for tname in order:
         sname = tgt_to_src[tname]
         parent = anat_parent.get(tname)
@@ -283,7 +318,6 @@ def retarget_pose(
 
         if not parent:
             posed_pos[tname] = rest_p.copy()
-            r_t_pose[tname] = r_t_rest[tname]
             diagnostics.append(
                 {
                     "source": sname,
@@ -295,40 +329,57 @@ def retarget_pose(
             continue
 
         s_parent = tgt_to_src[parent]
-        src_dir = src_pose_m[sname][:3, 3] - src_pose_m[s_parent][:3, 3]
-        src_len = float(np.linalg.norm(src_dir)) or 1.0
-        src_dir = src_dir / src_len
-        tgt_dir = align @ src_dir
-        tgt_dir = tgt_dir / (np.linalg.norm(tgt_dir) or 1.0)
-        tgt_len = float(
-            np.linalg.norm(rest_p - _target_rest_model_position(tgt_nodes[parent]))
-        )
+        src_rest_dir = src_rest_m[sname][:3, 3] - src_rest_m[s_parent][:3, 3]
+        src_pose_dir = src_pose_m[sname][:3, 3] - src_pose_m[s_parent][:3, 3]
+        src_pose_len = float(np.linalg.norm(src_pose_dir)) or 1.0
+        rest_parent_p = _target_rest_model_position(tgt_nodes[parent])
+        tgt_rest_dir = rest_p - rest_parent_p
+        tgt_len = float(np.linalg.norm(tgt_rest_dir))
+        tgt_dir = _transfer_segment_delta(src_rest_dir, src_pose_dir, tgt_rest_dir, align)
         posed_pos[tname] = posed_pos[parent] + tgt_dir * tgt_len
-
-        kids = anat_children.get(tname) or []
-        if kids:
-            rest_aim = _target_rest_model_position(tgt_nodes[kids[0]]) - rest_p
-        else:
-            rest_aim = rest_p - _target_rest_model_position(tgt_nodes[parent])
-        rest_aim = rest_aim / (np.linalg.norm(rest_aim) or 1.0)
-        swing = _rot_between(rest_aim, tgt_dir)
-        r_t_pose[tname] = swing @ r_t_rest[tname]
-
-        ang = float(
-            np.degrees(math.acos(max(-1.0, min(1.0, 0.5 * (np.trace(swing) - 1.0)))))
-        )
         diagnostics.append(
             {
                 "source": sname,
                 "target": tname,
                 "role": "segment",
                 "had_source_track": sname in src_tracks,
-                "source_segment_length_m": round(src_len, 5),
+                "source_segment_length_m": round(src_pose_len, 5),
                 "target_segment_length_m": round(tgt_len, 5),
-                "aim_swing_deg": round(ang, 3),
             }
         )
 
+    # Pass 2: orientations from outgoing posed segments (tips: incoming).
+    for tname in order:
+        sname = tgt_to_src[tname]
+        parent = anat_parent.get(tname)
+        rest_p = _target_rest_model_position(tgt_nodes[tname])
+
+        if not parent:
+            r_t_pose[tname] = r_t_rest[tname]
+            continue
+
+        kids = anat_children.get(tname) or []
+        if kids:
+            child = kids[0]
+            rest_aim = _target_rest_model_position(tgt_nodes[child]) - rest_p
+            posed_aim = posed_pos[child] - posed_pos[tname]
+            aim_role = "outgoing"
+        else:
+            rest_aim = rest_p - _target_rest_model_position(tgt_nodes[parent])
+            posed_aim = posed_pos[tname] - posed_pos[parent]
+            aim_role = "incoming_tip"
+        rest_aim = rest_aim / (np.linalg.norm(rest_aim) or 1.0)
+        posed_aim = posed_aim / (np.linalg.norm(posed_aim) or 1.0)
+        swing = _rot_between(rest_aim, posed_aim)
+        r_t_pose[tname] = swing @ r_t_rest[tname]
+        ang = float(
+            np.degrees(math.acos(max(-1.0, min(1.0, 0.5 * (np.trace(swing) - 1.0)))))
+        )
+        for d in diagnostics:
+            if d.get("target") == tname and d.get("role") == "segment":
+                d["aim_role"] = aim_role
+                d["aim_swing_deg"] = round(ang, 3)
+                break
     bones_out: list[dict[str, Any]] = []
     mapped = set(r_t_pose.keys())
     for tname, r_pose_model in r_t_pose.items():
@@ -390,7 +441,7 @@ def retarget_pose(
         "bones": bones_out,
         "provenance": {
             "retargeted": True,
-            "method": "wrist_aligned_segment_direction_copy",
+            "method": "wrist_aligned_rest_relative_outgoing",
             "pose_id": pose_id,
             "source_repo": pose_source.get("source_repo"),
             "source_commit": source_commit,
@@ -402,8 +453,9 @@ def retarget_pose(
             "mapping_path": mapping_path,
             "notes": [
                 "Do not copy Godot local quaternions 1:1 (nested +Y vs flat WebXR −Z).",
+                "Rest-relative segment dirs (register source rest→target rest, carry pose); neutral ⇒ rest.",
                 "Target segment lengths preserved; posed flat positions from anatomical FK.",
-                "Segment directions from source Cup FK, wrist-aligned into target model space.",
+                "Non-tip bones aim along posed outgoing (bone→child), not incoming.",
                 "Source translations / bone lengths never copied onto WebXR bones.",
                 "KANDIDAT — not a G02 PASS / not READY_FOR_REVIEW.",
             ],
