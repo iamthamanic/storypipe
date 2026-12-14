@@ -47,6 +47,8 @@ const jobPath = path.resolve(arg('job'));
 const outPath = path.resolve(arg('out', path.join(ROOT, 'out-contact.json')));
 const frameOverride = arg('frame', '');
 const mutateOffsetMm = Number(arg('mutate-offset-mm', '0'));
+const extraAssetsArg = arg('extra-assets', '');
+const EXTRA_ASSETS = extraAssetsArg ? path.resolve(extraAssetsArg) : null;
 const size = 512;
 
 if (!fs.existsSync(jobPath)) {
@@ -78,8 +80,14 @@ const server = http.createServer((req, res) => {
     file = path.join(THREE_ROOT, url.slice('/three/'.length));
     if (!safeUnder(THREE_ROOT, file)) { res.writeHead(403); res.end(); return; }
   } else if (url.startsWith('/assets/')) {
-    file = path.join(ASSETS, url.slice('/assets/'.length));
-    if (!safeUnder(ASSETS, file)) { res.writeHead(403); res.end(); return; }
+    const rel = url.slice('/assets/'.length);
+    const extraCand = EXTRA_ASSETS ? path.join(EXTRA_ASSETS, rel) : null;
+    if (extraCand && safeUnder(EXTRA_ASSETS, extraCand) && fs.existsSync(extraCand)) {
+      file = extraCand;
+    } else {
+      file = path.join(ASSETS, rel);
+      if (!safeUnder(ASSETS, file)) { res.writeHead(403); res.end(); return; }
+    }
   } else if (url === '/' || url === '/index.html') {
     file = path.join(ROOT, 'src/page.html');
   } else if (url === '/app.js') {

@@ -329,9 +329,10 @@ window.HandPoC = {
     state.scene.add(fill);
 
     // Stationary table / reference plane for lift judgment.
+    const tableY = Number.isFinite(job.scene?.table_y) ? job.scene.table_y : -0.048;
     const table = new THREE.Mesh(new THREE.CircleGeometry(0.18, 48), state.materials.table);
     table.rotation.x = -Math.PI / 2;
-    table.position.set(0, -0.048, 0);
+    table.position.set(0, tableY, 0);
     table.name = 'table';
     state.table = table;
     state.scene.add(table);

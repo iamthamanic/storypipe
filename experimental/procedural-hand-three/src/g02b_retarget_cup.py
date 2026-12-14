@@ -21,7 +21,13 @@ warnings.filterwarnings("ignore", category=UserWarning)
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "src"))
 
+from storypipe.procedural.prop_builder import (  # noqa: E402
+    build_watertight_medicine_bottle,
+    build_watertight_reagent_flask,
+)
 from storypipe.procedural.retarget_godot_webxr import (  # noqa: E402
+    _mat_to_q,
+    _q_to_mat,
     load_mapping_pairs,
     retarget_pose,
     write_pose,
@@ -181,6 +187,8 @@ def tunnel(V, F, a, thr_list=(270, 300)):
     D = distance_transform_edt(~M) * RES
     ys, xs = np.nonzero(~M)
     r = D[ys, xs]
+    keep = r >= 0.005  # >= 10 mm inscribed diameter; skips sub-5mm noise
+    ys, xs, r = ys[keep], xs[keep], r[keep]
     o = np.argsort(-r)
     ys, xs, r = ys[o], xs[o], r[o]
     ang = np.radians(np.arange(0, 360, 5))
@@ -344,219 +352,131 @@ def _disk_mesh(radius, y, segs=32, up=True):
 
 
 def build_medicine_bottle_glb(path: Path, *, body_d_mm: float, measure: dict) -> dict:
-    """Author a simple medicine bottle whose body Ø matches measured grip opening."""
-    d = float(body_d_mm)
-    # Ratios from G02a prop_proposal (body_H/D ≈ 1.422; total_H/D ≈ 2.06).
-    body_r = d / 2000.0
-    body_h = 1.422 * (d / 1000.0)
-    shoulder_h = 0.162 * (d / 1000.0)
-    neck_r = 0.5 * body_r
-    neck_h = 0.129 * (d / 1000.0)
-    cap_r = 0.65 * body_r
-    cap_h = 0.35 * (d / 1000.0)
-
-    # Build mesh with Y up; origin at body mid-height (grip center).
-    y_body0 = -0.5 * body_h
-    y_body1 = 0.5 * body_h
-    y_sh1 = y_body1 + shoulder_h
-    y_neck1 = y_sh1 + neck_h
-    y_cap1 = y_neck1 + cap_h
-
-    parts = []
-    # body
-    p, n, ix = _cylinder_mesh(body_r, y_body0, y_body1)
-    parts.append(("body", p, n, ix))
-    p, n, ix = _disk_mesh(body_r, y_body0, up=False)
-    parts.append(("body_bottom", p, n, ix))
-    # shoulder frustum approximated as short cylinder taper via mid radius
-    mid_r = 0.75 * body_r + 0.25 * neck_r
-    p, n, ix = _cylinder_mesh(mid_r, y_body1, y_sh1)
-    parts.append(("shoulder", p, n, ix))
-    p, n, ix = _cylinder_mesh(neck_r, y_sh1, y_neck1)
-    parts.append(("neck", p, n, ix))
-    p, n, ix = _cylinder_mesh(cap_r, y_neck1, y_cap1)
-    parts.append(("cap", p, n, ix))
-    p, n, ix = _disk_mesh(cap_r, y_cap1, up=True)
-    parts.append(("cap_top", p, n, ix))
-
-    all_pos = []
-    all_nrm = []
-    all_idx = []
-    for _name, p, n, ix in parts:
-        base = len(all_pos)
-        all_pos.extend(p)
-        all_nrm.extend(n)
-        all_idx.extend([i + base for i in ix])
-
-    pos_f = np.asarray(all_pos, dtype=np.float32)
-    nrm_f = np.asarray(all_nrm, dtype=np.float32)
-    # normalize normals
-    nn = np.linalg.norm(nrm_f, axis=1, keepdims=True)
-    nn[nn < 1e-8] = 1.0
-    nrm_f = nrm_f / nn
-    idx_u = np.asarray(all_idx, dtype=np.uint16)
-
-    pos_b = pos_f.tobytes()
-    nrm_b = nrm_f.tobytes()
-    idx_b = idx_u.tobytes()
-    blob = pos_b + nrm_b + idx_b
-    # pad to 4
-    pad = (4 - (len(blob) % 4)) % 4
-    blob = blob + b"\x00" * pad
-
-    gltf = {
-        "asset": {"version": "2.0", "generator": "storypipe-g02b-bottle"},
-        "scenes": [{"nodes": [0]}],
-        "scene": 0,
-        "nodes": [{"mesh": 0, "name": "medicine_bottle_cup_retarget"}],
-        "meshes": [
-            {
-                "name": "medicine_bottle",
-                "primitives": [
-                    {
-                        "attributes": {"POSITION": 0, "NORMAL": 1},
-                        "indices": 2,
-                        "mode": 4,
-                    }
-                ],
-            }
-        ],
-        "accessors": [
-            {
-                "bufferView": 0,
-                "componentType": 5126,
-                "count": len(pos_f),
-                "type": "VEC3",
-                "max": pos_f.max(0).tolist(),
-                "min": pos_f.min(0).tolist(),
-            },
-            {
-                "bufferView": 1,
-                "componentType": 5126,
-                "count": len(nrm_f),
-                "type": "VEC3",
-            },
-            {
-                "bufferView": 2,
-                "componentType": 5123,
-                "count": len(idx_u),
-                "type": "SCALAR",
-            },
-        ],
-        "bufferViews": [
-            {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b), "target": 34962},
-            {"buffer": 0, "byteOffset": len(pos_b), "byteLength": len(nrm_b), "target": 34962},
-            {
-                "buffer": 0,
-                "byteOffset": len(pos_b) + len(nrm_b),
-                "byteLength": len(idx_b),
-                "target": 34963,
-            },
-        ],
-        "buffers": [{"byteLength": len(blob)}],
-    }
-    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
-    json_pad = (4 - (len(json_bytes) % 4)) % 4
-    json_bytes = json_bytes + b" " * json_pad
-
-    glb = bytearray()
-    glb += struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(json_bytes) + 8 + len(blob))
-    glb += struct.pack("<I4s", len(json_bytes), b"JSON")
-    glb += json_bytes
-    glb += struct.pack("<I4s", len(blob), b"BIN\x00")
-    glb += blob
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(bytes(glb))
-
-    total_h = y_cap1 - y_body0
-    spec = {
-        "schema": "g02b.prop_manifest/1",
-        "status": "KANDIDAT",
-        "asset_id": "medicine_bottle_cup_retarget",
-        "file": path.name,
-        "sha256": sha256_file(path),
-        "units": "m",
-        "body_diameter_mm": round(d, 2),
-        "body_radius_m": body_r,
-        "body_straight_height_m": body_h,
-        "shoulder_height_m": shoulder_h,
-        "neck_diameter_mm": round(2 * neck_r * 1000, 2),
-        "neck_height_m": neck_h,
-        "cap_diameter_mm": round(2 * cap_r * 1000, 2),
-        "cap_height_m": cap_h,
-        "total_height_m": total_h,
-        "total_height_mm": round(total_h * 1000, 2),
-        "grip_zone": {
-            "shape": "cylinder",
-            "diameter_mm": round(d, 2),
-            "axis": "Y",
-            "note": "Body Ø equals measured inscribed grip opening (thr=270); not a fixed 55 mm requirement.",
-        },
-        "derived_from_measure": {
-            "right_d_mm": (measure.get("right") or {}).get("inscribed_diameter_mm"),
-            "left_d_mm": (measure.get("left") or {}).get("inscribed_diameter_mm"),
-            "chosen_d_mm": round(d, 2),
-            "choice_rule": "mean(L,R) inscribed diameter at thr=270; bottle adapts to grip",
-        },
-        "silhouette": "cylinder body, short shoulder, narrow neck, screw cap — medicine bottle",
-        "historical_46mm_fixture": "unchanged; this is a new asset id",
-    }
-    return spec
+    """Author a watertight medicine bottle whose body Ø matches measured grip opening."""
+    return build_watertight_medicine_bottle(path, body_d_mm=body_d_mm, measure=measure)
 
 
-def pose_locals_identity_oih(pose: dict, measure: dict) -> dict:
-    """Place bottle axis along measured grip tunnel, expressed in wrist bone frame."""
+def _mat4_col_major(m: np.ndarray) -> list[float]:
+    return [float(x) for x in np.asarray(m, dtype=float).reshape(4, 4).T.reshape(16)]
+
+
+def compute_wrist_oih(hand: SkinnedHand, pose: dict, measure: dict) -> tuple[dict, np.ndarray]:
+    """Compute exact wrist-frame objectInHandBone from measured grip tunnel."""
     if not measure.get("axis") or not measure.get("center_on_axis"):
-        return pose
-    # Approximate: put object origin at tunnel center in model space; wrist is near origin.
-    # Without full wrist IBM solve here, store model-space center as provisional OIH
-    # translation and leave quaternion identity — reviewer may refine in G02c.
-    c = measure["center_on_axis"]
+        return pose, np.eye(4)
+    locals_pose = {
+        b["name"]: {"rotation": b["quaternion"], "translation": b["position"]}
+        for b in pose["bones"]
+        if "quaternion" in b and "position" in b
+    }
+    _, Wm = hand.skin(locals_pose)
+    m_wrist = Wm[hand.name["wrist"]]
+    p_idx = Wm[hand.name["index-finger-phalanx-proximal"]][:3, 3]
+    p_pky = Wm[hand.name["pinky-finger-phalanx-proximal"]][:3, 3]
+    p_mid = Wm[hand.name["middle-finger-phalanx-proximal"]][:3, 3]
+    p_w = m_wrist[:3, 3]
+    p_thumb = Wm[hand.name["thumb-tip"]][:3, 3]
+
+    y_prop = np.asarray(measure["axis"], dtype=float)
+    y_prop /= np.linalg.norm(y_prop) or 1.0
+    if float(y_prop @ (p_idx - p_pky)) < 0.0:
+        y_prop = -y_prop
+
+    # Choose +Z (label front) pointing out toward the thumb/opening side of the C-grip
+    distal = p_mid - p_w
+    z_cand = p_thumb - p_mid
+    z_cand = z_cand - float(z_cand @ y_prop) * y_prop
+    if float(np.linalg.norm(z_cand)) < 1e-6:
+        z_cand = np.cross(y_prop, distal)
+    z_prop = z_cand / (float(np.linalg.norm(z_cand)) or 1.0)
+    x_prop = np.cross(y_prop, z_prop)
+    x_prop /= float(np.linalg.norm(x_prop)) or 1.0
+    z_prop = np.cross(x_prop, y_prop)
+    z_prop /= float(np.linalg.norm(z_prop)) or 1.0
+
+    c_model = np.asarray(measure["center_on_axis"], dtype=float)
+    m_model_prop = np.eye(4)
+    m_model_prop[:3, :3] = np.column_stack([x_prop, y_prop, z_prop])
+    m_model_prop[:3, 3] = c_model
+
+    m_wrist_prop = np.linalg.inv(m_wrist) @ m_model_prop
+    q_oih = _mat_to_q(m_wrist_prop[:3, :3])
+
     pose = json.loads(json.dumps(pose))
     pose["objectInHandBone"] = {
-        "position": [float(c[0]), float(c[1]), float(c[2])],
-        "quaternion": [0.0, 0.0, 0.0, 1.0],
+        "position": [float(x) for x in m_wrist_prop[:3, 3]],
+        "quaternion": [float(x) for x in q_oih],
         "scale": [1, 1, 1],
-        "note": "provisional: tunnel center in model/Armature space; refine vs wrist in G02c",
+        "note": "exact wrist-local transform from measured LBS tunnel",
     }
-    return pose
+    return pose, m_wrist_prop
 
 
-def write_render_job(path: Path, *, side: str, pose: dict, hand_name: str, prop_name: str | None):
+def write_render_job(
+    path: Path,
+    *,
+    side: str,
+    pose: dict,
+    hand_name: str,
+    prop_name: str | None,
+    m_wrist_prop: np.ndarray | None = None,
+    table_y: float = -0.09,
+    pose_id: str = "Cup",
+    bone_mode: str = "hold",
+):
     bones = [
         {
             "name": b["name"],
-            "quaternion": b["quaternion"],
+            "quaternion": b["restQuaternion"] if bone_mode == "rest" else b["quaternion"],
             "restQuaternion": b.get("restQuaternion", b["quaternion"]),
-            "position": b["position"],
-            "position_blend": 1.0,
+            "position": b.get("restPosition", b["position"]) if bone_mode == "rest" else b["position"],
+            "position_blend": 0.0 if bone_mode == "rest" else 1.0,
         }
         for b in pose["bones"]
     ]
-    # Neutral wrist world: identity-ish at origin for grip inspection.
-    hand_world = [
-        1, 0, 0, 0,
-        0, 1, 0, 0,
-        0, 0, 1, 0,
-        0, 0.02, 0, 1,
-    ]
-    assets = {
-        "hand_glb": f"assets/{hand_name}",
-        "pose_json": path.stem,
-    }
-    if prop_name:
-        assets["prop_glb"] = f"assets/{prop_name}"
+
+    if prop_name and m_wrist_prop is not None:
+        # Upright prop at world origin, hand attached via exact inverse OIH
+        hand_world_m = np.linalg.inv(m_wrist_prop)
+        hand_world = _mat4_col_major(hand_world_m)
+        prop_world = _mat4_col_major(np.eye(4))
+        look_at = [0.0, 0.01, 0.0]
+        half_ext = 0.14
+        mesh_mode = "glb"
+        linked = True
+        actual_prop = prop_name
+    else:
+        # Hand-only centered framing; calibrated GLB parked off-camera (app.js requires prop_glb_url)
+        hand_world = [
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            0, 0, 1, 0,
+            0.0, 0.03, 0.075, 1,
+        ]
+        prop_world = [
+            0.001, 0, 0, 0,
+            0, 0.001, 0, 0,
+            0, 0, 0.001, 0,
+            5, 5, 5, 1,
+        ]
+        look_at = [0.0, 0.015, 0.0]
+        half_ext = 0.135
+        mesh_mode = "none"
+        linked = False
+        actual_prop = "medicine_bottle_calibrated.glb"
+
     doc = {
         "schema": "storypipe.procedural.hand_three/0.2",
         "renderer": "skinned_glb",
         "fps": 1,
+        "scene": {"table_y": float(table_y)},
         "camera": {
             "kind": "ortho",
-            "ortho_half_w": 0.14,
-            "ortho_half_h": 0.14,
+            "ortho_half_w": half_ext,
+            "ortho_half_h": half_ext,
             "near": 0.01,
             "far": 4.0,
-            "fixed_look_at": [0.0, 0.02, 0.0],
+            "fixed_look_at": look_at,
         },
         "views": {
             "front": {"azimuth_deg": 0, "elevation_deg": 8, "distance_m": 0.42},
@@ -568,8 +488,14 @@ def write_render_job(path: Path, *, side: str, pose: dict, hand_name: str, prop_
             "stroke": "#302c32",
             "bottle_body": "#c98e4d",
             "bottle_cap": "#ede5d7",
+            "bottle_label": "#f3eddf",
+            "bottle_cross": "#ab4545",
         },
-        "assets": assets,
+        "assets": {
+            "hand_glb": f"assets/{hand_name}",
+            "prop_glb": f"assets/{actual_prop}",
+            "pose_json": path.stem,
+        },
         "grip": {
             "format": pose["format"],
             "version": pose["version"],
@@ -579,18 +505,20 @@ def write_render_job(path: Path, *, side: str, pose: dict, hand_name: str, prop_
             "bones": pose["bones"],
             "objectInHandBone": pose.get("objectInHandBone"),
         },
-        "prop": {"allow_parametric": False, "mesh": "glb" if prop_name else "none"},
+        "prop": {"allow_parametric": False, "mesh": mesh_mode},
         "frames": [
             {
                 "i": 0,
                 "t": 0.0,
-                "phase": "hold",
-                "linked": False,
+                "phase": "rest" if bone_mode == "rest" else "hold",
+                "bone_mode": bone_mode,
+                "linked": linked,
                 "bones": bones,
                 "hand_world": hand_world,
+                "prop_world": prop_world,
             }
         ],
-        "notes": {"g02b": True, "retargeted": True, "pose_id": "Cup"},
+        "notes": {"g02b": True, "retargeted": True, "pose_id": pose_id},
     }
     path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return doc
@@ -692,6 +620,7 @@ def main():
         type=Path,
         default=REPO / "experimental/procedural-hand-three/assets",
     )
+    ap.add_argument("--reuse-grip", action="store_true")
     args = ap.parse_args()
     g02a = args.g02a
     out = args.out
@@ -703,6 +632,8 @@ def main():
     source_commit = "6c6189bdfcdf855052ef1aeb9f3e0ec4c7a7eb60"
     measures = {}
     poses = {}
+    oih_mats = {}
+    rest_poses = {}
 
     for side in ("right", "left"):
         src_rig = json.loads((g02a / f"rig/rig_source_{side}.json").read_text())
@@ -710,7 +641,6 @@ def main():
         pose_src = json.loads((g02a / f"poses/pose_source_{side}_Cup.json").read_text())
         map_path = g02a / f"mapping/mapping_proposal_{side}.json"
         pairs = load_mapping_pairs(map_path)
-        # copy mapping into package
         (out / "mapping" / map_path.name).write_text(map_path.read_text(), encoding="utf-8")
 
         pose = retarget_pose(
@@ -723,19 +653,38 @@ def main():
             source_commit=source_commit,
             mapping_path=str(map_path.name),
         )
+        rest_src = json.loads(json.dumps(pose_src))
+        rest_src["tracks"] = []
+        rest_src["pose_id"] = "Rest"
+        rest_pose = retarget_pose(
+            side=side,
+            pose_id="Rest",
+            source_rig=src_rig,
+            target_rig=tgt_rig,
+            pose_source=rest_src,
+            mapping_pairs=pairs,
+            source_commit=source_commit,
+            mapping_path=str(map_path.name),
+        )
+        rest_poses[side] = rest_pose
+
         hand_path = assets / f"webxr-{side}.glb"
         hand = SkinnedHand(hand_path)
-        meas = measure_grip(hand, pose, side)
+        meas_path = out / "grip" / f"grip_measure_{side}_Cup.json"
+        if args.reuse_grip and meas_path.is_file():
+            meas = json.loads(meas_path.read_text())
+        else:
+            meas = measure_grip(hand, pose, side)
+            meas_path.write_text(json.dumps(meas, indent=2) + "\n", encoding="utf-8")
         measures[side] = meas
-        pose = pose_locals_identity_oih(pose, meas)
+        pose, m_wrist_prop = compute_wrist_oih(hand, pose, meas)
         poses[side] = pose
+        oih_mats[side] = m_wrist_prop
 
         pose_path = out / "poses" / f"webxr-{side}-cup-retarget.pose.json"
         write_pose(pose_path, pose)
+        write_pose(out / "poses" / f"webxr-{side}-rest-retarget.pose.json", rest_pose)
         export_posed_glb(hand, pose, out / "glb" / f"webxr-{side}-cup-retarget_baked.glb")
-        (out / "grip" / f"grip_measure_{side}_Cup.json").write_text(
-            json.dumps(meas, indent=2) + "\n", encoding="utf-8"
-        )
         print(
             f"{side}: D={meas.get('inscribed_diameter_mm')} mm "
             f"enc={meas.get('enclosure_deg')} "
@@ -756,9 +705,21 @@ def main():
     (out / "props" / "prop_manifest.json").write_text(
         json.dumps(prop_spec, indent=2) + "\n", encoding="utf-8"
     )
-    print(f"bottle body D={d_body} mm → {bottle_path}", flush=True)
+    reagent_path = out / "props" / "lab_reagent_cup_retarget.glb"
+    reagent_spec = build_watertight_reagent_flask(
+        reagent_path,
+        grip_d_mm=d_body,
+        grip_height_mm=prop_spec["grip_zone"]["height_mm"],
+    )
+    (out / "props" / "reagent_manifest.json").write_text(
+        json.dumps(reagent_spec, indent=2) + "\n", encoding="utf-8"
+    )
+    print(
+        f"bottle body D={d_body} mm watertight={prop_spec['topology']['watertight']} "
+        f"reagent watertight={reagent_spec['topology']['watertight']}",
+        flush=True,
+    )
 
-    # Render jobs (hand only — prop optional for G02b pose review)
     for side in ("right", "left"):
         write_render_job(
             out / "jobs" / f"render_{side}_cup.json",
@@ -766,16 +727,53 @@ def main():
             pose=poses[side],
             hand_name=f"webxr-{side}.glb",
             prop_name=None,
+            table_y=-0.09,
+            pose_id="Cup",
+            bone_mode="hold",
+        )
+        write_render_job(
+            out / "jobs" / f"render_{side}_rest.json",
+            side=side,
+            pose=rest_poses[side],
+            hand_name=f"webxr-{side}.glb",
+            prop_name=None,
+            table_y=-0.09,
+            pose_id="Rest",
+            bone_mode="rest",
+        )
+        write_render_job(
+            out / "jobs" / f"render_{side}_cup_bottle.json",
+            side=side,
+            pose=poses[side],
+            hand_name=f"webxr-{side}.glb",
+            prop_name=bottle_path.name,
+            m_wrist_prop=oih_mats[side],
+            table_y=prop_spec["local_y_min_m"],
+            pose_id="Cup",
+            bone_mode="hold",
+        )
+        write_render_job(
+            out / "jobs" / f"render_{side}_cup_reagent.json",
+            side=side,
+            pose=poses[side],
+            hand_name=f"webxr-{side}.glb",
+            prop_name=reagent_path.name,
+            m_wrist_prop=oih_mats[side],
+            table_y=reagent_spec["local_y_min_m"],
+            pose_id="Cup",
+            bone_mode="hold",
         )
 
     summary = {
-        "schema": "g02b.summary/1",
+        "schema": "g02b.summary/2",
         "status": "KANDIDAT — not PASS / not READY_FOR_REVIEW",
         "pose_id": "Cup",
         "source_commit": source_commit,
         "measured_inscribed_diameter_mm": {"right": d_r, "left": d_l},
         "bottle_body_diameter_mm": d_body,
-        "method": "wrist_aligned_rest_relative_outgoing",
+        "method": "anatomical_frame_rest_relative_twist_outgoing",
+        "watertight_bottle": prop_spec["topology"],
+        "watertight_reagent": reagent_spec["topology"],
         "guide_55mm_note": "Ø55 mm was a G02a HL-scaled guide only; bottle uses measured target D.",
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

@@ -3,18 +3,19 @@
 Does **not** copy local quaternions 1:1 (Godot nested +Y vs flat WebXR −Z).
 Preserves target bone lengths, bind inverse-binds and skin weights.
 
-Method (``wrist_aligned_rest_relative_outgoing``):
+Method (``anatomical_frame_rest_relative_twist_outgoing``):
 1. FK the source rest and posed skeletons (nested) to model-space joints.
-2. Align source→target model frames via rest wrist bases:
-   ``A = R_tgt_wrist_rest @ inv(R_src_wrist_rest)``.
+2. Align source→target model frames via the anatomical palm triad
+   (``wrist → middle-proximal``, ``index-proximal → pinky-proximal``, normal),
+   since Godot and WebXR wrist bone axes differ by ~90° in local convention.
 3. For each anatomical parent→bone segment, map source rest/pose dirs through
-   ``A``, then swing the aligned source pose by the rotation that registers
+   ``align``, then swing the aligned source pose by the rotation that registers
    aligned source rest onto the **target rest** segment (preserves curl when
    rests differ). Scale to the target rest length. Neutral source ⇒ target rest.
-4. Orient each non-tip bone by swinging its **rest outgoing** (bone→child)
-   onto the **posed outgoing** segment — never the incoming parent→bone
-   direction. Tips use the incoming segment. Twist from the target rest
-   basis is preserved by the pure swing.
+4. Orient each non-tip bone by first applying the aligned source bone rotation
+   delta (preserving anatomical pronation/roll/twist) and then swinging its
+   resulting outgoing vector onto the **posed outgoing** segment (tips use
+   incoming). Neutral source ⇒ exact target rest.
 5. Emit flat Armature locals.
 
 Pose contract: handhold-pose v3 with ``provenance.retargeted=true``.
@@ -132,6 +133,29 @@ def _rot_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         dtype=float,
     )
     return np.eye(3) + np.sin(ang) * k + (1 - np.cos(ang)) * (k @ k)
+
+
+def _anatomical_frame(
+    wrist: np.ndarray,
+    mid_prox: np.ndarray,
+    idx_prox: np.ndarray,
+    pky_prox: np.ndarray,
+) -> np.ndarray:
+    """Right-handed orthonormal palm frame: distal (u), radial->ulnar (v), normal (n)."""
+    u = np.asarray(mid_prox, dtype=float) - np.asarray(wrist, dtype=float)
+    un = float(np.linalg.norm(u))
+    if un < 1e-9:
+        raise ValueError("degenerate wrist->middle-proximal anatomical vector")
+    u = u / un
+    v_raw = np.asarray(pky_prox, dtype=float) - np.asarray(idx_prox, dtype=float)
+    v = v_raw - float(v_raw @ u) * u
+    vn = float(np.linalg.norm(v))
+    if vn < 1e-9:
+        raise ValueError("degenerate index->pinky anatomical vector")
+    v = v / vn
+    n = np.cross(u, v)
+    n = n / (float(np.linalg.norm(n)) or 1.0)
+    return np.column_stack([u, v, n])
 
 
 def _transfer_segment_delta(
@@ -290,8 +314,43 @@ def retarget_pose(
         raise ValueError("mapping missing wrist pair")
     r_src_wrist_rest = src_rest_m[src_wrist][:3, :3]
     r_tgt_wrist_rest = r_t_rest["wrist"]
-    # Maps source model-space directions into target model space via rest wrists.
-    align = r_tgt_wrist_rest @ np.linalg.inv(r_src_wrist_rest)
+
+    # Prefer anatomical palm triad (wrist -> middle proximal, index proximal -> pinky proximal)
+    # because Godot (+Y distal) and WebXR (-Z distal) wrist local bases differ by ~90 deg.
+    anat_landmarks = (
+        "wrist",
+        "middle-finger-phalanx-proximal",
+        "index-finger-phalanx-proximal",
+        "pinky-finger-phalanx-proximal",
+    )
+    anat_meta: dict[str, Any] = {"mode": "wrist_basis_fallback"}
+    if all(lm in tgt_to_src and lm in tgt_nodes and tgt_to_src[lm] in src_rest_m for lm in anat_landmarks):
+        sw, sm, si, sp = (tgt_to_src[lm] for lm in anat_landmarks)
+        f_src = _anatomical_frame(
+            src_rest_m[sw][:3, 3],
+            src_rest_m[sm][:3, 3],
+            src_rest_m[si][:3, 3],
+            src_rest_m[sp][:3, 3],
+        )
+        f_tgt = _anatomical_frame(
+            _target_rest_model_position(tgt_nodes["wrist"]),
+            _target_rest_model_position(tgt_nodes["middle-finger-phalanx-proximal"]),
+            _target_rest_model_position(tgt_nodes["index-finger-phalanx-proximal"]),
+            _target_rest_model_position(tgt_nodes["pinky-finger-phalanx-proximal"]),
+        )
+        align = f_tgt @ f_src.T
+        s_mid = src_rest_m[sm][:3, 3] - src_rest_m[sw][:3, 3]
+        t_mid = _target_rest_model_position(tgt_nodes["middle-finger-phalanx-proximal"]) - _target_rest_model_position(tgt_nodes["wrist"])
+        s_palm = src_rest_m[sp][:3, 3] - src_rest_m[si][:3, 3]
+        t_palm = _target_rest_model_position(tgt_nodes["pinky-finger-phalanx-proximal"]) - _target_rest_model_position(tgt_nodes["index-finger-phalanx-proximal"])
+        anat_meta = {
+            "mode": "anatomical_palm_triad",
+            "det_align": round(float(np.linalg.det(align)), 6),
+            "distal_dot": round(float((align @ (s_mid / (np.linalg.norm(s_mid) or 1.0))) @ (t_mid / (np.linalg.norm(t_mid) or 1.0))), 6),
+            "ulnar_dot": round(float((align @ (s_palm / (np.linalg.norm(s_palm) or 1.0))) @ (t_palm / (np.linalg.norm(t_palm) or 1.0))), 6),
+        }
+    else:
+        align = r_tgt_wrist_rest @ np.linalg.inv(r_src_wrist_rest)
 
     order: list[str] = []
 
@@ -370,8 +429,15 @@ def retarget_pose(
             aim_role = "incoming_tip"
         rest_aim = rest_aim / (np.linalg.norm(rest_aim) or 1.0)
         posed_aim = posed_aim / (np.linalg.norm(posed_aim) or 1.0)
-        swing = _rot_between(rest_aim, posed_aim)
-        r_t_pose[tname] = swing @ r_t_rest[tname]
+        # Preserve source anatomical roll/twist via aligned model-space bone delta,
+        # then swing its outgoing aim onto the exact posed segment direction.
+        r_src_delta = src_pose_m[sname][:3, :3] @ src_rest_m[sname][:3, :3].T
+        r_delta_tgt = align @ r_src_delta @ align.T
+        r_cand = r_delta_tgt @ r_t_rest[tname]
+        cand_aim = r_delta_tgt @ rest_aim
+        cand_aim = cand_aim / (np.linalg.norm(cand_aim) or 1.0)
+        swing = _rot_between(cand_aim, posed_aim)
+        r_t_pose[tname] = swing @ r_cand
         ang = float(
             np.degrees(math.acos(max(-1.0, min(1.0, 0.5 * (np.trace(swing) - 1.0)))))
         )
@@ -441,7 +507,8 @@ def retarget_pose(
         "bones": bones_out,
         "provenance": {
             "retargeted": True,
-            "method": "wrist_aligned_rest_relative_outgoing",
+            "method": "anatomical_frame_rest_relative_twist_outgoing",
+            "anatomical_alignment": anat_meta,
             "pose_id": pose_id,
             "source_repo": pose_source.get("source_repo"),
             "source_commit": source_commit,

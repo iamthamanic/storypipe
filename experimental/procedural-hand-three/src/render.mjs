@@ -54,6 +54,8 @@ const outDir = path.resolve(arg('out', path.join(ROOT, 'out')));
 const views = (arg('views', 'front,side,q34')).split(',').map((s) => s.trim()).filter(Boolean);
 const framesArg = arg('frames', 'all');
 const size = Number(arg('size', '640'));
+const extraAssetsArg = arg('extra-assets', '');
+const EXTRA_ASSETS = extraAssetsArg ? path.resolve(extraAssetsArg) : null;
 
 if (!fs.existsSync(jobPath)) {
   console.error('missing job', jobPath);
@@ -113,9 +115,15 @@ const server = http.createServer((req, res) => {
       res.writeHead(403); res.end('forbidden'); return;
     }
   } else if (url.startsWith('/assets/')) {
-    file = path.join(ASSETS, url.slice('/assets/'.length));
-    if (!safeUnder(ASSETS, file)) {
-      res.writeHead(403); res.end('forbidden'); return;
+    const rel = url.slice('/assets/'.length);
+    const extraCand = EXTRA_ASSETS ? path.join(EXTRA_ASSETS, rel) : null;
+    if (extraCand && safeUnder(EXTRA_ASSETS, extraCand) && fs.existsSync(extraCand)) {
+      file = extraCand;
+    } else {
+      file = path.join(ASSETS, rel);
+      if (!safeUnder(ASSETS, file)) {
+        res.writeHead(403); res.end('forbidden'); return;
+      }
     }
   } else if (url === '/' || url === '/index.html') {
     file = path.join(ROOT, 'src/page.html');
