@@ -1,0 +1,418 @@
+"""Godot XR Tools → WebXR generic-hand retarget (grip-first G02b).
+
+Does **not** copy local quaternions 1:1 (Godot nested +Y vs flat WebXR −Z).
+Preserves target bone lengths, bind inverse-binds and skin weights.
+
+Method (``wrist_aligned_segment_direction_copy``):
+1. FK the source pose (nested) to model-space joint positions.
+2. Align source→target model frames via rest wrist bases:
+   ``A = R_tgt_wrist_rest @ inv(R_src_wrist_rest)``.
+3. For each mapped anatomical segment, copy the **posed direction**
+   (parent→bone) through ``A``, scaled to the **target rest length**.
+4. Orient each target bone by swinging its rest aim onto the posed segment
+   direction (tips: incoming segment). Emit flat Armature locals.
+
+Pose contract: handhold-pose v3 with ``provenance.retargeted=true``.
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+POSE_FORMAT = "handhold-pose"
+POSE_VERSION = 3
+
+
+def _qnorm(q: np.ndarray) -> np.ndarray:
+    q = np.asarray(q, dtype=float).reshape(4)
+    n = float(np.linalg.norm(q)) or 1.0
+    return q / n
+
+
+def _qconj(q: np.ndarray) -> np.ndarray:
+    x, y, z, w = _qnorm(q)
+    return np.array([-x, -y, -z, w], dtype=float)
+
+
+def _qmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    ax, ay, az, aw = _qnorm(a)
+    bx, by, bz, bw = _qnorm(b)
+    return _qnorm(
+        np.array(
+            [
+                aw * bx + ax * bw + ay * bz - az * by,
+                aw * by - ax * bz + ay * bw + az * bx,
+                aw * bz + ax * by - ay * bx + az * bw,
+                aw * bw - ax * bx - ay * by - az * bz,
+            ],
+            dtype=float,
+        )
+    )
+
+
+def _q_to_mat(q: np.ndarray) -> np.ndarray:
+    x, y, z, w = _qnorm(q)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ],
+        dtype=float,
+    )
+
+
+def _mat_to_q(r: np.ndarray) -> np.ndarray:
+    r = np.asarray(r, dtype=float).reshape(3, 3)
+    tr = float(r[0, 0] + r[1, 1] + r[2, 2])
+    if tr > 0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        w, x = 0.25 * s, (r[2, 1] - r[1, 2]) / s
+        y, z = (r[0, 2] - r[2, 0]) / s, (r[1, 0] - r[0, 1]) / s
+    elif r[0, 0] > r[1, 1] and r[0, 0] > r[2, 2]:
+        s = math.sqrt(1.0 + r[0, 0] - r[1, 1] - r[2, 2]) * 2.0
+        w, x = (r[2, 1] - r[1, 2]) / s, 0.25 * s
+        y, z = (r[0, 1] + r[1, 0]) / s, (r[0, 2] + r[2, 0]) / s
+    elif r[1, 1] > r[2, 2]:
+        s = math.sqrt(1.0 + r[1, 1] - r[0, 0] - r[2, 2]) * 2.0
+        w, x = (r[0, 2] - r[2, 0]) / s, (r[0, 1] + r[1, 0]) / s
+        y, z = 0.25 * s, (r[1, 2] + r[2, 1]) / s
+    else:
+        s = math.sqrt(1.0 + r[2, 2] - r[0, 0] - r[1, 1]) * 2.0
+        w, x = (r[1, 0] - r[0, 1]) / s, (r[0, 2] + r[2, 0]) / s
+        y, z = (r[1, 2] + r[2, 1]) / s, 0.25 * s
+    return _qnorm(np.array([x, y, z, w], dtype=float))
+
+
+def _basis_cols_to_mat(cols_xyz: list) -> np.ndarray:
+    return np.column_stack([np.asarray(v, dtype=float).reshape(3) for v in cols_xyz])
+
+
+def _orthonormalize(r: np.ndarray) -> np.ndarray:
+    u, _, vt = np.linalg.svd(np.asarray(r, dtype=float).reshape(3, 3))
+    out = u @ vt
+    if np.linalg.det(out) < 0:
+        u[:, -1] *= -1
+        out = u @ vt
+    return out
+
+
+def _rot_between(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    a = np.asarray(a, dtype=float).reshape(3)
+    b = np.asarray(b, dtype=float).reshape(3)
+    a = a / (np.linalg.norm(a) or 1.0)
+    b = b / (np.linalg.norm(b) or 1.0)
+    v = np.cross(a, b)
+    c = float(a @ b)
+    if c < -0.999999:
+        axis = np.cross(a, [1.0, 0.0, 0.0])
+        if np.linalg.norm(axis) < 1e-6:
+            axis = np.cross(a, [0.0, 1.0, 0.0])
+        axis = axis / np.linalg.norm(axis)
+        k = np.array(
+            [[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]],
+            dtype=float,
+        )
+        return np.eye(3) + 2 * (k @ k)
+    if np.linalg.norm(v) < 1e-12:
+        return np.eye(3)
+    ang = math.acos(max(-1.0, min(1.0, c)))
+    axis = v / np.linalg.norm(v)
+    k = np.array(
+        [[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]],
+        dtype=float,
+    )
+    return np.eye(3) + np.sin(ang) * k + (1 - np.cos(ang)) * (k @ k)
+
+
+def _nodes_by_name(rig: dict) -> dict[str, dict]:
+    return {n["name"]: n for n in rig["nodes"] if n.get("name")}
+
+
+def _parent_name(node: dict) -> str | None:
+    p = node.get("parent")
+    if p is None or p == "" or p == -1:
+        return None
+    return str(p)
+
+
+def _target_rest_model_rotation(tn: dict, r_arm: np.ndarray) -> np.ndarray:
+    if tn.get("model_space_rest_basis_cols_xyz"):
+        return _orthonormalize(_basis_cols_to_mat(tn["model_space_rest_basis_cols_xyz"]))
+    r_local = _q_to_mat(_qnorm(np.array(tn["local_rest_trs"]["rotation_xyzw"], dtype=float)))
+    return _orthonormalize(r_arm @ r_local)
+
+
+def _target_rest_model_position(tn: dict) -> np.ndarray:
+    if tn.get("model_space_rest_position_m") is not None:
+        return np.asarray(tn["model_space_rest_position_m"], dtype=float).reshape(3)
+    return np.asarray(tn["local_rest_trs"]["translation"], dtype=float).reshape(3)
+
+
+def load_mapping_pairs(mapping_path: Path) -> list[dict[str, str]]:
+    doc = json.loads(Path(mapping_path).read_text(encoding="utf-8"))
+    if "pairs" in doc:
+        return [{"source": p["source"], "target": p["target"]} for p in doc["pairs"]]
+    key = "map_right" if "map_right" in doc else "map_left"
+    return [{"source": p["source"], "target": p["target"]} for p in doc[key]]
+
+
+def pose_tracks_to_locals(pose_doc: dict) -> dict[str, np.ndarray]:
+    out: dict[str, np.ndarray] = {}
+    for t in pose_doc.get("tracks") or []:
+        bone = t.get("bone")
+        keys = t.get("keys") or []
+        if not bone or not keys:
+            continue
+        out[str(bone)] = _qnorm(np.array(keys[0]["value"], dtype=float))
+    return out
+
+
+def _source_fk_mats(
+    src_nodes: dict[str, dict],
+    local_quats: dict[str, np.ndarray],
+) -> dict[str, np.ndarray]:
+    """4×4 model-space mats (rotation from local_quats, translation from rest)."""
+    cache: dict[str, np.ndarray] = {}
+
+    def w(name: str) -> np.ndarray:
+        if name in cache:
+            return cache[name]
+        n = src_nodes[name]
+        r = _q_to_mat(local_quats[name])
+        t = np.asarray(n["local_rest_trs"]["translation"], dtype=float)
+        m = np.eye(4)
+        m[:3, :3] = r
+        m[:3, 3] = t
+        pname = _parent_name(n)
+        if pname and pname in src_nodes:
+            m = w(pname) @ m
+        cache[name] = m
+        return m
+
+    for name in src_nodes:
+        w(name)
+    return cache
+
+
+def retarget_pose(
+    *,
+    side: str,
+    pose_id: str,
+    source_rig: dict,
+    target_rig: dict,
+    pose_source: dict,
+    mapping_pairs: list[dict[str, str]],
+    source_commit: str,
+    mapping_path: str | None = None,
+) -> dict[str, Any]:
+    """Retarget one source pose onto the flat WebXR target rig."""
+    src_nodes = _nodes_by_name(source_rig)
+    tgt_nodes = _nodes_by_name(target_rig)
+    src_to_tgt = {p["source"]: p["target"] for p in mapping_pairs}
+    tgt_to_src = {p["target"]: p["source"] for p in mapping_pairs}
+
+    src_tracks = pose_tracks_to_locals(pose_source)
+    src_rest_q = {
+        name: _qnorm(np.array(n["local_rest_trs"]["rotation_xyzw"], dtype=float))
+        for name, n in src_nodes.items()
+    }
+    src_pose_q = dict(src_rest_q)
+    src_pose_q.update(src_tracks)
+
+    src_rest_m = _source_fk_mats(src_nodes, src_rest_q)
+    src_pose_m = _source_fk_mats(src_nodes, src_pose_q)
+
+    arm = tgt_nodes.get("Armature")
+    if arm is not None:
+        r_arm = _q_to_mat(_qnorm(np.array(arm["local_rest_trs"]["rotation_xyzw"], dtype=float)))
+    else:
+        r_arm = np.eye(3)
+    r_arm_inv = np.linalg.inv(r_arm)
+
+    # Anatomical parent on target via mapped source parents (skip Palm_*).
+    anat_parent: dict[str, str | None] = {}
+    for tname, sname in tgt_to_src.items():
+        sp = _parent_name(src_nodes[sname])
+        while sp and sp in src_nodes and sp not in src_to_tgt:
+            sp = _parent_name(src_nodes[sp])
+        anat_parent[tname] = src_to_tgt[sp] if (sp and sp in src_to_tgt) else None
+
+    anat_children: dict[str, list[str]] = {t: [] for t in tgt_to_src}
+    for tname, parent in anat_parent.items():
+        if parent and parent in anat_children:
+            anat_children[parent].append(tname)
+
+    r_t_rest = {
+        t: _target_rest_model_rotation(tgt_nodes[t], r_arm) for t in tgt_to_src
+    }
+
+    src_wrist = next((s for s, t in src_to_tgt.items() if t == "wrist"), None)
+    if src_wrist is None:
+        raise ValueError("mapping missing wrist pair")
+    r_src_wrist_rest = src_rest_m[src_wrist][:3, :3]
+    r_tgt_wrist_rest = r_t_rest["wrist"]
+    # Maps source model-space directions into target model space via rest wrists.
+    align = r_tgt_wrist_rest @ np.linalg.inv(r_src_wrist_rest)
+
+    order: list[str] = []
+
+    def visit(t: str) -> None:
+        if t in order:
+            return
+        p = anat_parent.get(t)
+        if p:
+            visit(p)
+        order.append(t)
+
+    for t in tgt_to_src:
+        visit(t)
+
+    posed_pos: dict[str, np.ndarray] = {}
+    r_t_pose: dict[str, np.ndarray] = {}
+    diagnostics: list[dict[str, Any]] = []
+
+    for tname in order:
+        sname = tgt_to_src[tname]
+        parent = anat_parent.get(tname)
+        rest_p = _target_rest_model_position(tgt_nodes[tname])
+
+        if not parent:
+            posed_pos[tname] = rest_p.copy()
+            r_t_pose[tname] = r_t_rest[tname]
+            diagnostics.append(
+                {
+                    "source": sname,
+                    "target": tname,
+                    "role": "root",
+                    "had_source_track": sname in src_tracks,
+                }
+            )
+            continue
+
+        s_parent = tgt_to_src[parent]
+        src_dir = src_pose_m[sname][:3, 3] - src_pose_m[s_parent][:3, 3]
+        src_len = float(np.linalg.norm(src_dir)) or 1.0
+        src_dir = src_dir / src_len
+        tgt_dir = align @ src_dir
+        tgt_dir = tgt_dir / (np.linalg.norm(tgt_dir) or 1.0)
+        tgt_len = float(
+            np.linalg.norm(rest_p - _target_rest_model_position(tgt_nodes[parent]))
+        )
+        posed_pos[tname] = posed_pos[parent] + tgt_dir * tgt_len
+
+        kids = anat_children.get(tname) or []
+        if kids:
+            rest_aim = _target_rest_model_position(tgt_nodes[kids[0]]) - rest_p
+        else:
+            rest_aim = rest_p - _target_rest_model_position(tgt_nodes[parent])
+        rest_aim = rest_aim / (np.linalg.norm(rest_aim) or 1.0)
+        swing = _rot_between(rest_aim, tgt_dir)
+        r_t_pose[tname] = swing @ r_t_rest[tname]
+
+        ang = float(
+            np.degrees(math.acos(max(-1.0, min(1.0, 0.5 * (np.trace(swing) - 1.0)))))
+        )
+        diagnostics.append(
+            {
+                "source": sname,
+                "target": tname,
+                "role": "segment",
+                "had_source_track": sname in src_tracks,
+                "source_segment_length_m": round(src_len, 5),
+                "target_segment_length_m": round(tgt_len, 5),
+                "aim_swing_deg": round(ang, 3),
+            }
+        )
+
+    bones_out: list[dict[str, Any]] = []
+    mapped = set(r_t_pose.keys())
+    for tname, r_pose_model in r_t_pose.items():
+        tn = tgt_nodes[tname]
+        q_pose = _mat_to_q(r_arm_inv @ r_pose_model)
+        q_rest = _qnorm(np.array(tn["local_rest_trs"]["rotation_xyzw"], dtype=float))
+        rest_local = [float(x) for x in tn["local_rest_trs"]["translation"]]
+        pos_local = (r_arm_inv @ posed_pos[tname]).tolist()
+        delta_q = _qmul(_qconj(q_rest), q_pose)
+        bones_out.append(
+            {
+                "name": tname,
+                "restQuaternion": [float(x) for x in q_rest],
+                "quaternion": [float(x) for x in q_pose],
+                "delta": [float(x) for x in delta_q],
+                "position": [float(x) for x in pos_local],
+                "restPosition": rest_local,
+            }
+        )
+
+    for name, tn in tgt_nodes.items():
+        if not tn.get("is_skin_joint") or name in mapped:
+            continue
+        q_rest = _qnorm(np.array(tn["local_rest_trs"]["rotation_xyzw"], dtype=float))
+        pos = [float(x) for x in tn["local_rest_trs"]["translation"]]
+        bones_out.append(
+            {
+                "name": name,
+                "restQuaternion": [float(x) for x in q_rest],
+                "quaternion": [float(x) for x in q_rest],
+                "delta": [0.0, 0.0, 0.0, 1.0],
+                "position": pos,
+                "restPosition": pos,
+            }
+        )
+
+    order_skin = [n["name"] for n in target_rig["nodes"] if n.get("is_skin_joint")]
+    rank = {n: i for i, n in enumerate(order_skin)}
+    bones_out.sort(key=lambda b: rank.get(b["name"], 10_000))
+
+    return {
+        "format": POSE_FORMAT,
+        "version": POSE_VERSION,
+        "skeleton": "original",
+        "handedness": side,
+        "object": "medicine_bottle_cup_retarget",
+        "stable": False,
+        "handBone": "wrist",
+        "objectAtRest": {
+            "position": [0.0, 0.0, 0.0],
+            "quaternion": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1, 1, 1],
+        },
+        "objectInHandBone": {
+            "position": [0.0, -0.04, -0.05],
+            "quaternion": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1, 1, 1],
+        },
+        "bones": bones_out,
+        "provenance": {
+            "retargeted": True,
+            "method": "wrist_aligned_segment_direction_copy",
+            "pose_id": pose_id,
+            "source_repo": pose_source.get("source_repo"),
+            "source_commit": source_commit,
+            "source_path": pose_source.get("source_path"),
+            "source_sha256": pose_source.get("source_sha256"),
+            "source_sample_time_s": pose_source.get("sample_time_s", 0.0),
+            "target_rig_file": target_rig.get("file"),
+            "target_rig_sha256": target_rig.get("file_sha256"),
+            "mapping_path": mapping_path,
+            "notes": [
+                "Do not copy Godot local quaternions 1:1 (nested +Y vs flat WebXR −Z).",
+                "Target segment lengths preserved; posed flat positions from anatomical FK.",
+                "Segment directions from source Cup FK, wrist-aligned into target model space.",
+                "Source translations / bone lengths never copied onto WebXR bones.",
+                "KANDIDAT — not a G02 PASS / not READY_FOR_REVIEW.",
+            ],
+        },
+        "retarget_diagnostics": diagnostics,
+    }
+
+
+def write_pose(path: Path, pose: dict) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(pose, indent=2) + "\n", encoding="utf-8")
