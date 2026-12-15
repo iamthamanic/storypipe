@@ -11,12 +11,18 @@ const state = {
   job: null,
   scene: null,
   camera: null,
+  orthoCam: null,
+  perspCam: null,
+  width: 640,
+  height: 640,
   renderer: null,
   handRoot: null,
   skinned: null,
   bonesByName: null,
   propRoot: null,
   table: null,
+  armRig: null,
+  characterGroup: null,
   materials: null,
   fixedLookAt: null,
   handBoneName: 'wrist',
@@ -200,7 +206,7 @@ function setFixedView(cam, viewSpec, halfW, halfH, lookAt) {
 function requireSkinned(root) {
   let skinned = null;
   root.traverse((o) => {
-    if (o.isSkinnedMesh && !o.userData.isOutline && !o.userData.isForearm) skinned = o;
+    if (o.isSkinnedMesh && !o.userData.isOutline && !o.userData.isForearm && !o.userData.isCharacter) skinned = o;
   });
   if (!skinned) {
     throw new Error('hand asset has no SkinnedMesh — primitive/unskinned hands are rejected');
@@ -371,7 +377,7 @@ function attachKatuluForearm(wristBone, midMetaBone, mats) {
 
 function styleHandMaterials(root, mats) {
   root.traverse((o) => {
-    if (!o.isMesh || o.userData.isOutline || o.userData.isForearm) return;
+    if (!o.isMesh || o.userData.isOutline || o.userData.isForearm || o.userData.isCharacter) return;
     // Flat Katulu fill #aab494 / #8d9776; keep skinning.
     const fill = mats.fill.clone();
     o.material = fill;
@@ -380,6 +386,271 @@ function styleHandMaterials(root, mats) {
       addOutlineHull(o, mats.outline, true);
     }
   });
+}
+
+function makeKatuluHeadTexture(mats) {
+  const W = 512;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = mats.fillHex || '#aab494';
+  ctx.fillRect(0, 0, W, H);
+  // Three.js SphereGeometry: u=0.25 or u=0.5 faces +Z depending on rotation; draw face at u=0.5 (x=256)
+  const cx = W * 0.5;
+  const cy = H * 0.48;
+  // Subtle forehead crease & shadow tentacle streaks (#8d9776 / #302c32)
+  ctx.strokeStyle = mats.strokeHex || '#302c32';
+  ctx.lineWidth = 4;
+  // Expressive Katulu eyes
+  for (const dx of [-32, 32]) {
+    ctx.fillStyle = '#f5efe0';
+    ctx.beginPath();
+    ctx.ellipse(cx + dx, cy - 18, 17, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#302c32';
+    ctx.beginPath();
+    ctx.arc(cx + dx, cy - 18, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Brow line
+  ctx.beginPath();
+  ctx.moveTo(cx - 50, cy - 36);
+  ctx.lineTo(cx - 12, cy - 30);
+  ctx.moveTo(cx + 12, cy - 30);
+  ctx.lineTo(cx + 50, cy - 36);
+  ctx.stroke();
+  // Characteristic Katulu tentacle-beard curves along lower face
+  for (const [ox, w] of [[-32, 14], [-10, 16], [12, 16], [34, 14]]) {
+    ctx.fillStyle = '#8d9776';
+    ctx.beginPath();
+    ctx.roundRect(cx + ox - w / 2, cy + 10, w, 62, 7);
+    ctx.fill();
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildKatuluCharacter(charSpec, mats) {
+  const grp = new THREE.Group();
+  grp.name = 'katulu_character';
+  grp.userData.isCharacter = true;
+  grp.userData.isForearm = true;
+
+  const coatMat = katuluToon(mats.sleeveHex || '#556e76');
+  const collarMat = katuluToon(mats.capHex || '#ede5d7');
+  const tc = charSpec.torso_center || [0.0, 0.08, -0.18];
+  const ts = charSpec.torso_size_m || [0.28, 0.36, 0.08];
+
+  // Coat torso occluder (solid Z-depth for behind-body occlusion!)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(ts[0], ts[1], ts[2]), coatMat);
+  torso.position.set(tc[0], tc[1], tc[2]);
+  torso.userData.isCharacter = true;
+  torso.userData.isForearm = true;
+  addOutlineHull(torso, mats.outline, false);
+  grp.add(torso);
+
+  // Coat collar & lapel trim on front face
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.042, 24), collarMat);
+  collar.position.set(tc[0], tc[1] + ts[1] * 0.5 + 0.01, tc[2] + 0.004);
+  collar.userData.isCharacter = true;
+  collar.userData.isForearm = true;
+  addOutlineHull(collar, mats.outline, false);
+  grp.add(collar);
+
+  // Dark vertical coat placket on +Z torso front
+  const placket = new THREE.Mesh(
+    new THREE.BoxGeometry(0.010, ts[1] * 0.92, 0.008),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.strokeHex || '#302c32') }),
+  );
+  placket.position.set(tc[0], tc[1], tc[2] + ts[2] * 0.5 + 0.003);
+  placket.userData.isCharacter = true;
+  placket.userData.isForearm = true;
+  grp.add(placket);
+
+  // Katulu head
+  const hc = charSpec.head_center || [tc[0], tc[1] + ts[1] * 0.5 + 0.115, tc[2]];
+  const headTex = makeKatuluHeadTexture(mats);
+  const head = new THREE.Mesh(
+    new THREE.SphereGeometry(0.105, 28, 22),
+    katuluToon('#ffffff', { map: headTex }),
+  );
+  head.scale.set(0.96, 1.08, 0.92);
+  // Rotate SphereGeometry so u=0.5 faces +Z
+  head.rotation.y = -Math.PI / 2;
+  head.position.set(hc[0], hc[1], hc[2]);
+  head.userData.isCharacter = true;
+  head.userData.isForearm = true;
+  addOutlineHull(head, mats.outline, false);
+  grp.add(head);
+
+  // Resting non-acting opposite arm so character silhouette looks balanced
+  const otherSh = charSpec.other_shoulder_world || [tc[0] + ts[0] * 0.52, tc[1] + ts[1] * 0.34, tc[2]];
+  const otherShCap = new THREE.Mesh(new THREE.SphereGeometry(0.038, 18, 14), coatMat);
+  otherShCap.position.set(otherSh[0], otherSh[1] + 0.005, otherSh[2]);
+  otherShCap.userData.isCharacter = true;
+  otherShCap.userData.isForearm = true;
+  addOutlineHull(otherShCap, mats.outline, false);
+  grp.add(otherShCap);
+
+  const otherArm = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.030, 0.34, 18), coatMat);
+  otherArm.position.set(otherSh[0] + 0.022, otherSh[1] - 0.16, otherSh[2] + 0.02);
+  otherArm.rotation.z = 0.10;
+  otherArm.rotation.x = -0.10;
+  otherArm.userData.isCharacter = true;
+  otherArm.userData.isForearm = true;
+  addOutlineHull(otherArm, mats.outline, false);
+  grp.add(otherArm);
+
+  const otherHand = new THREE.Mesh(new THREE.SphereGeometry(0.029, 16, 14), mats.fill.clone());
+  otherHand.position.set(otherSh[0] + 0.042, otherSh[1] - 0.33, otherSh[2] + 0.038);
+  otherHand.userData.isCharacter = true;
+  otherHand.userData.isForearm = true;
+  addOutlineHull(otherHand, mats.outline, false);
+  grp.add(otherHand);
+
+  return grp;
+}
+
+function buildArticulatedArmRig(mats) {
+  const root = new THREE.Group();
+  root.name = 'articulated_arm_rig';
+  root.userData.isCharacter = true;
+  root.userData.isForearm = true;
+
+  const coatMat = katuluToon(mats.sleeveHex || '#556e76');
+  const skinMat = mats.fill.clone();
+  const bandMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.strokeHex || '#302c32') });
+
+  const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.042, 20, 16), coatMat);
+  shoulderCap.userData.isCharacter = true;
+  shoulderCap.userData.isForearm = true;
+  addOutlineHull(shoulderCap, mats.outline, false);
+
+  const elbowCap = new THREE.Mesh(new THREE.SphereGeometry(0.035, 20, 16), coatMat);
+  elbowCap.userData.isCharacter = true;
+  elbowCap.userData.isForearm = true;
+  addOutlineHull(elbowCap, mats.outline, false);
+
+  // Unit-length upper arm along +Y from 0..1 (scaled per frame by ||elbow - shoulder||)
+  const upperGroup = new THREE.Group();
+  upperGroup.userData.isCharacter = true;
+  upperGroup.userData.isForearm = true;
+  const upperGeo = new THREE.CylinderGeometry(0.035, 0.041, 1.0, 22);
+  upperGeo.translate(0, 0.5, 0);
+  const upperMesh = new THREE.Mesh(upperGeo, coatMat);
+  upperMesh.userData.isCharacter = true;
+  upperMesh.userData.isForearm = true;
+  addOutlineHull(upperMesh, mats.outline, false);
+  upperGroup.add(upperMesh);
+
+  // Unit-length forearm along +Y from 0..1: sleeve [0..0.90], cuff band [0.89..0.92], wrist skin bridge [0.88..1.01]
+  const forearmGroup = new THREE.Group();
+  forearmGroup.userData.isCharacter = true;
+  forearmGroup.userData.isForearm = true;
+
+  const sleeveGeo = new THREE.CylinderGeometry(0.029, 0.035, 0.90, 22);
+  sleeveGeo.translate(0, 0.45, 0);
+  const sleeveMesh = new THREE.Mesh(sleeveGeo, coatMat);
+  sleeveMesh.userData.isCharacter = true;
+  sleeveMesh.userData.isForearm = true;
+  addOutlineHull(sleeveMesh, mats.outline, false);
+
+  const bandGeo = new THREE.CylinderGeometry(0.0305, 0.0305, 0.032, 22);
+  bandGeo.translate(0, 0.90, 0);
+  const bandMesh = new THREE.Mesh(bandGeo, bandMat);
+  bandMesh.userData.isCharacter = true;
+  bandMesh.userData.isForearm = true;
+
+  const wristBridgeGeo = new THREE.CylinderGeometry(0.0225, 0.0245, 0.14, 20);
+  wristBridgeGeo.translate(0, 0.945, 0);
+  const wristBridge = new THREE.Mesh(wristBridgeGeo, skinMat);
+  wristBridge.userData.isCharacter = true;
+  wristBridge.userData.isForearm = true;
+  addOutlineHull(wristBridge, mats.outline, false);
+
+  forearmGroup.add(sleeveMesh, bandMesh, wristBridge);
+  root.add(shoulderCap, elbowCap, upperGroup, forearmGroup);
+
+  return {
+    root,
+    shoulderCap,
+    elbowCap,
+    upperGroup,
+    forearmGroup,
+  };
+}
+
+function updateSegmentGroup(group, startArr, endArr) {
+  const a = new THREE.Vector3(startArr[0], startArr[1], startArr[2]);
+  const b = new THREE.Vector3(endArr[0], endArr[1], endArr[2]);
+  const diff = new THREE.Vector3().subVectors(b, a);
+  const len = diff.length();
+  group.position.copy(a);
+  if (len > 1e-6) {
+    const dir = diff.clone().divideScalar(len);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    group.quaternion.copy(q);
+    group.scale.set(1, len, 1);
+  }
+  group.updateMatrixWorld(true);
+}
+
+function applyCameraForFrame(frame, viewName) {
+  const fcam = frame?.camera || null;
+  const vcam = (state.job.views || {})[viewName] || null;
+  const baseCam = state.job.camera || {};
+  const kind = String(fcam?.kind || vcam?.kind || baseCam.kind || 'orthographic').toLowerCase();
+  const aspect = state.width / Math.max(1, state.height);
+
+  if (kind === 'perspective' || kind === 'persp') {
+    if (!state.perspCam) {
+      state.perspCam = new THREE.PerspectiveCamera(35, aspect, 0.05, 5.0);
+    }
+    state.perspCam.fov = Number(fcam?.fov_y_deg ?? vcam?.fov_y_deg ?? baseCam.fov_y_deg ?? 36);
+    state.perspCam.aspect = aspect;
+    state.perspCam.near = Number(fcam?.near ?? baseCam.near ?? 0.05);
+    state.perspCam.far = Number(fcam?.far ?? baseCam.far ?? 5.0);
+    const eye = fcam?.eye || vcam?.eye || baseCam.eye || [0, 0.16, 0.92];
+    const target = fcam?.target || vcam?.target || baseCam.target || baseCam.fixed_look_at || [0, 0.10, -0.04];
+    const up = fcam?.up || vcam?.up || baseCam.up || [0, 1, 0];
+    state.perspCam.position.set(eye[0], eye[1], eye[2]);
+    state.perspCam.up.set(up[0], up[1], up[2]);
+    state.perspCam.lookAt(target[0], target[1], target[2]);
+    state.perspCam.updateMatrixWorld(true);
+    state.perspCam.updateProjectionMatrix();
+    state.camera = state.perspCam;
+    return;
+  }
+
+  // Orthographic path
+  state.camera = state.orthoCam;
+  const hw = Number(fcam?.ortho_half_w ?? vcam?.ortho_half_w ?? baseCam.ortho_half_w ?? 0.12);
+  const hh = Number(fcam?.ortho_half_h ?? vcam?.ortho_half_h ?? baseCam.ortho_half_h ?? hw);
+  state.orthoCam.near = Number(fcam?.near ?? baseCam.near ?? 0.01);
+  state.orthoCam.far = Number(fcam?.far ?? baseCam.far ?? 4.0);
+  if (fcam?.eye || vcam?.eye || (baseCam.eye && !vcam?.azimuth_deg)) {
+    const eye = fcam?.eye || vcam?.eye || baseCam.eye;
+    const target = fcam?.target || vcam?.target || baseCam.target || baseCam.fixed_look_at || [0, 0.02, 0];
+    const up = fcam?.up || vcam?.up || baseCam.up || [0, 1, 0];
+    state.orthoCam.position.set(eye[0], eye[1], eye[2]);
+    state.orthoCam.up.set(up[0], up[1], up[2]);
+    state.orthoCam.lookAt(target[0], target[1], target[2]);
+    state.orthoCam.left = -hw;
+    state.orthoCam.right = hw;
+    state.orthoCam.top = hh;
+    state.orthoCam.bottom = -hh;
+    state.orthoCam.updateMatrixWorld(true);
+    state.orthoCam.updateProjectionMatrix();
+  } else {
+    const view = vcam || { azimuth_deg: 0, elevation_deg: 0 };
+    setFixedView(state.orthoCam, view, hw, hh, state.fixedLookAt);
+  }
 }
 
 /** Apply Katulu flat materials + outlines to the calibrated or watertight prop GLB (issue #5/#7). */
@@ -446,6 +717,13 @@ function applyFrame(frame) {
   for (const b of state.skinned.skeleton.bones) b.updateMatrix();
   state.skinned.skeleton.update();
 
+  if (state.armRig && frame.arm?.shoulder_world && frame.arm?.elbow_world && frame.arm?.wrist_world) {
+    state.armRig.shoulderCap.position.set(...frame.arm.shoulder_world);
+    state.armRig.elbowCap.position.set(...frame.arm.elbow_world);
+    updateSegmentGroup(state.armRig.upperGroup, frame.arm.shoulder_world, frame.arm.elbow_world);
+    updateSegmentGroup(state.armRig.forearmGroup, frame.arm.elbow_world, frame.arm.wrist_world);
+  }
+
   if (state.propRoot) {
     // Prefer authoritative prop_world from the job (transform invariant already applied).
     if (frame.prop_world && frame.prop_world.length === 16) {
@@ -467,8 +745,10 @@ function applyFrame(frame) {
 }
 
 window.HandPoC = {
-  async init(job, size = 640) {
+  async init(job, size = 640, height = null) {
     state.job = job;
+    state.width = Number(size) || 640;
+    state.height = Number(height || size) || 640;
     if (!job.assets?.hand_glb_url) {
       throw new Error('job.assets.hand_glb_url required (skinned GLB)');
     }
@@ -483,7 +763,8 @@ window.HandPoC = {
       cap: katuluToon(mats.bottle_cap || '#ede5d7'),
       label: katuluToon(mats.bottle_label || '#f3eddf'),
       cross: new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.bottle_cross || '#ab4545') }),
-      table: new THREE.MeshStandardMaterial({ color: '#d9d2c5', roughness: 0.9, metalness: 0 }),
+      table: katuluToon(mats.table_color || (job.scene?.table ? '#a4805c' : '#d9d2c5')),
+      fillHex: mats.fill || '#aab494',
       strokeHex,
       bottleHex: mats.bottle_body || '#c98e4d',
       capHex: mats.bottle_cap || '#ede5d7',
@@ -496,9 +777,21 @@ window.HandPoC = {
     // Transparent clear for compositing (contract).
     state.scene.background = null;
 
-    const half = job.camera?.ortho_half_w || 0.12;
-    state.camera = new THREE.OrthographicCamera(-half, half, half, -half, 0.01, 4.0);
-    const look = job.camera?.fixed_look_at || [0, 0.02, 0];
+    const halfW = job.camera?.ortho_half_w || 0.12;
+    const halfH = job.camera?.ortho_half_h || halfW;
+    const near = Number(job.camera?.near ?? 0.01);
+    const far = Number(job.camera?.far ?? 4.0);
+    state.orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, near, far);
+    state.perspCam = new THREE.PerspectiveCamera(
+      Number(job.camera?.fov_y_deg ?? 36),
+      state.width / Math.max(1, state.height),
+      Math.max(0.02, near),
+      far,
+    );
+    state.camera = String(job.camera?.kind || '').toLowerCase().startsWith('persp')
+      ? state.perspCam
+      : state.orthoCam;
+    const look = job.camera?.target || job.camera?.fixed_look_at || [0, 0.02, 0];
     state.fixedLookAt = new THREE.Vector3(...look);
 
     const light = new THREE.DirectionalLight(0xffffff, 1.05);
@@ -510,14 +803,40 @@ window.HandPoC = {
     state.scene.add(fill);
 
     // Stationary table / reference plane for lift judgment.
-    const tableY = Number.isFinite(job.scene?.table_y) ? job.scene.table_y : -0.048;
-    const table = new THREE.Mesh(new THREE.CircleGeometry(0.18, 48), state.materials.table);
-    table.rotation.x = -Math.PI / 2;
-    table.position.set(0, tableY, 0);
-    table.name = 'table';
-    table.visible = job.scene?.show_table !== false;
-    state.table = table;
-    state.scene.add(table);
+    if (job.scene?.table && typeof job.scene.table === 'object') {
+      const tb = job.scene.table;
+      const w = Number(tb.width ?? 0.72);
+      const d = Number(tb.depth ?? 0.36);
+      const h = Number(tb.thickness ?? 0.024);
+      const ty = Number(tb.y ?? -0.06);
+      const cx = Number((tb.center || [0, 0, 0.12])[0]);
+      const cz = Number((tb.center || [0, 0, 0.12])[2]);
+      const table = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), state.materials.table);
+      table.position.set(cx, ty - h * 0.5, cz);
+      table.name = 'table';
+      table.visible = job.scene?.show_table !== false;
+      addOutlineHull(table, state.materials.propOutline, false);
+      state.table = table;
+      state.scene.add(table);
+    } else {
+      const tableY = Number.isFinite(job.scene?.table_y) ? job.scene.table_y : -0.048;
+      const table = new THREE.Mesh(new THREE.CircleGeometry(0.18, 48), state.materials.table);
+      table.rotation.x = -Math.PI / 2;
+      table.position.set(0, tableY, 0);
+      table.name = 'table';
+      table.visible = job.scene?.show_table !== false;
+      state.table = table;
+      state.scene.add(table);
+    }
+
+    state.characterGroup = null;
+    state.armRig = null;
+    if (job.scene?.character) {
+      state.characterGroup = buildKatuluCharacter(job.scene.character, state.materials);
+      state.scene.add(state.characterGroup);
+      state.armRig = buildArticulatedArmRig(state.materials);
+      state.scene.add(state.armRig.root);
+    }
 
     const gltf = await loadGltf(job.assets.hand_glb_url);
     state.skinned = requireSkinned(gltf.scene);
@@ -540,7 +859,7 @@ window.HandPoC = {
     const rootInv = state.handRoot.matrixWorld.clone().invert();
     const wristLocal = new THREE.Matrix4().multiplyMatrices(rootInv, wrist.matrixWorld);
     state.wristBindLocal = wristLocal.toArray();
-    if (mats.forearm !== false) {
+    if (!job.scene?.character && mats.forearm !== false) {
       attachKatuluForearm(wrist, state.bonesByName.get('middle-finger-metacarpal'), state.materials);
     }
 
@@ -574,7 +893,7 @@ window.HandPoC = {
       preserveDrawingBuffer: true,
     });
     state.renderer.setClearColor(0x000000, 0);
-    state.renderer.setSize(size, size);
+    state.renderer.setSize(state.width, state.height);
     state.renderer.setPixelRatio(1);
     state.renderer.autoClear = true;
     document.body.appendChild(state.renderer.domElement);
@@ -605,16 +924,189 @@ window.HandPoC = {
   renderFrame(frameIndex, viewName = 'q34') {
     const frame = state.job.frames[frameIndex];
     if (!frame) throw new Error('missing frame ' + frameIndex);
-    const view = (state.job.views || {})[viewName] || { azimuth_deg: 0, elevation_deg: 0 };
-    const half = state.job.camera?.ortho_half_w || 0.12;
-    // Fixed look-at for the whole clip (contract: camera must not track hand/bottle).
-    setFixedView(state.camera, view, half, half, state.fixedLookAt);
+    applyCameraForFrame(frame, viewName);
     applyFrame(frame);
     state.renderer.render(state.scene, state.camera);
     return {
       phase: frame.phase,
       i: frameIndex,
       dataUrl: state.renderer.domElement.toDataURL('image/png'),
+    };
+  },
+
+  inspectFrame(frameIndex, viewName = 'front') {
+    const frame = state.job.frames[frameIndex];
+    if (!frame) throw new Error('missing frame ' + frameIndex);
+    applyCameraForFrame(frame, viewName);
+    applyFrame(frame);
+    state.renderer.render(state.scene, state.camera);
+
+    state.handRoot.updateMatrixWorld(true);
+    state.skinned.updateMatrixWorld(true);
+    state.skinned.skeleton.update();
+    if (state.propRoot) state.propRoot.updateMatrixWorld(true);
+
+    const W = state.width;
+    const H = state.height;
+    const projPt = (arr) => {
+      if (!arr) return null;
+      const vWorld = new THREE.Vector3(arr[0], arr[1], arr[2]);
+      const vView = vWorld.clone().applyMatrix4(state.camera.matrixWorldInverse);
+      const vNdc = vWorld.clone().project(state.camera);
+      return {
+        x_px: (vNdc.x * 0.5 + 0.5) * W,
+        y_px: (0.5 - vNdc.y * 0.5) * H,
+        depth_m: -vView.z,
+        ndc: [vNdc.x, vNdc.y, vNdc.z],
+      };
+    };
+
+    const wristWorld = this.tipWorld(state.handBoneName);
+    const midMetaWorld = this.tipWorld('middle-finger-metacarpal');
+    const idxMetaWorld = this.tipWorld('index-finger-metacarpal');
+    const pnkMetaWorld = this.tipWorld('pinky-finger-metacarpal');
+    const midTipWorld = this.tipWorld('middle-finger-tip');
+    const thumbTipWorld = this.tipWorld('thumb-tip');
+    const propCenterWorld = state.propRoot ? state.propRoot.position.toArray() : null;
+
+    // Skinned hand vertices -> real projected 2D screen bounding box
+    const geom = state.skinned.geometry;
+    const pos = geom.attributes.position;
+    const skinIndex = geom.attributes.skinIndex;
+    const skinWeight = geom.attributes.skinWeight;
+    const boneMats = state.skinned.skeleton.boneMatrices;
+    const bindM = state.skinned.bindMatrix;
+    const bindInv = state.skinned.bindMatrixInverse;
+    const meshM = state.skinned.matrixWorld;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const tmpV = new THREE.Vector4();
+    const accV = new THREE.Vector4();
+    const tmpM = new THREE.Matrix4();
+    const wV = new THREE.Vector3();
+    for (let vi = 0; vi < pos.count; vi++) {
+      tmpV.set(pos.getX(vi), pos.getY(vi), pos.getZ(vi), 1.0).applyMatrix4(bindM);
+      accV.set(0, 0, 0, 0);
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(vi, k);
+        if (w === 0) continue;
+        const bi = skinIndex.getComponent(vi, k);
+        tmpM.fromArray(boneMats, bi * 16);
+        const t = tmpV.clone().applyMatrix4(tmpM);
+        accV.x += t.x * w;
+        accV.y += t.y * w;
+        accV.z += t.z * w;
+        accV.w += t.w * w;
+      }
+      accV.applyMatrix4(bindInv);
+      wV.set(accV.x, accV.y, accV.z).applyMatrix4(meshM);
+      const p = wV.clone().project(state.camera);
+      const sx = (p.x * 0.5 + 0.5) * W;
+      const sy = (0.5 - p.y * 0.5) * H;
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+
+    // Palm/dorsal/finger surface orientation wrt active camera
+    let palmDotCam = null;
+    let fingerDotCam = null;
+    if (wristWorld && midMetaWorld && idxMetaWorld && pnkMetaWorld) {
+      const wP = new THREE.Vector3(...wristWorld);
+      const fwd = new THREE.Vector3(...midMetaWorld).sub(wP).normalize();
+      const across = new THREE.Vector3(...idxMetaWorld).sub(new THREE.Vector3(...pnkMetaWorld)).normalize();
+      const crossN = new THREE.Vector3().crossVectors(fwd, across).normalize();
+      const side = String(state.job.grip?.handedness || 'right').toLowerCase();
+      const palmN = side === 'right' ? crossN.clone().negate() : crossN.clone();
+      const toCam = state.camera.position.clone().sub(wP).normalize();
+      palmDotCam = palmN.dot(toCam);
+      fingerDotCam = fwd.dot(toCam);
+    }
+
+    // Pixel census via 2D copy of WebGL canvas
+    const off = document.createElement('canvas');
+    off.width = W;
+    off.height = H;
+    const ctx2d = off.getContext('2d');
+    ctx2d.drawImage(state.renderer.domElement, 0, 0);
+    const img = ctx2d.getImageData(0, 0, W, H).data;
+
+    const roiPad = 48;
+    const roiCx = Number.isFinite(minX) ? (minX + maxX) * 0.5 : W * 0.5;
+    const roiCy = Number.isFinite(minY) ? (minY + maxY) * 0.5 : H * 0.5;
+    let alphaPx = 0, handSkinPx = 0, coatPx = 0, amberPx = 0;
+    let handSkinInRoi = 0, coatInRoi = 0;
+
+    for (let y = 0; y < H; y++) {
+      const inY = Math.abs(y - roiCy) <= roiPad;
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const a = img[idx + 3];
+        if (a < 20) continue;
+        alphaPx++;
+        const r = img[idx], g = img[idx + 1], b = img[idx + 2];
+        const isSkin = (g >= r + 3 && g >= b + 12 && r >= 85 && g >= 95);
+        const isCoat = (b >= g - 2 && g >= r + 8 && r <= 125 && b >= 75);
+        const isAmber = (r >= g + 22 && g >= b + 28 && r >= 120);
+        if (isSkin) {
+          handSkinPx++;
+          if (inY && Math.abs(x - roiCx) <= roiPad) handSkinInRoi++;
+        } else if (isCoat) {
+          coatPx++;
+          if (inY && Math.abs(x - roiCx) <= roiPad) coatInRoi++;
+        } else if (isAmber) {
+          amberPx++;
+        }
+      }
+    }
+
+    const projected = {
+      wrist: projPt(wristWorld),
+      middle_tip: projPt(midTipWorld),
+      thumb_tip: projPt(thumbTipWorld),
+      prop_center: projPt(propCenterWorld),
+    };
+    if (frame.arm?.shoulder_world) projected.shoulder = projPt(frame.arm.shoulder_world);
+    if (frame.arm?.elbow_world) projected.elbow = projPt(frame.arm.elbow_world);
+
+    let wristSleeveGapMm = null;
+    if (frame.arm?.wrist_world && wristWorld) {
+      wristSleeveGapMm = Math.hypot(
+        frame.arm.wrist_world[0] - wristWorld[0],
+        frame.arm.wrist_world[1] - wristWorld[1],
+        frame.arm.wrist_world[2] - wristWorld[2],
+      ) * 1000.0;
+    }
+
+    return {
+      i: frameIndex,
+      phase: frame.phase,
+      camera_kind: state.camera.isPerspectiveCamera ? 'perspective' : 'orthographic',
+      camera_eye: state.camera.position.toArray(),
+      view_matrix: state.camera.matrixWorldInverse.elements.slice(),
+      proj_matrix: state.camera.projectionMatrix.elements.slice(),
+      wrist_world: wristWorld,
+      prop_world_t: propCenterWorld,
+      wrist_sleeve_gap_mm: wristSleeveGapMm,
+      projected,
+      hand_screen_bbox: {
+        min_x: minX, min_y: minY, max_x: maxX, max_y: maxY,
+        w_px: maxX - minX, h_px: maxY - minY,
+        area_px2: Math.max(0, maxX - minX) * Math.max(0, maxY - minY),
+      },
+      orientation: {
+        palm_dot_cam: palmDotCam,
+        dorsal_dot_cam: palmDotCam != null ? -palmDotCam : null,
+        finger_axis_dot_cam: fingerDotCam,
+      },
+      pixels: {
+        alpha_pixels: alphaPx,
+        hand_skin_pixels: handSkinPx,
+        coat_pixels: coatPx,
+        amber_bottle_pixels: amberPx,
+        hand_skin_pixels_in_roi: handSkinInRoi,
+        coat_pixels_in_roi: coatInRoi,
+      },
     };
   },
 
@@ -703,7 +1195,7 @@ window.HandPoC = {
     // Prop world-space triangle soup (calibrated bottle is tiny — OK).
     const propTris = [];
     state.propRoot.traverse((o) => {
-      if (!o.isMesh || !o.geometry || o.userData.isOutline || o.userData.isForearm) return;
+      if (!o.isMesh || !o.geometry || o.userData.isOutline || o.userData.isForearm || o.userData.isCharacter) return;
       const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
       const p = g.attributes.position;
       o.updateWorldMatrix(true, false);

@@ -164,3 +164,15 @@ Architektur und konkreter erster Schnitt gut begruendet; End-to-end-Eignung nich
 ## Ready for /implement
 
 YES fuer Gate 0 und die daraus nachweisbar folgende isolierte Integration; NO fuer regulaere Produktionsaktivierung ohne bestandene Gates/visuelle Freigabe. Die Arbeitsanweisung gilt als Design, keine bereits implementierte Funktion. Keine Repository-Datei geaendert. Dieses Dokument im lokalen Projekt unter `.qa/design/storypipe-hand-integration.md` ablegen; daraus Acceptance ableiten. Design nicht in mehrere neue Architekturen aufteilen. Bei belegtem Blocker gezielt eskalieren statt raten.
+
+## Spatial Hand & Arm Integration (Erweiterung zu G04 / G07 / Issue #11)
+
+Ergaenzt bestehende Gates G02–G07 ohne konkurrierende Architektur oder doppelte Tickets:
+
+- **G02 (Grip-first & Handorientierung):** `GripZoneSpec`, `solve_wrist_from_prop_grip`, `verify_hold_binding_invariant`, `prop_world_from_reference` und deterministischer Episodenplan-Parser `parse_spatial_hand_action` in `src/storypipe/procedural/handhold_grip.py`.
+- **G03/G04 (Gemeinsamer Szenenraum, 3D-Arm-IK & Kamera-Paritaet):**
+  - `src/storypipe/procedural/scene.py`: gemeinsame Weltkoordinaten (`+X/+Y/+Z`, Meter), exakt paritaetische Three.js View-/Projection-Matrizen (`camera_view_matrix`, `camera_projection_matrix`, `project_world_point` fuer `orthographic` und `perspective`), und Doppelkamera-Schutz (`assert_no_double_camera_transform`).
+  - `src/storypipe/procedural/arm_ik.py`: 3D Shoulder–Elbow–Wrist Kette (`solve_arm_ik_3d`) mit konstanten Segmentlaengen, Pole-Target, Gelenk-Limits, Erreichbarkeits-Clamping ohne unkontrollierte Streckung und stetiger Twist-Entwicklung; Legacy-2D `src/storypipe/ik.py` bleibt unveraendert.
+  - `experimental/procedural-hand-three/src/app.js` & `render.mjs`: gemeinsamer WebGL-Tiefenpuffer (Katulu-Torso/Kopf/Tisch/Artikulierter Arm/geskinnte Hand/Prop), Orthographic + Perspective inkl. Per-Frame-Kameraschnitten, und `inspectFrame` (Projektions-, Oberflaechennormalen- und Pixel-Zensus).
+- **G05/G06 (Testszene & Reproduzierbarkeit):** Deterministische 10-Phasen-Testszene (`build_ten_stage_spatial_job`) und Behind-Body-Occlusion-Test (`build_behind_body_occlusion_job`) in `src/storypipe/procedural/spatial_scene.py`, Rendering-Skript `scripts/run_spatial_hand_arm_demo.py`, ausfuehrbare Geometrie-/Transform-/Pixel-Tests in `tests/test_spatial_hand_arm.py`.
+- **G07 (Bewegte Anker ohne Schutzabbau):** Separater Pfad `render3d.validate_moving_output` / `render3d.import_moving_layer` (`storypipe.render3d.moving_output/1.0`) unter Beibehaltung des Fixed-Pivot-Guards in `render3d.import_layer`. Aktivierung in der regulaeren Episodenproduktion (`produce.py`) bleibt bis nach externer G06-Sichtabnahme gesperrt.

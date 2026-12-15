@@ -54,6 +54,9 @@ const outDir = path.resolve(arg('out', path.join(ROOT, 'out')));
 const views = (arg('views', 'front,side,q34')).split(',').map((s) => s.trim()).filter(Boolean);
 const framesArg = arg('frames', 'all');
 const size = Number(arg('size', '640'));
+const width = Number(arg('width', String(size)));
+const height = Number(arg('height', String(size)));
+const collectMetrics = args.includes('--metrics');
 const extraAssetsArg = arg('extra-assets', '');
 const EXTRA_ASSETS = extraAssetsArg ? path.resolve(extraAssetsArg) : null;
 
@@ -158,7 +161,7 @@ try {
     channel: fs.existsSync('/Applications/Google Chrome.app') ? channel : undefined,
     args: ['--use-gl=angle', '--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
-  const page = await browser.newPage({ viewport: { width: size, height: size } });
+  const page = await browser.newPage({ viewport: { width, height } });
   const pageErrors = [];
   page.on('pageerror', (e) => {
     pageErrors.push(String(e));
@@ -171,10 +174,10 @@ try {
   await page.goto(origin + '/', { waitUntil: 'networkidle' });
   await page.waitForFunction(() => window.HandPoC, null, { timeout: 30000 });
 
-  const initInfo = await page.evaluate(async ({ job, size }) => {
+  const initInfo = await page.evaluate(async ({ job, width, height }) => {
     window.HandPoC.assertNotPrimitiveJob(job);
-    return await window.HandPoC.init(job, size);
-  }, { job, size });
+    return await window.HandPoC.init(job, width, height);
+  }, { job, width, height });
 
   if (!initInfo?.skinned || !initInfo?.hasSkinIndex || !initInfo?.hasSkinWeight) {
     throw new Error('init did not confirm skinned mesh with skin weights: ' + JSON.stringify(initInfo));
@@ -196,17 +199,24 @@ try {
     three_root: THREE_ROOT,
     module: 'experimental/procedural-hand-three',
     fps,
-    size,
+    size: width === height ? width : [width, height],
+    width,
+    height,
     init: initInfo,
     asset_sha256: job.assets?.sha256 || null,
     frame_ids_expected: frameIdx.slice(),
   };
 
+  const metricsRows = [];
   for (const view of views) {
     const vdir = path.join(outDir, view);
     fs.mkdirSync(vdir, { recursive: true });
     for (const i of frameIdx) {
       const result = await page.evaluate(({ i, view }) => window.HandPoC.renderFrame(i, view), { i, view });
+      if (collectMetrics) {
+        const m = await page.evaluate(({ i, view }) => window.HandPoC.inspectFrame(i, view), { i, view });
+        metricsRows.push({ view, ...m });
+      }
       if (pageErrors.length) {
         throw new Error(`page errors at frame ${i}/${view}: ${pageErrors.join(' | ')}`);
       }
@@ -229,6 +239,14 @@ try {
       });
       process.stdout.write(`rendered ${view} ${fname} ${sha.slice(0, 12)}\n`);
     }
+  }
+  if (collectMetrics) {
+    fs.writeFileSync(path.join(outDir, 'frame_metrics.json'), JSON.stringify({
+      schema: 'storypipe.procedural.hand_three.metrics/1.0',
+      width,
+      height,
+      frames: metricsRows,
+    }, null, 2) + '\n');
   }
 
   // Completeness: every selected frame × view present.
