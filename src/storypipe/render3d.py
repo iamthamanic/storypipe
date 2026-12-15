@@ -165,3 +165,90 @@ def import_layer(out: dict, out_dir: Path, library_root: Path, rel_dir: str, piv
     if grips:
         spec["grips"] = {g: {**rules, "at": [round(float(v), 3) for v in p0[point][:2]]} for g, (point, rules) in grips.items()}
     return spec
+
+
+def validate_optin_3d_hand_layers(plan: dict, manifest: dict) -> dict:
+    """Validate opt-in 3D hand+prop raster layers against G07 safety invariants.
+
+    No-op when neither the plan nor manifest uses ``hand_3d`` opt-in metadata
+    (keeps legacy SVG / 2D plans completely untouched).
+    """
+    props_map = (manifest or {}).get("props") or {}
+    opt_in_assets: list[dict] = []
+
+    for b in plan.get("blocks") or []:
+        block_props = [p for p in (b.get("props") or []) if isinstance(p, dict) and p.get("id")]
+        block_prop_ids = {p["id"] for p in block_props}
+        shots = b.get("shots") or []
+
+        # Inspect each prop used in the block
+        for p in block_props:
+            pid = p["id"]
+            pv = p.get("view", "front")
+            vspec = ((props_map.get(pid) or {}).get("views") or {}).get(pv) or {}
+            h3d = vspec.get("hand_3d")
+            if not isinstance(h3d, dict):
+                continue
+
+            # 1. Require validated grip provenance
+            prov = h3d.get("grip_provenance")
+            if not isinstance(prov, dict):
+                raise StoryPipeError(
+                    "HAND_3D_GRIP_UNVALIDATED",
+                    f"prop '{pid}/{pv}' opt-in hand_3d missing grip_provenance",
+                    stage="render3d.g07",
+                )
+            if (
+                not prov.get("pose_sha256")
+                or not prov.get("prop_sha256")
+                or prov.get("side") not in ("left", "right")
+                or float(prov.get("diameter_mm") or 0.0) <= 0.0
+                or prov.get("contact_ok") is not True
+            ):
+                raise StoryPipeError(
+                    "HAND_3D_GRIP_UNVALIDATED",
+                    f"prop '{pid}/{pv}' hand_3d grip_provenance is incomplete or unvalidated",
+                    stage="render3d.g07",
+                    details={"prop": pid, "view": pv},
+                )
+
+            # 2. Reject duplicate 2D+3D prop in the same block / shot
+            replaces = h3d.get("replaces_props") or h3d.get("replaces_prop") or []
+            if isinstance(replaces, str):
+                replaces = [replaces]
+            shot_prop_ids: set[str] = set()
+            for sh in shots:
+                for ev in sh.get("events") or []:
+                    if ev.get("channel") in ("prop", "attach", "hold") and ev.get("value"):
+                        shot_prop_ids.add(str(ev["value"]))
+            for rep in replaces:
+                if rep in block_prop_ids or rep in shot_prop_ids:
+                    raise StoryPipeError(
+                        "HAND_3D_DUPLICATE_PROP",
+                        f"opt-in 3D layer '{pid}/{pv}' replaces 2D prop '{rep}', which is still present in block {b.get('id', '?')}",
+                        stage="render3d.g07",
+                        details={"opt_in": pid, "duplicate_2d_prop": rep},
+                    )
+
+            # 3. Reject projection mismatch against shot/block camera projection
+            layer_proj = str(h3d.get("projection") or "").strip().lower()
+            if layer_proj:
+                block_proj = str(b.get("projection") or "").strip().lower()
+                if block_proj and block_proj != layer_proj:
+                    raise StoryPipeError(
+                        "HAND_3D_PROJECTION_MISMATCH",
+                        f"prop '{pid}/{pv}' projection '{layer_proj}' != block projection '{block_proj}'",
+                        stage="render3d.g07",
+                    )
+                for sh in shots:
+                    sh_proj = str(sh.get("projection") or sh.get("camera_projection") or "").strip().lower()
+                    if sh_proj and sh_proj != layer_proj:
+                        raise StoryPipeError(
+                            "HAND_3D_PROJECTION_MISMATCH",
+                            f"prop '{pid}/{pv}' projection '{layer_proj}' != shot '{sh.get('id', '?')}' projection '{sh_proj}'",
+                            stage="render3d.g07",
+                        )
+
+            opt_in_assets.append({"asset_id": f"prop/{pid}/{pv}", "side": prov["side"], "projection": layer_proj or "orthographic"})
+
+    return {"checked": len(opt_in_assets), "opt_in_assets": opt_in_assets}

@@ -515,6 +515,7 @@ window.HandPoC = {
     table.rotation.x = -Math.PI / 2;
     table.position.set(0, tableY, 0);
     table.name = 'table';
+    table.visible = job.scene?.show_table !== false;
     state.table = table;
     state.scene.add(table);
 
