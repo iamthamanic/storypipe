@@ -49,5 +49,15 @@ def test_contact_negative_offset_fails(tmp_path):
 
 
 def test_g02_gate_pass():
+    bundle = gc.default_grip_first_bundle()
+    if not (bundle / "summary.json").is_file():
+        pytest.skip("requires private g02cd_work grip-first bundle")
     r = gc.check_g02()
     assert r.status == "PASS", r.reasons
+
+
+def test_g02_fails_closed_blocked_when_bundle_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("STORYPIPE_GRIP_BUNDLE", str(tmp_path / "missing_bundle"))
+    r = gc.check_g02()
+    assert r.status == "BLOCKED"
+    assert any("missing" in reason for reason in r.reasons)

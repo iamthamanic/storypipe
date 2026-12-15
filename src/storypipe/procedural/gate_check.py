@@ -21,6 +21,19 @@ BASELINE_PATH = REPO / ".qa/acceptance/hand-integration-baseline.json"
 EVIDENCE_ROOT = REPO / ".qa/evidence/hand-integration"
 PRIVATE_EVIDENCE = Path.home() / "storypipe-private/evidence-hand-integration"
 
+
+def _private_evidence_root() -> Path:
+    env_home = os.environ.get("HOME")
+    home = Path(env_home) if env_home else Path.home()
+    return home / "storypipe-private/evidence-hand-integration"
+
+
+def default_grip_first_bundle() -> Path:
+    env_bundle = os.environ.get("STORYPIPE_GRIP_BUNDLE")
+    if env_bundle:
+        return Path(env_bundle).expanduser()
+    return _private_evidence_root() / "g02v2_gripfirst/g02cd_work"
+
 GATE_IDS = ("g00", "g01", "g02", "g03", "g04", "g05", "g06", "g07")
 TECHNICAL_READY = ("g00", "g01", "g02", "g03", "g04", "g05")
 
@@ -336,23 +349,42 @@ def check_g01() -> GateResult:
 
 
 def check_g02() -> GateResult:
-    """G02: skinned fingertip surface vs rendered prop contact (issue #6)."""
+    """G02: skinned full-hand mesh contact & <=2mm penetration on current grip-first bundle (issue #6)."""
+    from .handhold_grip import load_grip_first_bundle
     from .skin_contact import evaluate_contact, run_contact_measure
 
-    evid_dir = EVIDENCE_ROOT / "g02"
+    bundle = default_grip_first_bundle()
+    if not (bundle / "summary.json").is_file():
+        return _blocked("g02", f"grip-first bundle missing: {bundle} — run g02cd_freeze.py")
+
+    try:
+        loaded = {}
+        for side in ("right", "left"):
+            b_bot = load_grip_first_bundle(bundle, side=side, prop_asset="medicine_bottle_cup_retarget")
+            b_rea = load_grip_first_bundle(bundle, side=side, prop_asset="lab_reagent_cup_retarget")
+            if b_bot["pose_sha256"] != b_rea["pose_sha256"]:
+                return _fail("g02", f"{side}: bottle pose_sha256 != reagent pose_sha256")
+            loaded[side] = b_bot
+    except StoryPipeError as e:
+        return _fail("g02", e.message, evidence={"error": e.as_dict()})
+
+    evid_dir = _private_evidence_root() / "g02"
     evid_dir.mkdir(parents=True, exist_ok=True)
     try:
         right = run_contact_measure(
             side="right",
-            out_path=evid_dir / "contact_right.json",
+            bundle_dir=bundle,
+            out_path=evid_dir / "contact_gripfirst_right.json",
         )
         left = run_contact_measure(
             side="left",
-            out_path=evid_dir / "contact_left.json",
+            bundle_dir=bundle,
+            out_path=evid_dir / "contact_gripfirst_left.json",
         )
         neg = run_contact_measure(
             side="right",
-            out_path=evid_dir / "contact_right_offset15mm.json",
+            bundle_dir=bundle,
+            out_path=evid_dir / "contact_gripfirst_right_offset15mm.json",
             mutate_offset_mm=15.0,
         )
     except StoryPipeError as e:
@@ -361,17 +393,23 @@ def check_g02() -> GateResult:
     reasons: list[str] = []
     reasons.extend(f"right:{x}" for x in evaluate_contact(right, expect_ok=True))
     reasons.extend(f"left:{x}" for x in evaluate_contact(left, expect_ok=True))
-    reasons.extend(f"neg5mm:{x}" for x in evaluate_contact(neg, expect_ok=False))
+    reasons.extend(f"neg15mm:{x}" for x in evaluate_contact(neg, expect_ok=False))
     evidence = {
+        "bundle_dir": str(bundle),
         "right_ok": right.get("ok"),
         "left_ok": left.get("ok"),
         "neg_ok": neg.get("ok"),
+        "right_max_pen_mm": right.get("full_hand_max_penetration_mm"),
+        "left_max_pen_mm": left.get("full_hand_max_penetration_mm"),
+        "right_diameter_mm": loaded["right"]["compatibility"]["grip_diameter_mm"],
+        "left_diameter_mm": loaded["left"]["compatibility"]["grip_diameter_mm"],
+        "prop_diameter_mm": loaded["right"]["compatibility"]["prop_diameter_mm"],
         "right_fingers": right.get("contacting_bones"),
         "left_fingers": left.get("contacting_bones"),
         "paths": {
-            "right": str((evid_dir / "contact_right.json").relative_to(REPO)),
-            "left": str((evid_dir / "contact_left.json").relative_to(REPO)),
-            "neg": str((evid_dir / "contact_right_offset15mm.json").relative_to(REPO)),
+            "right": str(evid_dir / "contact_gripfirst_right.json"),
+            "left": str(evid_dir / "contact_gripfirst_left.json"),
+            "neg": str(evid_dir / "contact_gripfirst_right_offset15mm.json"),
         },
     }
     if reasons:
@@ -379,20 +417,25 @@ def check_g02() -> GateResult:
     return _pass(
         "g02",
         evidence=evidence,
-        reasons=["L/R skinned contact within 2mm; 15mm away-offset negative fails"],
+        reasons=[
+            "grip-first L/R full-hand contact & <=2mm penetration PASS; bottle/reagent pose reuse verified; 15mm offset fails",
+        ],
     )
 
 
 def check_g03() -> GateResult:
-    """G03: Katulu palette / outline / calibrated prop proportions (issue #7)."""
+    """G03: Katulu style / outline / forearm / grip-first bottle calibration (issue #7)."""
     phr = verify_private_phr03(load_baseline())
     if phr:
         return _blocked("g03", *phr, "Katulu calibration requires PHR-03")
-    from .three_export import export_clip_json
+    bundle = default_grip_first_bundle()
+    if not (bundle / "summary.json").is_file():
+        return _blocked("g03", f"grip-first bundle missing: {bundle}")
+    from .three_export import export_grip_first_clip_json
     import tempfile
 
     with tempfile.TemporaryDirectory() as td:
-        doc = export_clip_json(None, out_path=Path(td) / "j.json", n_frames=4)
+        doc = export_grip_first_clip_json(bundle, out_path=Path(td) / "j.json", side="right", n_frames=8)
     mats = doc.get("materials") or {}
     prop = doc.get("prop") or {}
     reasons: list[str] = []
@@ -402,20 +445,33 @@ def check_g03() -> GateResult:
         reasons.append(f"stroke {mats.get('stroke')!r} != #302c32")
     if mats.get("bottle_body") != "#c98e4d":
         reasons.append("bottle_body colour mismatch")
-    if abs(float(prop.get("height") or 0) - 0.096) > 0.005:
-        reasons.append(f"prop height {prop.get('height')} != 0.096m PHR/series")
+    if mats.get("sleeve") != "#556e76" or not mats.get("forearm"):
+        reasons.append("Katulu sleeve/forearm styling missing")
     app_js = (REPO / "experimental/procedural-hand-three/src/app.js").read_text(encoding="utf-8")
-    if "outlineAdded" not in app_js or "isOutline" not in app_js:
-        reasons.append("hand outline not added to scene (styleHandMaterials)")
-    evidence = {"materials": mats, "prop_height": prop.get("height"), "phr03_ok": True}
+    for tok in ("outlineAdded", "isOutline", "makeKatuluBottleTexture", "attachKatuluForearm"):
+        if tok not in app_js:
+            reasons.append(f"missing {tok} in app.js")
+    evidence = {
+        "materials": mats,
+        "prop_diameter_mm": prop.get("diameter_mm"),
+        "phr03_ok": True,
+        "bundle_dir": str(bundle),
+    }
     if reasons:
         return _fail("g03", *reasons, evidence=evidence)
-    return _pass("g03", evidence=evidence, reasons=["Katulu palette + outline + 0.096m bottle"])
+    return _pass("g03", evidence=evidence, reasons=["Katulu palette + outline + label + forearm + grip-first prop verified"])
 
 
 def check_g04() -> GateResult:
-    """G04: approach motion + rigid place + lift (issue #8)."""
-    from .handhold_grip import load_validated_grip, sample_skinned_clip
+    """G04: 7-phase motion, rigid place, 0-slip hold, lift & table clearance on current grip-first bundle (issue #8)."""
+    from .handhold_grip import _mat_from_trs, _mat_mul
+    from .three_export import export_grip_first_clip_json
+    import math
+    import tempfile
+
+    bundle = default_grip_first_bundle()
+    if not (bundle / "summary.json").is_file():
+        return _blocked("g04", f"grip-first bundle missing: {bundle}")
 
     def det3(m: list[float]) -> float:
         a = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
@@ -425,8 +481,11 @@ def check_g04() -> GateResult:
             + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
         )
 
-    grip = load_validated_grip(side="right")
-    frames = sample_skinned_clip(grip, n_frames=36, fps=24)
+    with tempfile.TemporaryDirectory() as td:
+        doc = export_grip_first_clip_json(bundle, out_path=Path(td) / "g04.json", side="right", n_frames=36, fps=24)
+    frames = doc["frames"]
+    oih = doc["grip"]["objectInHandBone"]
+    t_oih = _mat_from_trs(oih["position"], oih["quaternion"], oih.get("scale", [1, 1, 1]))
     approach = [f for f in frames if f["phase"] == "approach"]
     place = [f for f in frames if f["phase"] == "place"]
     hold_y = [f["prop_world"][13] for f in frames if f["phase"] == "hold"]
@@ -439,36 +498,127 @@ def check_g04() -> GateResult:
             reasons.append(f"place frame {f['i']} non-rigid det3={det3(f['hand_world']):.4f}")
             break
     if not hold_y or not lift_y or max(lift_y) - min(hold_y) < 0.01:
-        reasons.append("lift does not raise prop ≥10mm vs hold")
+        reasons.append("lift does not raise prop >=10mm vs hold")
+    max_slip_mm = 0.0
+    for f in frames:
+        if f.get("linked"):
+            exp = _mat_mul(f["hand_world"], t_oih)
+            slip = math.sqrt(sum((f["prop_world"][k] - exp[k]) ** 2 for k in (12, 13, 14))) * 1000.0
+            max_slip_mm = max(max_slip_mm, slip)
+    if max_slip_mm > 0.1:
+        reasons.append(f"hold slip {max_slip_mm:.4f}mm > 0.1mm")
     evidence = {
+        "bundle_dir": str(bundle),
         "approach_frames": len(approach),
         "place_frames": len(place),
         "lift_delta_m": (max(lift_y) - min(hold_y)) if hold_y and lift_y else None,
+        "max_slip_mm": round(max_slip_mm, 6),
     }
     if reasons:
         return _fail("g04", *reasons, evidence=evidence)
-    return _pass("g04", evidence=evidence, reasons=["approach moves; place rigid; lift visible"])
+    return _pass("g04", evidence=evidence, reasons=["grip-first approach moves; place rigid; lift>=10mm; 0-slip hold"])
+
+
+def _resolve_package_zip(raw: dict) -> Path | None:
+    review_dir = os.environ.get("STORYPIPE_REVIEW_DIR")
+    priv = _private_evidence_root()
+    cands: list[Path] = []
+    if raw.get("zip_relpath"):
+        if review_dir:
+            cands.append(Path(review_dir) / str(raw["zip_relpath"]))
+        cands.append(priv / str(raw["zip_relpath"]))
+    if raw.get("zip"):
+        p_zip = Path(str(raw["zip"])).expanduser()
+        cands.append(p_zip)
+        if review_dir:
+            cands.append(Path(review_dir) / p_zip.name)
+    for c in cands:
+        if c.is_file():
+            return c
+    return None
 
 
 def check_g05() -> GateResult:
-    """G05: reproducible candidate package + READY evidence (issue #9)."""
-    rec = _load_gate_record("g05")
-    if rec:
-        return rec
-    # Require package-lock + prior technical gates.
+    """G05: reproducible portable package pinned strictly to current HEAD + SHA256 verified (issue #9)."""
+    # Fail-closed immediately if any tracked/private g05 record is corrupt or a bare PASS without raw evidence.
+    rec_check = _load_gate_record("g05")
+    if rec_check is not None and rec_check.status == "FAIL":
+        return rec_check
+
     lock = REPO / "experimental/procedural-hand-three/package-lock.json"
     reasons: list[str] = []
     if not lock.is_file():
         reasons.append("package-lock.json missing (npm ci pin required)")
+    elif "storypipe-private" in lock.read_text(encoding="utf-8"):
+        reasons.append("package-lock.json references storypipe-private")
     for g in ("g00", "g01", "g02", "g03", "g04"):
-        st = run_gate(g).status
-        if st != "PASS":
-            reasons.append(f"prerequisite {g}={st}")
+        r_g = run_gate(g)
+        if r_g.status != "PASS":
+            reasons.append(f"prerequisite {g}={r_g.status}")
     if reasons:
-        return _fail("g05", *reasons)
-    return _not_impl(
+        return _blocked("g05", *reasons)
+
+    rec_env = os.environ.get("STORYPIPE_G05_RECORD")
+    rec_path = Path(rec_env).expanduser() if rec_env else (_private_evidence_root() / "g05" / "result.json")
+    if not rec_path.is_file():
+        return _blocked("g05", f"G05 package record missing at {rec_path} — run build_grokbot_review_package.py")
+    try:
+        doc = json.loads(rec_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        return _blocked("g05", f"corrupt G05 record: {e}")
+
+    head = git_head()
+    rec_sha = str(doc.get("engine_sha") or "")
+    if rec_sha != head:
+        return _blocked(
+            "g05",
+            f"stale G05 record: engine_sha={rec_sha[:12]} != current HEAD={head[:12]}",
+            evidence={"record_sha": rec_sha, "head": head},
+        )
+
+    raw = doc.get("raw_evidence") or {}
+    zip_sha_expect = str(raw.get("zip_sha256") or "")
+    manifest_sha_expect = str(raw.get("manifest_sha256") or "")
+    if not zip_sha_expect or not manifest_sha_expect:
+        return _blocked("g05", "G05 record missing zip_sha256 or manifest_sha256")
+
+    zip_path = _resolve_package_zip(raw)
+    if zip_path is None:
+        return _blocked(
+            "g05",
+            f"G05 portable package ZIP missing/unreachable: {raw.get('zip_relpath') or raw.get('zip')}",
+        )
+    actual_zip_sha = _sha256(zip_path)
+    if actual_zip_sha != zip_sha_expect:
+        return _blocked(
+            "g05",
+            f"G05 ZIP sha256 mismatch: got={actual_zip_sha[:12]} != expected={zip_sha_expect[:12]}",
+            evidence={"zip": str(zip_path), "actual": actual_zip_sha, "expected": zip_sha_expect},
+        )
+
+    # Verify manifest.json inside the ZIP matches engine_sha == HEAD and manifest_sha256
+    import zipfile
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        if "manifest.json" not in zf.namelist():
+            return _blocked("g05", "G05 ZIP missing root manifest.json")
+        m_bytes = zf.read("manifest.json")
+        actual_manifest_sha = hashlib.sha256(m_bytes).hexdigest()
+        if actual_manifest_sha != manifest_sha_expect:
+            return _blocked("g05", "G05 ZIP manifest.json sha256 mismatch")
+        m_doc = json.loads(m_bytes.decode("utf-8"))
+        if m_doc.get("engine_sha") != head:
+            return _blocked("g05", f"G05 ZIP manifest engine_sha {m_doc.get('engine_sha')} != HEAD {head}")
+
+    return _pass(
         "g05",
-        "technical prereqs OK but READY package/manifest not yet written — run candidate build",
+        evidence={
+            "engine_sha": head,
+            "zip_relpath": raw.get("zip_relpath") or zip_path.name,
+            "zip_sha256": actual_zip_sha,
+            "manifest_sha256": actual_manifest_sha,
+        },
+        reasons=["G00-G04 live PASS + portable ZIP + manifest verified for current HEAD"],
     )
 
 

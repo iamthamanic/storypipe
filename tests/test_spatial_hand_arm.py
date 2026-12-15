@@ -401,7 +401,7 @@ def _render_subset(tmp_path: Path, job: dict, indices: list[int], name: str) -> 
     job_path.write_text(json.dumps(job), encoding="utf-8")
     env = {
         **os.environ,
-        "PATH": f"/Users/halteverbotsocialmacpro/.hermes/node/bin:{os.environ.get('PATH', '')}",
+        "PATH": f"{Path.home() / '.hermes/node/bin'}:{os.environ.get('PATH', '')}",
     }
     cmd = [
         "node", str(RENDER_MJS),
@@ -505,7 +505,7 @@ def test_live_threejs_grip_contact_still_valid_in_spatial_scene(tmp_path: Path):
     export_grip_first_clip_json(G02CD_BUNDLE, out_path=job_path, side="right", n_frames=16)
     env = {
         **os.environ,
-        "PATH": f"/Users/halteverbotsocialmacpro/.hermes/node/bin:{os.environ.get('PATH', '')}",
+        "PATH": f"{Path.home() / '.hermes/node/bin'}:{os.environ.get('PATH', '')}",
     }
     res = subprocess.run(
         [

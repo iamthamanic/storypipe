@@ -5,6 +5,8 @@ import json
 import math
 from pathlib import Path
 
+import pytest
+
 from storypipe.procedural import gate_check as gc
 from storypipe.procedural.handhold_grip import load_validated_grip, sample_skinned_clip
 
@@ -69,5 +71,14 @@ def test_lift_raises_prop():
 
 
 def test_g04_gate_pass():
+    bundle = gc.default_grip_first_bundle()
+    if not (bundle / "summary.json").is_file():
+        pytest.skip("requires private g02cd_work grip-first bundle")
     r = gc.check_g04()
     assert r.status == "PASS", r.reasons
+
+
+def test_g04_fails_closed_blocked_when_bundle_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("STORYPIPE_GRIP_BUNDLE", str(tmp_path / "missing_bundle"))
+    r = gc.check_g04()
+    assert r.status == "BLOCKED"

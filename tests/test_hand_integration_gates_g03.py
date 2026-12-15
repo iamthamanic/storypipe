@@ -10,9 +10,11 @@ from storypipe.procedural import gate_check as gc
 
 REPO = Path(__file__).resolve().parents[1]
 _PHR03_MISSING = bool(gc.verify_private_phr03(gc.load_baseline()))
+_BUNDLE_MISSING = not (gc.default_grip_first_bundle() / "summary.json").is_file()
+_PRIVATE_G03_MISSING = _PHR03_MISSING or _BUNDLE_MISSING
 
 
-@pytest.mark.skipif(_PHR03_MISSING, reason="requires private PHR-03 reference image")
+@pytest.mark.skipif(_PRIVATE_G03_MISSING, reason="requires private PHR-03 reference image and g02cd_work bundle")
 def test_g03_gate_pass():
     r = gc.check_g03()
     assert r.status == "PASS", r.reasons
@@ -24,12 +26,12 @@ def test_outline_code_present():
     assert "SkinnedMesh(o.geometry, mats.outline" in app or "isOutline" in app
 
 
-@pytest.mark.skipif(_PHR03_MISSING, reason="requires private PHR-03 reference image")
+@pytest.mark.skipif(_PRIVATE_G03_MISSING, reason="requires private PHR-03 reference image and g02cd_work bundle")
 def test_negative_wrong_fill_detected(monkeypatch, tmp_path):
     # Mutate export materials via monkeypatch of temporary job check
     from storypipe.procedural import three_export
 
-    real = three_export.export_clip_json
+    real = three_export.export_grip_first_clip_json
 
     def bad_export(*a, **k):
         doc = real(*a, **k)
@@ -39,12 +41,10 @@ def test_negative_wrong_fill_detected(monkeypatch, tmp_path):
             Path(path).write_text(json.dumps(doc), encoding="utf-8")
         return doc
 
-    monkeypatch.setattr(three_export, "export_clip_json", bad_export)
-    # check_g03 imports export_clip_json inside — patch module used there
     import storypipe.procedural.gate_check as gcm
 
     monkeypatch.setattr(
-        "storypipe.procedural.three_export.export_clip_json",
+        "storypipe.procedural.three_export.export_grip_first_clip_json",
         bad_export,
     )
     r = gcm.check_g03()

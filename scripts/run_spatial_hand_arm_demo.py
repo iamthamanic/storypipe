@@ -71,7 +71,7 @@ def _run_render(repo_root: Path, job_path: Path, out_dir: Path, bundle_dir: Path
     render_mjs = repo_root / "experimental/procedural-hand-three/src/render.mjs"
     env = {
         **os.environ,
-        "PATH": f"/Users/halteverbotsocialmacpro/.hermes/node/bin:{os.environ.get('PATH', '')}",
+        "PATH": f"{Path.home() / '.hermes/node/bin'}:{os.environ.get('PATH', '')}",
     }
     cmd = [
         "node", str(render_mjs),

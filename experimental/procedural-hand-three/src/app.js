@@ -1343,6 +1343,58 @@ window.HandPoC = {
       });
     }
 
+    // Full-hand 100%-vertex penetration audit (wrist/palm/proximal/intermediate/distal/tip).
+    let propMinX = Infinity, propMinY = Infinity, propMinZ = Infinity;
+    let propMaxX = -Infinity, propMaxY = -Infinity, propMaxZ = -Infinity;
+    for (const [ta, tb, tc] of propTris) {
+      for (const tp of [ta, tb, tc]) {
+        if (tp.x < propMinX) propMinX = tp.x;
+        if (tp.y < propMinY) propMinY = tp.y;
+        if (tp.z < propMinZ) propMinZ = tp.z;
+        if (tp.x > propMaxX) propMaxX = tp.x;
+        if (tp.y > propMaxY) propMaxY = tp.y;
+        if (tp.z > propMaxZ) propMaxZ = tp.z;
+      }
+    }
+    const indexToName = state.skinned.skeleton.bones.map((b) => b.name);
+    let fullHandMaxPenMm = 0.0;
+    let fullHandWorstBone = null;
+    let fullHandPenOver05Mm = 0;
+    let fullHandDeepPenCount = 0;
+    const fullHandByBone = {};
+    for (let vi = 0; vi < pos.count; vi++) {
+      const world = skinnedVertexWorld(vi);
+      if (
+        world.x < propMinX || world.x > propMaxX ||
+        world.y < propMinY || world.y > propMaxY ||
+        world.z < propMinZ || world.z > propMaxZ
+      ) {
+        continue;
+      }
+      if (!pointInsideProp(world)) continue;
+      const distMm = minDistToProp(world) * 1000.0;
+      let bestW = -1;
+      let bestB = -1;
+      for (let k = 0; k < 4; k++) {
+        const w = skinWeight.getComponent(vi, k);
+        if (w > bestW) {
+          bestW = w;
+          bestB = skinIndex.getComponent(vi, k);
+        }
+      }
+      const bname = (bestB >= 0 && indexToName[bestB]) ? indexToName[bestB] : 'unknown';
+      if (distMm > (fullHandByBone[bname] || 0.0)) {
+        fullHandByBone[bname] = Number(distMm.toFixed(3));
+      }
+      if (distMm > 0.5) fullHandPenOver05Mm++;
+      if (distMm > maxPenM * 1000.0) fullHandDeepPenCount++;
+      if (distMm > fullHandMaxPenMm) {
+        fullHandMaxPenMm = distMm;
+        fullHandWorstBone = bname;
+      }
+    }
+    const fullHandOk = fullHandMaxPenMm <= maxPenM * 1000.0;
+
     const thumbParts = perFinger.filter((f) => f.present && f.bone.startsWith('thumb'));
     const thumb = thumbParts.find((f) => f.contact) || thumbParts[0];
     const others = perFinger.filter((f) => f.present && !f.bone.startsWith('thumb') && f.contact);
@@ -1355,7 +1407,8 @@ window.HandPoC = {
     const ok =
       Boolean(thumb?.contact) &&
       others.length >= 2 &&
-      !deepNearProp;
+      !deepNearProp &&
+      fullHandOk;
 
     // Bone-tip worlds (debug / secondary metric; primary remains skinned verts).
     const tipWorlds = {};
@@ -1382,6 +1435,13 @@ window.HandPoC = {
       thumb_opposition_contact: Boolean(thumb?.contact),
       independent_finger_contacts: others.length,
       contacting_bones: contacting.map((f) => f.bone),
+      full_hand_vertex_count: pos.count,
+      full_hand_max_penetration_mm: Number(fullHandMaxPenMm.toFixed(3)),
+      full_hand_worst_bone: fullHandWorstBone,
+      full_hand_pen_over_05mm_count: fullHandPenOver05Mm,
+      full_hand_deep_pen_count: fullHandDeepPenCount,
+      full_hand_ok: fullHandOk,
+      full_hand_by_bone: fullHandByBone,
       tip_worlds: tipWorlds,
       bone_locals: boneLocals,
       prop_world_t: state.propRoot.position.toArray(),

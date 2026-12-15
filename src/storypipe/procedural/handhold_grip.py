@@ -572,20 +572,42 @@ def validate_prop_grip_compatibility(
     *,
     tol_mm: float = 2.0,
 ) -> dict:
-    """Fail-closed check verifying a prop's cylindrical grip zone matches a measured hand pose.
+    """Fail-closed check verifying a prop's cylindrical grip zone matches real measured hand aperture.
 
+    Uses ``inscribed_diameter_mm`` as primary authority and rejects mismatched ``chosen_d_mm`` overrides.
     Never scales the hand or prop and never falls back silently to legacy fixtures.
     """
-    grip_d_raw = grip_profile.get("chosen_d_mm")
-    if grip_d_raw is None:
-        grip_d_raw = grip_profile.get("inscribed_diameter_mm")
-    if grip_d_raw is None:
+    inscribed_raw = grip_profile.get("inscribed_diameter_mm")
+    chosen_raw = grip_profile.get("chosen_d_mm")
+    if inscribed_raw is not None:
+        grip_d = float(inscribed_raw)
+        if chosen_raw is not None:
+            chosen_d = float(chosen_raw)
+            override_delta = abs(chosen_d - grip_d)
+            if override_delta > float(tol_mm):
+                raise StoryPipeError(
+                    "GRIP_ZONE_MISMATCH",
+                    (
+                        f"chosen_d_mm {chosen_d:.2f} mm diverges from real measured "
+                        f"inscribed_diameter_mm {grip_d:.2f} mm by {override_delta:.2f} mm "
+                        f"(> {tol_mm:.2f} mm tol)"
+                    ),
+                    stage="procedural.handhold_grip",
+                    details={
+                        "inscribed_diameter_mm": grip_d,
+                        "chosen_d_mm": chosen_d,
+                        "delta_mm": round(override_delta, 3),
+                        "tol_mm": float(tol_mm),
+                    },
+                )
+    elif chosen_raw is not None:
+        grip_d = float(chosen_raw)
+    else:
         raise StoryPipeError(
             "GRIP_ZONE_MISMATCH",
             "grip profile missing inscribed_diameter_mm / chosen_d_mm",
             stage="procedural.handhold_grip",
         )
-    grip_d = float(grip_d_raw)
     if grip_d <= 0.0:
         raise StoryPipeError(
             "GRIP_ZONE_MISMATCH",

@@ -168,27 +168,38 @@ def test_refine_grip_contact_curl_preserves_lengths_and_outgoing_axes_both_sides
 def test_validate_prop_grip_compatibility_accepts_match_and_fails_closed_on_mismatch(tmp_path: Path) -> None:
     bottle_meta = build_watertight_medicine_bottle(
         tmp_path / "medicine_bottle_cup_retarget.glb",
-        body_d_mm=55.0,
+        body_d_mm=47.0,
         body_y_range=(-0.056, 0.036),
     )
     flask_meta = build_watertight_reagent_flask(
         tmp_path / "lab_reagent_cup_retarget.glb",
-        grip_d_mm=55.0,
+        grip_d_mm=47.0,
         body_y_range=(-0.056, 0.036),
     )
 
-    grip_ok = {"chosen_d_mm": 55.0, "inscribed_diameter_mm": 48.08}
+    grip_ok = {"chosen_d_mm": 47.0, "inscribed_diameter_mm": 46.8}
     assert validate_prop_grip_compatibility(grip_ok, bottle_meta, tol_mm=2.0)["compatible"] is True
     assert validate_prop_grip_compatibility(grip_ok, flask_meta, tol_mm=2.0)["compatible"] is True
 
-    # Negative: 46 mm legacy bottle against 55 mm measured grip MUST fail closed
-    legacy_46 = build_watertight_medicine_bottle(
-        tmp_path / "legacy46.glb",
-        body_d_mm=46.0,
+    # Negative 1: chosen_d_mm 55.0 overriding real inscribed 44.0 MUST fail closed
+    grip_fake_55 = {"chosen_d_mm": 55.0, "inscribed_diameter_mm": 44.0}
+    bottle_55 = build_watertight_medicine_bottle(
+        tmp_path / "fake55.glb",
+        body_d_mm=55.0,
+        body_y_range=(-0.056, 0.036),
+    )
+    with pytest.raises(StoryPipeError) as exc_override:
+        validate_prop_grip_compatibility(grip_fake_55, bottle_55, tol_mm=2.0)
+    assert exc_override.value.code == "GRIP_ZONE_MISMATCH"
+
+    # Negative 2: mismatched 42 mm bottle against 47 mm measured grip MUST fail closed
+    small_42 = build_watertight_medicine_bottle(
+        tmp_path / "small42.glb",
+        body_d_mm=42.0,
         body_y_range=(-0.056, 0.036),
     )
     with pytest.raises(StoryPipeError) as exc_info:
-        validate_prop_grip_compatibility(grip_ok, legacy_46, tol_mm=2.0)
+        validate_prop_grip_compatibility(grip_ok, small_42, tol_mm=2.0)
     assert exc_info.value.code == "GRIP_ZONE_MISMATCH"
 
     # Negative: missing grip_zone metadata MUST fail closed
@@ -234,8 +245,12 @@ def test_g02cd_private_candidate_if_present() -> None:
         pytest.skip("private g02cd_work not present in this environment")
     summary = json.loads((work / "summary.json").read_text(encoding="utf-8"))
     for side in ("right", "left"):
-        assert summary["sides"][side]["distal_5_digits_pass"] is True
-        assert summary["sides"][side]["table_ok"] is True
+        s = summary["sides"][side]
+        assert s["distal_5_digits_pass"] is True
+        assert s["table_ok"] is True
+        assert float(s["all_hand_max_penetration_mm"]) <= 2.0
+        assert s["hand_length_within_3pct"] is True
+        assert abs(float(s["hand_length_delta_pct"])) <= 3.0
         b = load_grip_first_bundle(work, side=side, prop_asset="medicine_bottle_cup_retarget")
         r = load_grip_first_bundle(work, side=side, prop_asset="lab_reagent_cup_retarget")
         assert b["pose_sha256"] == r["pose_sha256"]
@@ -244,6 +259,8 @@ def test_g02cd_private_candidate_if_present() -> None:
             assert c_path.is_file()
             c_doc = json.loads(c_path.read_text(encoding="utf-8"))
             assert c_doc["ok"] is True
+            assert c_doc.get("full_hand_ok") is True
+            assert float(c_doc["full_hand_max_penetration_mm"]) <= 2.0
             assert c_doc["thumb_opposition_contact"] is True
             assert int(c_doc["independent_finger_contacts"]) == 4
 

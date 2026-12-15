@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from ..errors import StoryPipeError
-from .three_export import export_clip_json
+from .three_export import export_clip_json, export_grip_first_clip_json
 
 REPO = Path(__file__).resolve().parents[3]
 MEASURE_JS = REPO / "experimental/procedural-hand-three/src/measure-contact.mjs"
@@ -26,6 +26,8 @@ def run_contact_measure(
     mutate_offset_mm: float = 0.0,
     n_frames: int = 36,
     timeout_s: float = 120.0,
+    bundle_dir: Path | None = None,
+    prop_asset: str = "medicine_bottle_cup_retarget",
 ) -> dict:
     """Export a job and measure hold-frame skinned contact. Returns contact JSON."""
     if not MEASURE_JS.is_file():
@@ -33,7 +35,19 @@ def run_contact_measure(
     with tempfile.TemporaryDirectory(prefix="sp-contact-") as td:
         td_path = Path(td)
         job_path = td_path / "job.json"
-        export_clip_json(None, out_path=job_path, n_frames=n_frames, side=side, fps=24)
+        if bundle_dir is not None:
+            doc = export_grip_first_clip_json(
+                Path(bundle_dir),
+                out_path=job_path,
+                side=side,
+                prop_asset=prop_asset,
+                n_frames=n_frames,
+                fps=24,
+            )
+            hold_idx = next((f["i"] for f in doc["frames"] if f.get("linked") and f.get("phase") == "hold"), 12)
+        else:
+            export_clip_json(None, out_path=job_path, n_frames=n_frames, side=side, fps=24)
+            hold_idx = None
         out = Path(out_path) if out_path else td_path / "contact.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
@@ -44,6 +58,10 @@ def run_contact_measure(
             "--out",
             str(out),
         ]
+        if hold_idx is not None:
+            cmd.extend(["--frame", str(hold_idx)])
+        if bundle_dir is not None:
+            cmd.extend(["--extra-assets", str(Path(bundle_dir) / "props")])
         if mutate_offset_mm:
             cmd.extend(["--mutate-offset-mm", str(mutate_offset_mm)])
         env = os.environ.copy()
@@ -93,6 +111,16 @@ def evaluate_contact(doc: dict, *, expect_ok: bool = True) -> list[str]:
     if expect_ok:
         if not doc.get("ok"):
             errs.append("contact.ok is false")
+        if doc.get("full_hand_ok") is False:
+            errs.append(
+                f"full_hand_ok is false (max={doc.get('full_hand_max_penetration_mm')}mm, "
+                f"bone={doc.get('full_hand_worst_bone')})"
+            )
+        if doc.get("full_hand_max_penetration_mm") is not None and float(doc["full_hand_max_penetration_mm"]) > tol:
+            errs.append(
+                f"full-hand penetration {doc.get('full_hand_max_penetration_mm')}mm > {tol}mm "
+                f"({doc.get('full_hand_worst_bone')})"
+            )
         if not doc.get("thumb_opposition_contact"):
             errs.append("thumb opposition contact missing")
         if int(doc.get("independent_finger_contacts") or 0) < 2:
