@@ -200,3 +200,58 @@ def test_private_cup_retarget_anatomical_alignment_and_rest(side: str):
         assert idx_shift[0] < -0.02, f"right index tip should curl palmar (-X), got {idx_shift}"
     else:
         assert idx_shift[0] > 0.02, f"left index tip should curl palmar (+X), got {idx_shift}"
+
+
+def test_bend_plane_and_curl_magnitude_preserved_across_rotated_wrist_frames():
+    """Issue #6 #3: 35° palmar flexion + 25° pronation roll on Godot (+Y) transfers cleanly to WebXR (-Z)."""
+    sr, tr, pairs = _synthetic_rigs()
+    # Apply 35° palmar flexion (-X in +Y/+X/+Z triad) and verify curl angle + bend-plane alignment
+    q_flex = _mat_to_q(_rot_x(-35.0)).tolist()
+    pose_src = {
+        "pose_id": "BendPlaneCheck",
+        "tracks": [
+            {"bone": "Index_Proximal_R", "keys": [{"value": q_flex}]},
+        ],
+    }
+    res = retarget_pose(
+        side="right",
+        pose_id="BendPlaneCheck",
+        source_rig=sr,
+        target_rig=tr,
+        pose_source=pose_src,
+        mapping_pairs=pairs,
+        source_commit="synthetic",
+    )
+    bones = {b["name"]: b for b in res["bones"]}
+    p_prox = np.array(bones["index-finger-phalanx-proximal"]["position"])
+    p_dist = np.array(bones["index-finger-phalanx-distal"]["position"])
+    r_prox_rest = np.array(bones["index-finger-phalanx-proximal"]["restPosition"])
+    r_dist_rest = np.array(bones["index-finger-phalanx-distal"]["restPosition"])
+
+    v_rest = r_dist_rest - r_prox_rest
+    v_pose = p_dist - p_prox
+    v_rest_u = v_rest / np.linalg.norm(v_rest)
+    v_pose_u = v_pose / np.linalg.norm(v_pose)
+    curl_deg = math.degrees(math.acos(max(-1.0, min(1.0, float(v_rest_u @ v_pose_u)))))
+    assert abs(curl_deg - 35.0) < 0.5, f"expected ~35° curl, got {curl_deg}"
+    # Bend plane normal (target distal=-Z, palm=+X, ulnar=+Y): must stay in X-Z palmar plane (<1° lateral Y drift)
+    assert float(v_pose_u[0]) > 0.5, f"curl must flex toward +X palm, got {v_pose_u}"
+    assert abs(float(v_pose_u[1])) < 0.015, f"unexpected lateral abduction in Y: {v_pose_u}"
+
+    # Verify roll/twist around outgoing segment (+Y -> -Z) is preserved via _rot_y
+    q_roll = _mat_to_q(_rot_y(25.0)).tolist()
+    res_roll = retarget_pose(
+        side="right",
+        pose_id="RollCheck",
+        source_rig=sr,
+        target_rig=tr,
+        pose_source={"pose_id": "RollCheck", "tracks": [{"bone": "Index_Proximal_R", "keys": [{"value": q_roll}]}]},
+        mapping_pairs=pairs,
+        source_commit="synthetic",
+    )
+    r_prox_roll = _q_to_mat(np.array({b["name"]: b for b in res_roll["bones"]}["index-finger-phalanx-proximal"]["quaternion"]))
+    # Pure axial twist leaves outgoing -Z intact and rotates perpendicular local +X/+Y axes by ~25 deg
+    aim_roll = r_prox_roll @ np.array([0.0, 0.0, -1.0])
+    assert float(aim_roll @ np.array([0.0, 0.0, -1.0])) > 0.9999
+    perp_ang = math.degrees(math.acos(max(-1.0, min(1.0, float((r_prox_roll @ np.array([1.0, 0.0, 0.0]))[0])))))
+    assert abs(perp_ang - 25.0) < 1.0, f"expected ~25° roll twist preserved, got {perp_ang}"

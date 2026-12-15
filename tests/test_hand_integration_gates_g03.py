@@ -4,11 +4,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from storypipe.procedural import gate_check as gc
 
 REPO = Path(__file__).resolve().parents[1]
+_PHR03_MISSING = bool(gc.verify_private_phr03(gc.load_baseline()))
 
 
+@pytest.mark.skipif(_PHR03_MISSING, reason="requires private PHR-03 reference image")
 def test_g03_gate_pass():
     r = gc.check_g03()
     assert r.status == "PASS", r.reasons
@@ -20,6 +24,7 @@ def test_outline_code_present():
     assert "SkinnedMesh(o.geometry, mats.outline" in app or "isOutline" in app
 
 
+@pytest.mark.skipif(_PHR03_MISSING, reason="requires private PHR-03 reference image")
 def test_negative_wrong_fill_detected(monkeypatch, tmp_path):
     # Mutate export materials via monkeypatch of temporary job check
     from storypipe.procedural import three_export
@@ -45,3 +50,16 @@ def test_negative_wrong_fill_detected(monkeypatch, tmp_path):
     r = gcm.check_g03()
     assert r.status == "FAIL"
     assert any("fill" in x for x in r.reasons)
+
+
+def test_g03_fails_closed_blocked_when_phr03_missing(monkeypatch, tmp_path):
+    """Public CI contract: missing private PHR-03 reference must fail closed as BLOCKED."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(
+        gc,
+        "verify_private_phr03",
+        lambda _b: [f"phr03 missing (private): {tmp_path / 'PHR-03.png'}"],
+    )
+    r = gc.check_g03()
+    assert r.status == "BLOCKED"
+    assert any("PHR-03" in reason or "phr03" in reason.lower() for reason in r.reasons)
