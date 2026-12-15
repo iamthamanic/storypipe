@@ -378,7 +378,13 @@ def blend_bones(pose: dict, *, t_hold: float) -> list[dict]:
     return out
 
 
-def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 24) -> list[dict]:
+def sample_skinned_clip(
+    grip: ValidatedGrip,
+    *,
+    n_frames: int = 48,
+    fps: int = 24,
+    approach_away_radial: bool = False,
+) -> list[dict]:
     """Phases approach→release with stable objectInHandBone while linked.
 
     Transform invariant while holding:
@@ -449,9 +455,20 @@ def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 2
     # Approach: start further back, move toward contact during the phase
     # (static approach was PH-REV-2316 / issue #8 RED).
     hand_approach_start = hand_at_contact[:]
-    hand_approach_start[14] = hand_at_contact[14] + 0.10  # tz further
     hand_approach_end = hand_at_contact[:]
-    hand_approach_end[14] = hand_at_contact[14] + 0.04
+    if approach_away_radial:
+        rx, rz = float(hand_at_contact[12]), float(hand_at_contact[14])
+        rn = math.hypot(rx, rz) or 1.0
+        ux, uz = rx / rn, rz / rn
+        hand_approach_start[12] = hand_at_contact[12] + 0.085 * ux
+        hand_approach_start[13] = hand_at_contact[13] + 0.015
+        hand_approach_start[14] = hand_at_contact[14] + 0.085 * uz
+        hand_approach_end[12] = hand_at_contact[12] + 0.030 * ux
+        hand_approach_end[13] = hand_at_contact[13] + 0.006
+        hand_approach_end[14] = hand_at_contact[14] + 0.030 * uz
+    else:
+        hand_approach_start[14] = hand_at_contact[14] + 0.10  # tz further
+        hand_approach_end[14] = hand_at_contact[14] + 0.04
 
     frames: list[dict] = []
     for i in range(n_frames):
@@ -501,7 +518,15 @@ def sample_skinned_clip(grip: ValidatedGrip, *, n_frames: int = 48, fps: int = 2
         else:  # release
             t_hold = 1.0 - local
             hand_release = hand_at_place[:]
-            hand_release[14] = hand_at_place[14] + 0.05
+            if approach_away_radial:
+                px = float(hand_at_place[12] - prop_place[12])
+                pz = float(hand_at_place[14] - prop_place[14])
+                pn = math.hypot(px, pz) or 1.0
+                hand_release[12] = hand_at_place[12] + 0.075 * (px / pn)
+                hand_release[13] = hand_at_place[13] + 0.015
+                hand_release[14] = hand_at_place[14] + 0.075 * (pz / pn)
+            else:
+                hand_release[14] = hand_at_place[14] + 0.05
             hand_world = _mat_lerp_rigid(hand_at_place, hand_release, local)
             prop_world = prop_place
             linked = False

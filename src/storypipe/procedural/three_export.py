@@ -8,7 +8,14 @@ import json
 import shutil
 from pathlib import Path
 
-from .handhold_grip import ValidatedGrip, load_validated_grip, sample_skinned_clip
+from .handhold_grip import (
+    _DEFAULT_ASSETS as DEFAULT_ASSETS_DIR,
+    ValidatedGrip,
+    _sha256,
+    load_grip_first_bundle,
+    load_validated_grip,
+    sample_skinned_clip,
+)
 from .object import KATULU_MEDICINE_BOTTLE
 from .scene import AXIS, POC_CLOSEUP_CAMERA, SCENE_SCHEMA, S2_CAMERA_DOC, scene_manifest
 
@@ -134,3 +141,114 @@ def stage_assets_into(run_dir: Path, grip: ValidatedGrip) -> None:
     shutil.copy2(grip.hand_glb, dest / grip.hand_glb.name)
     shutil.copy2(grip.prop_glb, dest / grip.prop_glb.name)
     shutil.copy2(grip.pose_path, dest / grip.pose_path.name)
+
+
+def export_grip_first_clip_json(
+    bundle_dir: Path,
+    *,
+    out_path: Path,
+    side: str = "right",
+    prop_asset: str = "medicine_bottle_cup_retarget",
+    n_frames: int = 48,
+    fps: int = 24,
+    assets_dir: Path | None = None,
+) -> dict:
+    """Export a 7-phase skinned-GLB Three.js job from a validated G02c/d grip-first bundle."""
+    bundle = load_grip_first_bundle(bundle_dir, side=side, prop_asset=prop_asset)
+    adir = Path(assets_dir) if assets_dir else DEFAULT_ASSETS_DIR
+    hand_glb = adir / f"webxr-{side}.glb"
+    if not hand_glb.is_file():
+        raise FileNotFoundError(f"missing hand glb: {hand_glb}")
+
+    vg = ValidatedGrip(
+        pose=bundle["pose"],
+        pose_path=bundle["pose_path"],
+        hand_glb=hand_glb,
+        prop_glb=bundle["prop_path"],
+        hand_sha256=_sha256(hand_glb),
+        prop_sha256=bundle["prop_sha256"],
+        pose_sha256=bundle["pose_sha256"],
+        handedness=side,
+        hand_bone=str(bundle["pose"]["handBone"]),
+        stable=bool(bundle["pose"].get("stable", False)),
+    )
+    frames = sample_skinned_clip(vg, n_frames=n_frames, fps=fps, approach_away_radial=True)
+    pm = bundle["prop_manifest"]
+    table_y = float(pm["local_y_min_m"])
+
+    doc = {
+        "schema": JOB_SCHEMA,
+        "renderer": "skinned_glb",
+        "fps": fps,
+        "scene": {
+            "table_y": table_y,
+            "axis": AXIS,
+        },
+        "axis": AXIS,
+        "scene_schema": SCENE_SCHEMA,
+        "camera": {
+            "kind": "ortho",
+            "ortho_half_w": 0.185,
+            "ortho_half_h": 0.185,
+            "near": 0.01,
+            "far": 4.0,
+            "fixed_look_at": [0.02, 0.035, 0.0],
+        },
+        "views": {
+            "front": {"azimuth_deg": 0, "elevation_deg": 10, "distance_m": 0.48},
+            "side": {"azimuth_deg": 90, "elevation_deg": 10, "distance_m": 0.48},
+            "q34": {"azimuth_deg": 40, "elevation_deg": 12, "distance_m": 0.48},
+        },
+        "materials": {
+            "profile": "katulu_flat_toon",
+            "fill": "#aab494",
+            "stroke": "#302c32",
+            "stroke_width_px": 2.5,
+            "bottle_body": "#c98e4d",
+            "bottle_cap": "#ede5d7",
+            "bottle_label": "#f3eddf",
+            "bottle_cross": "#ab4545",
+            "sleeve": "#556e76",
+            "forearm": True,
+        },
+        "assets": {
+            "hand_glb": hand_glb.name,
+            "prop_glb": vg.prop_glb.name,
+            "pose_json": vg.pose_path.name,
+            "sha256": {
+                "hand": vg.hand_sha256,
+                "prop": vg.prop_sha256,
+                "pose": vg.pose_sha256,
+            },
+            "webxr_profile": "generic-hand",
+        },
+        "grip": {
+            "format": vg.pose.get("format"),
+            "version": vg.pose.get("version"),
+            "handedness": vg.handedness,
+            "handBone": vg.hand_bone,
+            "stable": vg.stable,
+            "objectInHandBone": vg.pose.get("objectInHandBone"),
+            "objectAtRest": vg.pose.get("objectAtRest"),
+            "bones": vg.pose.get("bones"),
+        },
+        "prop": {
+            "id": pm.get("asset_id", prop_asset),
+            "diameter_mm": pm.get("body_diameter_mm"),
+            "local_y_min_m": table_y,
+            "units": "m",
+            "mesh": "glb",
+            "allow_parametric": False,
+        },
+        "frames": frames,
+        "notes": {
+            "double_solver": False,
+            "python_grasp_overwrite": False,
+            "grip_first_reuse_bundle": True,
+            "transform_invariant": "T_world_prop = T_world_handBone @ T_handBone_prop",
+        },
+    }
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return doc

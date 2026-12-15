@@ -246,3 +246,55 @@ def test_g02cd_private_candidate_if_present() -> None:
             assert c_doc["ok"] is True
             assert c_doc["thumb_opposition_contact"] is True
             assert int(c_doc["independent_finger_contacts"]) == 4
+
+
+def test_g03_katulu_style_and_g04_motion_bundle_invariants(tmp_path: Path) -> None:
+    from storypipe.procedural.handhold_grip import _mat_from_trs, _mat_mul
+    from storypipe.procedural.three_export import export_grip_first_clip_json
+
+    app_js = (REPO / "experimental/procedural-hand-three/src/app.js").read_text(encoding="utf-8")
+    for token in ("makeKatuluBottleTexture", "attachKatuluForearm", "uOutlineWidth", "isForearm"):
+        assert token in app_js
+
+    for sub in ("poses", "grip", "props"):
+        (tmp_path / sub).mkdir()
+    rig = _make_minimal_webxr_rig(side="right")
+    pose = _rig_to_pose(rig, side="right")
+    write_pose(tmp_path / "poses" / "webxr-right-cup-retarget.pose.json", pose)
+    (tmp_path / "grip" / "grip_measure_right_Cup.json").write_text(
+        json.dumps({"chosen_d_mm": 55.0, "inscribed_diameter_mm": 55.0}), encoding="utf-8"
+    )
+    b_meta = build_watertight_medicine_bottle(
+        tmp_path / "props" / "medicine_bottle_cup_retarget.glb",
+        body_d_mm=55.0,
+        body_y_range=(-0.056, 0.036),
+    )
+    (tmp_path / "props" / "medicine_bottle_cup_retarget_manifest.json").write_text(
+        json.dumps(b_meta), encoding="utf-8"
+    )
+
+    job_out = tmp_path / "job_48f.json"
+    doc = export_grip_first_clip_json(tmp_path, out_path=job_out, side="right", n_frames=48, fps=24)
+    assert job_out.is_file()
+    assert doc["materials"]["stroke"] == "#302c32"
+    assert doc["materials"]["forearm"] is True
+    assert len(doc["frames"]) == 48
+
+    oih = doc["grip"]["objectInHandBone"]
+    t_oih = _mat_from_trs(oih["position"], oih["quaternion"], oih.get("scale", [1, 1, 1]))
+    seen_phases: list[str] = []
+    for f in doc["frames"]:
+        if f["phase"] not in seen_phases:
+            seen_phases.append(f["phase"])
+        m = f["hand_world"]
+        det = (
+            m[0] * (m[5] * m[10] - m[6] * m[9])
+            - m[4] * (m[1] * m[10] - m[2] * m[9])
+            + m[8] * (m[1] * m[6] - m[2] * m[5])
+        )
+        assert abs(det - 1.0) < 1e-6
+        if f["linked"]:
+            expected = _mat_mul(m, t_oih)
+            slip_mm = math.sqrt(sum((f["prop_world"][i] - expected[i]) ** 2 for i in (12, 13, 14))) * 1000.0
+            assert slip_mm < 1e-6
+    assert seen_phases == ["approach", "close", "hold", "lift", "rotate", "place", "release"]

@@ -24,20 +24,43 @@ const state = {
   wristBindLocal: null,
 };
 
-function katuluToon(fill) {
+function _makeCelGradientMap() {
+  const data = new Uint8Array([190, 190, 190, 255, 235, 235, 235, 255, 255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(data, 3, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const CEL_GRADIENT = _makeCelGradientMap();
+
+function katuluToon(fill, opts = {}) {
   const mat = new THREE.MeshToonMaterial({
     color: new THREE.Color(fill),
-    gradientMap: null,
+    gradientMap: CEL_GRADIENT,
+    vertexColors: Boolean(opts.vertexColors),
+    map: opts.map || null,
   });
-  mat.emissive = new THREE.Color(fill).multiplyScalar(0.08);
+  mat.emissive = new THREE.Color(fill).multiplyScalar(opts.map || opts.vertexColors ? 0.08 : 0.14);
   return mat;
 }
 
-function outlineMat(stroke) {
-  return new THREE.MeshBasicMaterial({
+function outlineMat(stroke, width = 0.0017) {
+  const mat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(stroke),
     side: THREE.BackSide,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uOutlineWidth = { value: width };
+    shader.vertexShader = 'uniform float uOutlineWidth;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  transformed += normalize(normal) * uOutlineWidth;',
+    );
+  };
+  mat.customProgramCacheKey = () => `katulu-outline-${width}`;
+  return mat;
 }
 
 function quatFromArr(a) {
@@ -177,7 +200,7 @@ function setFixedView(cam, viewSpec, halfW, halfH, lookAt) {
 function requireSkinned(root) {
   let skinned = null;
   root.traverse((o) => {
-    if (o.isSkinnedMesh) skinned = o;
+    if (o.isSkinnedMesh && !o.userData.isOutline && !o.userData.isForearm) skinned = o;
   });
   if (!skinned) {
     throw new Error('hand asset has no SkinnedMesh — primitive/unskinned hands are rejected');
@@ -196,42 +219,191 @@ async function loadGltf(url) {
   });
 }
 
+function makeKatuluBottleTexture(geo, mats) {
+  // Detect cap start UV.v directly from mesh geometry COLOR_0 / UV if available (fallback 0.851).
+  let vCap = 0.851;
+  const uvAttr = geo?.attributes?.uv;
+  const colAttr = geo?.attributes?.color;
+  if (uvAttr && colAttr) {
+    let minBrightV = 1.0;
+    let foundBright = false;
+    for (let i = 0; i < uvAttr.count; i++) {
+      const v = uvAttr.getY(i);
+      const lum = (colAttr.getX(i) + colAttr.getY(i) + colAttr.getZ(i)) / 3.0;
+      if (v > 0.72 && lum > 0.65) {
+        if (v < minBrightV) minBrightV = v;
+        foundBright = true;
+      }
+    }
+    if (foundBright) vCap = Math.max(0.75, Math.min(0.92, minBrightV));
+  }
+
+  const W = 1024;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  // Helper: map UV.v [0..1 bottom->top] to canvas y (CanvasTexture flipY=true -> y=0 is v=1)
+  const vToY = (v) => Math.round((1.0 - v) * H);
+
+  // 1. Base amber bottle fill (#c98e4d) + subtle cel rim highlight & shadow bands
+  ctx.fillStyle = mats.bottleHex || '#c98e4d';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255, 240, 215, 0.22)';
+  ctx.fillRect(Math.round(0.11 * W), vToY(vCap), Math.round(0.055 * W), H - vToY(vCap));
+  ctx.fillStyle = 'rgba(85, 50, 22, 0.16)';
+  ctx.fillRect(Math.round(0.68 * W), vToY(vCap), Math.round(0.18 * W), H - vToY(vCap));
+
+  // 2. Screw cap (#ede5d7) with crisp dark ink seam (#302c32)
+  const yCapBot = vToY(vCap);
+  ctx.fillStyle = mats.capHex || '#ede5d7';
+  ctx.fillRect(0, 0, W, yCapBot);
+  ctx.fillStyle = mats.strokeHex || '#302c32';
+  ctx.fillRect(0, Math.max(0, yCapBot - 4), W, 8);
+  // Subtle ribbed cap lines
+  ctx.fillStyle = 'rgba(48, 44, 50, 0.16)';
+  for (let i = 0; i < 16; i++) {
+    ctx.fillRect(Math.round((i / 16) * W), 14, 4, Math.max(12, yCapBot - 28));
+  }
+
+  // 3. Front medical label centered at u=0.25 (+Z) in lower-mid body (v in [0.18, 0.54])
+  const uCenter = 0.25;
+  const lx = Math.round((uCenter - 0.145) * W);
+  const lw = Math.round(0.29 * W);
+  const yTop = vToY(0.54);
+  const yBot = vToY(0.18);
+  const lh = yBot - yTop;
+
+  ctx.fillStyle = mats.labelHex || '#f3eddf';
+  ctx.fillRect(lx, yTop, lw, lh);
+  ctx.strokeStyle = mats.strokeHex || '#302c32';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(lx + 3, yTop + 3, lw - 6, lh - 6);
+
+  // Red cross (#ab4545) inside upper-center of label
+  const cx = Math.round(lx + lw * 0.5);
+  const cy = Math.round(yTop + lh * 0.42);
+  const arm = Math.round(lw * 0.19);
+  const thick = Math.round(lw * 0.085);
+  ctx.fillStyle = mats.crossHex || '#ab4545';
+  ctx.fillRect(cx - thick / 2, cy - arm, thick, arm * 2);
+  ctx.fillRect(cx - arm, cy - thick / 2, arm * 2, thick);
+
+  // Muted pill / dosage typography bars (#77776c)
+  ctx.fillStyle = '#77776c';
+  const barY1 = Math.round(yTop + lh * 0.74);
+  const barY2 = Math.round(yTop + lh * 0.84);
+  ctx.fillRect(Math.round(lx + lw * 0.18), barY1, Math.round(lw * 0.64), 8);
+  ctx.fillRect(Math.round(lx + lw * 0.28), barY2, Math.round(lw * 0.44), 6);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addOutlineHull(mesh, strokeMat, isSkinned = false) {
+  if (!mesh?.geometry || mesh.userData.outlineAdded) return;
+  let outline;
+  // Share strokeMat directly so onBeforeCompile vertex-normal extrusion is preserved (clone() drops onBeforeCompile).
+  if (isSkinned) {
+    outline = new THREE.SkinnedMesh(mesh.geometry, strokeMat);
+    outline.skeleton = mesh.skeleton;
+    outline.bind(mesh.skeleton, mesh.bindMatrix);
+  } else {
+    outline = new THREE.Mesh(mesh.geometry, strokeMat);
+  }
+  outline.renderOrder = mesh.renderOrder - 1;
+  outline.frustumCulled = false;
+  outline.userData.isOutline = true;
+  outline.userData.outlineAdded = true;
+  mesh.add(outline);
+  mesh.userData.outlineAdded = true;
+}
+
+function attachKatuluForearm(wristBone, midMetaBone, mats) {
+  if (!wristBone || wristBone.userData.forearmAdded) return;
+  // Determine arm axis pointing backward away from palm (wrist <- mid-metacarpal) in wrist local space.
+  wristBone.updateWorldMatrix(true, false);
+  let backDir = new THREE.Vector3(0, 0, 1);
+  if (midMetaBone) {
+    midMetaBone.updateWorldMatrix(true, false);
+    const metaPosWorld = new THREE.Vector3().setFromMatrixPosition(midMetaBone.matrixWorld);
+    const metaLocal = wristBone.worldToLocal(metaPosWorld.clone());
+    if (metaLocal.lengthSq() > 1e-6) {
+      backDir = metaLocal.normalize().negate();
+    }
+  }
+  const qAlign = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), backDir);
+  const grp = new THREE.Group();
+  grp.name = 'katulu_forearm';
+  grp.userData.isForearm = true;
+  grp.quaternion.copy(qAlign);
+
+  // Short bare wrist bridge (#aab494 skin) + Katulu coat cuff/sleeve (#566f77)
+  const wristCuffGeo = new THREE.CylinderGeometry(0.025, 0.023, 0.024, 24);
+  const wristCuff = new THREE.Mesh(wristCuffGeo, mats.fill.clone());
+  wristCuff.position.set(0, 0.008, 0);
+  wristCuff.userData.isForearm = true;
+  addOutlineHull(wristCuff, mats.outline, false);
+
+  const sleeveGeo = new THREE.CylinderGeometry(0.036, 0.0295, 0.145, 24);
+  const sleeveMat = katuluToon(mats.sleeveHex || '#556e76');
+  const sleeve = new THREE.Mesh(sleeveGeo, sleeveMat);
+  sleeve.position.set(0, 0.088, 0);
+  sleeve.userData.isForearm = true;
+  addOutlineHull(sleeve, mats.outline, false);
+
+  // Flush cuff band border wrapped snugly onto sleeve edge
+  const bandGeo = new THREE.CylinderGeometry(0.0306, 0.0302, 0.007, 24);
+  const band = new THREE.Mesh(bandGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.strokeHex || '#302c32') }));
+  band.position.set(0, 0.019, 0);
+  band.userData.isForearm = true;
+
+  grp.add(wristCuff, sleeve, band);
+  wristBone.add(grp);
+  wristBone.userData.forearmAdded = true;
+}
+
 function styleHandMaterials(root, mats) {
   root.traverse((o) => {
-    if (!o.isMesh || o.userData.isOutline) return;
+    if (!o.isMesh || o.userData.isOutline || o.userData.isForearm) return;
     // Flat Katulu fill #aab494 / #8d9776; keep skinning.
     const fill = mats.fill.clone();
     o.material = fill;
-    // Visible silhouette outline #302c32: inflate via shader-free back-face hull
-    // parented to the same skinned mesh (shares skeleton — no second bind).
-    if (o.isSkinnedMesh && o.geometry && !o.userData.outlineAdded) {
-      const outline = new THREE.SkinnedMesh(o.geometry, mats.outline.clone());
-      outline.skeleton = o.skeleton;
-      outline.bind(o.skeleton, o.bindMatrix);
-      outline.scale.multiplyScalar(1.04);
-      outline.renderOrder = o.renderOrder - 1;
-      outline.frustumCulled = false;
-      outline.userData.isOutline = true;
-      outline.userData.outlineAdded = true;
-      o.add(outline);
-      o.userData.outlineAdded = true;
+    // Visible silhouette outline #302c32 extruded along vertex normals (keeps bind & skinning).
+    if (o.isSkinnedMesh && o.geometry) {
+      addOutlineHull(o, mats.outline, true);
     }
   });
 }
 
-/** Apply Katulu flat materials to the calibrated prop GLB meshes (issue #5/#7). */
+/** Apply Katulu flat materials + outlines to the calibrated or watertight prop GLB (issue #5/#7). */
 function stylePropMaterials(root, mats) {
   root.traverse((o) => {
-    if (!o.isMesh) return;
+    if (!o.isMesh || o.userData.isOutline) return;
     const n = String(o.name || '').toLowerCase();
     if (n.includes('cap') || n.includes('lid')) {
       o.material = mats.cap.clone();
+      addOutlineHull(o, mats.propOutline || mats.outline, false);
     } else if (n.includes('label')) {
       o.material = mats.label.clone();
     } else if (n.includes('cross')) {
       o.material = mats.cross.clone();
+    } else if (n.includes('medicine_bottle') && o.geometry?.attributes?.uv) {
+      const tex = makeKatuluBottleTexture(o.geometry, mats);
+      o.material = katuluToon('#ffffff', { map: tex });
+      addOutlineHull(o, mats.propOutline || mats.outline, false);
+    } else if (o.geometry?.attributes?.color) {
+      o.material = katuluToon('#ffffff', { vertexColors: true });
+      addOutlineHull(o, mats.propOutline || mats.outline, false);
     } else {
       o.material = mats.bottle.clone();
+      addOutlineHull(o, mats.propOutline || mats.outline, false);
     }
   });
 }
@@ -301,14 +473,23 @@ window.HandPoC = {
       throw new Error('job.assets.hand_glb_url required (skinned GLB)');
     }
     const mats = job.materials || {};
+    const strokeHex = mats.stroke || '#302c32';
+    const outlineWidth = Number.isFinite(mats.outline_width_m) ? mats.outline_width_m : 0.0017;
     state.materials = {
       fill: katuluToon(mats.fill || '#aab494'),
-      outline: outlineMat(mats.stroke || '#302c32'),
+      outline: outlineMat(strokeHex, outlineWidth),
+      propOutline: outlineMat(strokeHex, outlineWidth * 0.9),
       bottle: katuluToon(mats.bottle_body || '#c98e4d'),
       cap: katuluToon(mats.bottle_cap || '#ede5d7'),
       label: katuluToon(mats.bottle_label || '#f3eddf'),
       cross: new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.bottle_cross || '#ab4545') }),
       table: new THREE.MeshStandardMaterial({ color: '#d9d2c5', roughness: 0.9, metalness: 0 }),
+      strokeHex,
+      bottleHex: mats.bottle_body || '#c98e4d',
+      capHex: mats.bottle_cap || '#ede5d7',
+      labelHex: mats.bottle_label || '#f3eddf',
+      crossHex: mats.bottle_cross || '#ab4545',
+      sleeveHex: mats.sleeve || '#556e76',
     };
 
     state.scene = new THREE.Scene();
@@ -358,6 +539,9 @@ window.HandPoC = {
     const rootInv = state.handRoot.matrixWorld.clone().invert();
     const wristLocal = new THREE.Matrix4().multiplyMatrices(rootInv, wrist.matrixWorld);
     state.wristBindLocal = wristLocal.toArray();
+    if (mats.forearm !== false) {
+      attachKatuluForearm(wrist, state.bonesByName.get('middle-finger-metacarpal'), state.materials);
+    }
 
     // Prop mesh must match the validated asset pin (issue #5). Parametric
     // buildBottleFromSpec is debug-only when prop_glb_url is absent AND
@@ -518,7 +702,7 @@ window.HandPoC = {
     // Prop world-space triangle soup (calibrated bottle is tiny — OK).
     const propTris = [];
     state.propRoot.traverse((o) => {
-      if (!o.isMesh || !o.geometry) return;
+      if (!o.isMesh || !o.geometry || o.userData.isOutline || o.userData.isForearm) return;
       const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
       const p = g.attributes.position;
       o.updateWorldMatrix(true, false);
