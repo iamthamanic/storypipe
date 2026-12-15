@@ -3,30 +3,30 @@
   "gate": "g05",
   "status": "PASS",
   "exit_code": 0,
-  "engine_sha": "cfe97cdff7a659a877057241efd7ec5f6d396c12",
-  "command": "storypipe procedural-hand --experimental --frames 36",
+  "engine_sha": "ccc1d0cf5e7405fe9c9595158035d7bf7d5ca405",
+  "command": "storypipe hand-gates --mode ready --json",
   "pytest_nodeids": [
-    "tests/test_hand_integration_gates_g05.py"
+    "tests/test_hand_integration_gates_g05.py",
+    "tests/test_grip_first_contract.py"
   ],
   "raw_evidence": {
-    "review_id": "PH-REV-20261214-0015",
-    "package": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/REVIEW_SKINNED_poc-20261213T232607Z",
-    "zip": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/MOBILE_REVIEW_PH-REV-20261214-0015.zip",
-    "zip_sha256": "dda4d5d08b0abc3fac649985befb8cf2e1d25b33bcd8da8b825351c3c6e5a0f9",
-    "manifest_sha256": "d4f7fe79bd79a95db6dfee64ababd8a282729d49b8ec5f9ee0ae520fb4eb4262",
-    "png_count": 109,
+    "review_id": "PH-REV-20261215-FINAL",
+    "package": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/MOBILE_REVIEW_PH-REV-20261215-FINAL_stage",
+    "zip": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/MOBILE_REVIEW_PH-REV-20261215-FINAL.zip",
+    "zip_sha256": "c815cf145f5f77808d0ff6e8128daf5736ebb201349325b00165bb3fb51a7b88",
+    "manifest_sha256": "c40dc8df2420a693c3ad65c01f71d8fe1c38e887f2d68fe1e87f8894c8387d83",
+    "png_count": 8,
     "mp4_count": 3,
     "repro_tracked_clean": true,
     "package_lock": true,
-    "package_engine_sha_at_render": "12519108bae1000b03c92500058b9782ef506025",
-    "evidence_tip": "cfe97cdff7a659a877057241efd7ec5f6d396c12"
+    "evidence_tip": "ccc1d0cf5e7405fe9c9595158035d7bf7d5ca405"
   },
   "reasons": [
     "candidate package + g00-g04 PASS; READY_FOR_REVIEW for GrokBot/human"
   ],
   "evidence": {
-    "review_id": "PH-REV-20261214-0015",
-    "manifest_sha256": "d4f7fe79bd79a95db6dfee64ababd8a282729d49b8ec5f9ee0ae520fb4eb4262",
-    "zip_sha256": "dda4d5d08b0abc3fac649985befb8cf2e1d25b33bcd8da8b825351c3c6e5a0f9"
+    "review_id": "PH-REV-20261215-FINAL",
+    "manifest_sha256": "c40dc8df2420a693c3ad65c01f71d8fe1c38e887f2d68fe1e87f8894c8387d83",
+    "zip_sha256": "c815cf145f5f77808d0ff6e8128daf5736ebb201349325b00165bb3fb51a7b88"
   }
 }
