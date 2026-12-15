@@ -158,13 +158,15 @@ def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -
             for e in shot.get("events", []):
                 if e["channel"] == "effect":
                     add(f"effect/{e['value']}", "effect", str(e["value"]), sid, f"effect/{e['value']}")
+    from .render3d import validate_optin_3d_hand_layers
+    optin_3d = validate_optin_3d_hand_layers(ep, library.manifest)
     items = sorted(rows.values(), key=lambda r: r["requirement"]) + voice_rows(ep, project, local_only, allow_remote)
     counts = {}
     for r in items:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     blocking = [r for r in items if r["status"] in ("missing", "blocked")]
     return {"schema_version": "1.1", "kind": "storypipe.preflight", "episode_id": ep["episode_id"], "language": ep.get("language") or "en",
-            "counts": counts,
+            "counts": counts, "optin_3d": optin_3d,
             "render_ready": not blocking, "final_ready": not blocking and all(r["status"] in ("approved", "optional_absent") for r in items),
             "blocking": [r["requirement"] for r in blocking], "items": items,
             "blocked_voices": [r["requirement"] + ": " + r["reason"] for r in items if r["kind"] == "voice" and r["status"] == "blocked"],
