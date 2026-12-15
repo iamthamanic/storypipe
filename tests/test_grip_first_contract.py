@@ -248,6 +248,9 @@ def test_g02cd_private_candidate_if_present() -> None:
         s = summary["sides"][side]
         assert s["distal_5_digits_pass"] is True
         assert s["table_ok"] is True
+        if "finger_tri_intersections" in s:
+            assert s["finger_tri_intersections"]["index_middle"] == 0
+            assert s["finger_tri_intersections"]["total"] == 0
         assert float(s["all_hand_max_penetration_mm"]) <= 2.0
         assert s["hand_length_within_3pct"] is True
         assert abs(float(s["hand_length_delta_pct"])) <= 3.0

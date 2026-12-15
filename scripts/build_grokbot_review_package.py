@@ -277,7 +277,8 @@ def _run_node_render(job_path: Path, out_dir: Path, *, views: str, frames: str, 
 def _encode_mp4(frames_dir: Path, out_mp4: Path, fps: int = 24, res_str: str = "640x640") -> None:
     cmd = [
         "ffmpeg", "-y", "-framerate", str(fps), "-pattern_type", "glob", "-i", str(frames_dir / "f*.png"),
-        "-filter_complex", f"color=c=#f4f1ea:s={res_str}[bg];[bg][0:v]overlay=shortest=1,format=yuv420p",
+        "-filter_complex", f"color=c=#f4f1ea:s={res_str}:r={fps}[bg];[bg][0:v]overlay=shortest=1,format=yuv420p",
+        "-r", str(fps), "-fps_mode", "cfr",
         "-c:v", "libx264", "-crf", "16", "-movflags", "+faststart", str(out_mp4),
     ]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -357,43 +358,58 @@ def main() -> None:
             shutil.rmtree(stage_root)
         stage_root.mkdir(parents=True, exist_ok=True)
 
-        # 1. G02cd overlays + copy bundle subset
+        # 1. G02cd overlays + copy bundle subset + rebuild inner SHA256SUMS.txt strictly over copied files
         g02_stage = stage_root / "g02cd"
         g02_stage.mkdir(parents=True)
         for sub in ("poses", "grip", "props", "contact"):
             shutil.copytree(bundle_dir / sub, g02_stage / sub)
         shutil.copy2(bundle_dir / "summary.json", g02_stage / "summary.json")
-        shutil.copy2(bundle_dir / "SHA256SUMS.txt", g02_stage / "SHA256SUMS.txt")
+        g02_sums = [
+            f"{_sha256(p)}  {p.relative_to(g02_stage).as_posix()}"
+            for p in sorted(g02_stage.rglob("*"))
+            if p.is_file() and p.name != "SHA256SUMS.txt"
+        ]
+        (g02_stage / "SHA256SUMS.txt").write_text("\n".join(g02_sums) + "\n", encoding="utf-8")
         overlays = _render_penetration_overlay_sheets(bundle_dir, g02_stage / "overlays")
 
-        # 2. G03 & G04 on repaired grip (Right 48f across front/q34/side + Left hold frames)
+        # 2. G03 & G04 on repaired grip (BOTH Right AND Left full 48f across front/q34/side!)
         g034_stage = stage_root / "g03_g04"
         g034_stage.mkdir(parents=True)
-        r_job_p = g034_stage / "g04_right_48f_job.json"
-        r_doc = export_grip_first_clip_json(bundle_dir, out_path=r_job_p, side="right", n_frames=48, fps=24)
-        _run_node_render(r_job_p, g034_stage / "right_render", views="front,q34,side", frames="all", extra_assets=bundle_dir / "props", size=640)
-        for vw in ("front", "q34", "side"):
-            _encode_mp4(g034_stage / "right_render" / vw, g034_stage / f"g04_right_{vw}_48f.mp4", fps=24, res_str="640x640")
 
-        # 7-phase contact sheet on q34
-        r_man = json.loads((g034_stage / "right_render/manifest.json").read_text())
-        q34_frames = [f for f in r_man["frames"] if f["view"] == "q34"]
-        phase_picks = []
-        for ph in ("approach", "close", "hold", "lift", "rotate", "place", "release"):
-            match = [f for f in q34_frames if f["phase"] == ph]
-            if match:
-                pick = match[len(match) // 2]
-                phase_picks.append((g034_stage / "right_render" / pick["path"], f"f{pick['i']:02d} {ph}"))
-        _make_grid_sheet(phase_picks, g034_stage / "g04_7phase_q34_sheet.png", cols=4, thumb_w=320, thumb_h=320)
+        def _render_side_48f(side: str) -> tuple[dict, list[dict]]:
+            job_p = g034_stage / f"g04_{side}_48f_job.json"
+            doc = export_grip_first_clip_json(bundle_dir, out_path=job_p, side=side, n_frames=48, fps=24)
+            rdir = g034_stage / f"{side}_render"
+            _run_node_render(job_p, rdir, views="front,q34,side", frames="all", extra_assets=bundle_dir / "props", size=640)
+            for vw in ("front", "q34", "side"):
+                _encode_mp4(rdir / vw, g034_stage / f"g04_{side}_{vw}_48f.mp4", fps=24, res_str="640x640")
+            man = json.loads((rdir / "manifest.json").read_text(encoding="utf-8"))
+            q34_frames = [f for f in man["frames"] if f["view"] == "q34"]
+            picks = []
+            for ph in ("approach", "close", "hold", "lift", "rotate", "place", "release"):
+                match = [f for f in q34_frames if f["phase"] == ph]
+                if match:
+                    pick = match[len(match) // 2]
+                    picks.append((rdir / pick["path"], f"{side[0].upper()} f{pick['i']:02d} {ph}"))
+            sheet_name = "g04_7phase_q34_sheet.png" if side == "right" else "g04_7phase_left_q34_sheet.png"
+            _make_grid_sheet(picks, g034_stage / sheet_name, cols=4, thumb_w=320, thumb_h=320)
+            hc_name = "g04_hold_contacts.json" if side == "right" else "g04_left_hold_contacts.json"
+            h_contacts = _measure_all_hold_frames(job_p, doc, bundle_dir / "props", g034_stage / hc_name)
+            return man, h_contacts
 
-        # Every-hold-frame live contact verification (Work Order #15!)
-        hold_contacts = _measure_all_hold_frames(r_job_p, r_doc, bundle_dir / "props", g034_stage / "g04_hold_contacts.json")
+        r_man, hold_contacts = _render_side_48f("right")
+        l_man, left_hold_contacts = _render_side_48f("left")
 
-        # G03 Left hold render + Side-by-side PHR-03 sheet (Work Order #14!)
-        l_job_p = g034_stage / "g03_left_job.json"
-        export_grip_first_clip_json(bundle_dir, out_path=l_job_p, side="left", n_frames=16, fps=24)
-        _run_node_render(l_job_p, g034_stage / "left_render", views="front,q34,side", frames="keyframes", extra_assets=bundle_dir / "props", size=640)
-        l_man = json.loads((g034_stage / "left_render/manifest.json").read_text())
+        # Side-view + framing verification contact sheet for R & L across approach/hold/lift/release
+        side_picks: list[tuple[Path, str]] = []
+        for side, man in (("right", r_man), ("left", l_man)):
+            rdir = g034_stage / f"{side}_render"
+            for ph in ("approach", "hold", "lift", "release"):
+                fr = next(f for f in man["frames"] if f["view"] == "side" and f["phase"] == ph)
+                side_picks.append((rdir / fr["path"], f"{side.upper()} side f{fr['i']:02d} {ph}"))
+        _make_grid_sheet(side_picks, g034_stage / "g04_side_views_rl_sheet.png", cols=4, thumb_w=320, thumb_h=320)
+
+        # G03 Side-by-side PHR-03 sheet (Right & Left hold in front/q34/side)
         shutil.copy2(phr03_path, g034_stage / "PHR-03_reference.png")
         sbs_items: list[tuple[Path, str]] = [(phr03_path, "PHR-03 Reference")]
         for vw in ("front", "q34", "side"):
@@ -402,7 +418,7 @@ def main() -> None:
         for vw in ("front", "q34", "side"):
             lf = next(f for f in l_man["frames"] if f["view"] == vw and f["phase"] == "hold")
             sbs_items.append((g034_stage / "left_render" / lf["path"], f"LEFT hold ({vw})"))
-        _make_grid_sheet(sbs_items[:4] + sbs_items[4:], g034_stage / "g03_katulu_vs_phr03_side_by_side.png", cols=4, thumb_w=340, thumb_h=340)
+        _make_grid_sheet(sbs_items, g034_stage / "g03_katulu_vs_phr03_side_by_side.png", cols=4, thumb_w=340, thumb_h=340)
 
         # 3. Spatial Hand & Arm 10-stage + Behind-body occlusion on repaired grip
         subprocess.run(
@@ -425,12 +441,15 @@ def main() -> None:
 
         for p in overlays + [
             g034_stage / "g04_7phase_q34_sheet.png",
+            g034_stage / "g04_7phase_left_q34_sheet.png",
+            g034_stage / "g04_side_views_rl_sheet.png",
             g034_stage / "g03_katulu_vs_phr03_side_by_side.png",
             sp_dst / "ten_stage_perspective/contact_sheet_ten_stage_perspective.png",
+            sp_dst / "ten_stage_ortho/contact_sheet_ten_stage_ortho.png",
             sp_dst / "behind_body_occlusion/contact_sheet_behind_body_occlusion.png",
         ]:
             shutil.copy2(p, desktop_dir / p.name)
-        print("Renders ready for inspection:", len(hold_contacts), "hold frames checked")
+        print("Renders ready for inspection:", len(hold_contacts), "R hold +", len(left_hold_contacts), "L hold frames checked")
 
     if args.renders_only:
         return

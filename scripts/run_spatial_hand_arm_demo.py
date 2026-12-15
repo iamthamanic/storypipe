@@ -59,7 +59,8 @@ def _encode_mp4(frames_dir: Path, out_mp4: Path, fps: int = 24) -> None:
     # Composite alpha onto clean light studio canvas so transparent WebGL clears render crisply in QuickTime/MP4
     cmd = [
         "ffmpeg", "-y", "-framerate", str(fps), "-pattern_type", "glob", "-i", pattern,
-        "-filter_complex", "color=c=#f4f1ea:s=960x720[bg];[bg][0:v]overlay=shortest=1,format=yuv420p",
+        "-filter_complex", f"color=c=#f4f1ea:s=960x720:r={fps}[bg];[bg][0:v]overlay=shortest=1,format=yuv420p",
+        "-r", str(fps), "-fps_mode", "cfr",
         "-c:v", "libx264", "-crf", "16", "-movflags", "+faststart", str(out_mp4),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)

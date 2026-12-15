@@ -196,7 +196,7 @@ try {
     frames: [],
     job: path.basename(jobPath),
     job_schema: job.schema,
-    three_root: THREE_ROOT,
+    three_root: path.relative(ROOT, THREE_ROOT),
     module: 'experimental/procedural-hand-three',
     fps,
     size: width === height ? width : [width, height],

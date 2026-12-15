@@ -35,11 +35,43 @@ def _mock_prereqs_pass(monkeypatch):
     )
 
 
-def _make_portable_zip(zpath: Path, *, head: str) -> tuple[str, str]:
-    manifest_bytes = json.dumps({"engine_sha": head, "schema": "grokbot.review/1.0"}, indent=2).encode("utf-8")
+def _make_portable_zip(zpath: Path, *, head: str, corrupt_member: bool = False, include_users_path: bool = False) -> tuple[str, str]:
+    inner_files = {
+        "g02cd/summary.json": json.dumps({"schema": "g02cd.summary/2", "shared_diameter_mm": 48.5}).encode("utf-8"),
+        "g03_g04/g04_hold_contacts.json": b'{"frames_checked": 27}',
+        "g03_g04/g04_left_hold_contacts.json": b'{"frames_checked": 27}',
+        "g03_g04/g04_right_q34_48f.mp4": b"ftypmp42-right",
+        "g03_g04/g04_left_q34_48f.mp4": b"ftypmp42-left",
+        "spatial_hand_arm/spatial_acceptance_report.json": json.dumps({"runs": {"ten_stage_perspective": {"frames": 120}}}).encode("utf-8"),
+    }
+    g02_sum_line = f"{hashlib.sha256(inner_files['g02cd/summary.json']).hexdigest()}  summary.json\n".encode("utf-8")
+    inner_files["g02cd/SHA256SUMS.txt"] = g02_sum_line
+
+    file_entries = []
+    sha_lines = []
+    for rel, raw in sorted(inner_files.items()):
+        h = hashlib.sha256(raw).hexdigest()
+        file_entries.append({"path": rel, "sha256": h, "bytes": len(raw)})
+        sha_lines.append(f"{h}  {rel}")
+
+    manifest_obj = {
+        "engine_sha": head,
+        "schema": "storypipe.grokbot_review_package/2.0",
+        "files": file_entries,
+    }
+    if include_users_path:
+        manifest_obj["bad_local_path"] = "/Users/dev/private"
+    manifest_bytes = json.dumps(manifest_obj, indent=2).encode("utf-8")
     m_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    sha_lines.append(f"{m_sha}  manifest.json")
+    root_sums = ("\n".join(sorted(sha_lines)) + "\n").encode("utf-8")
+
     with zipfile.ZipFile(zpath, "w") as zf:
+        for rel, raw in sorted(inner_files.items()):
+            payload = (b"TAMPERED" if corrupt_member and rel == "g03_g04/g04_hold_contacts.json" else raw)
+            zf.writestr(rel, payload)
         zf.writestr("manifest.json", manifest_bytes)
+        zf.writestr("SHA256SUMS.txt", root_sums)
     z_sha = hashlib.sha256(zpath.read_bytes()).hexdigest()
     return z_sha, m_sha
 
@@ -127,3 +159,73 @@ def test_g05_passes_only_with_matching_head_and_hash_verified_zip(monkeypatch, t
     monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
     r = gc.check_g05()
     assert r.status == "PASS", r.reasons
+
+
+def test_g05_fails_closed_on_dummy_manifest_only_zip(monkeypatch, tmp_path):
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    zpath = tmp_path / "dummy.zip"
+    m_bytes = json.dumps({"engine_sha": head, "schema": "grokbot.review/1.0"}).encode("utf-8")
+    m_sha = hashlib.sha256(m_bytes).hexdigest()
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("manifest.json", m_bytes)
+    z_sha = hashlib.sha256(zpath.read_bytes()).hexdigest()
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(
+        json.dumps({
+            "gate": "g05",
+            "status": "PASS",
+            "engine_sha": head,
+            "raw_evidence": {"zip_relpath": "dummy.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED"
+    assert any("missing required members" in x for x in r.reasons)
+
+
+def test_g05_fails_closed_on_corrupted_zip_member(monkeypatch, tmp_path):
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    zpath = tmp_path / "corrupt.zip"
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, corrupt_member=True)
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(
+        json.dumps({
+            "gate": "g05",
+            "status": "PASS",
+            "engine_sha": head,
+            "raw_evidence": {"zip_relpath": "corrupt.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED"
+    assert any("mismatch" in x for x in r.reasons)
+
+
+def test_g05_fails_closed_on_absolute_user_path_in_manifest(monkeypatch, tmp_path):
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    zpath = tmp_path / "abs_path.zip"
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, include_users_path=True)
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(
+        json.dumps({
+            "gate": "g05",
+            "status": "PASS",
+            "engine_sha": head,
+            "raw_evidence": {"zip_relpath": "abs_path.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED"
+    assert any("/Users/" in x for x in r.reasons)

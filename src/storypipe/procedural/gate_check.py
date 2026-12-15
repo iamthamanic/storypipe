@@ -596,19 +596,76 @@ def check_g05() -> GateResult:
             evidence={"zip": str(zip_path), "actual": actual_zip_sha, "expected": zip_sha_expect},
         )
 
-    # Verify manifest.json inside the ZIP matches engine_sha == HEAD and manifest_sha256
+    # Verify manifest.json, SHA256SUMS.txt, inner g02cd/SHA256SUMS.txt, required artifacts & zero /Users/ paths
     import zipfile
 
+    required_members = (
+        "manifest.json",
+        "SHA256SUMS.txt",
+        "g02cd/summary.json",
+        "g02cd/SHA256SUMS.txt",
+        "g03_g04/g04_hold_contacts.json",
+        "g03_g04/g04_left_hold_contacts.json",
+        "g03_g04/g04_right_q34_48f.mp4",
+        "g03_g04/g04_left_q34_48f.mp4",
+        "spatial_hand_arm/spatial_acceptance_report.json",
+    )
+
     with zipfile.ZipFile(zip_path, "r") as zf:
-        if "manifest.json" not in zf.namelist():
-            return _blocked("g05", "G05 ZIP missing root manifest.json")
+        names = set(zf.namelist())
+        missing_req = [m for m in required_members if m not in names]
+        if missing_req:
+            return _blocked("g05", f"G05 ZIP missing required members: {missing_req}")
         m_bytes = zf.read("manifest.json")
         actual_manifest_sha = hashlib.sha256(m_bytes).hexdigest()
         if actual_manifest_sha != manifest_sha_expect:
             return _blocked("g05", "G05 ZIP manifest.json sha256 mismatch")
+        if "/Users/" in m_bytes.decode("utf-8", errors="replace"):
+            return _blocked("g05", "G05 ZIP manifest.json contains non-portable /Users/ path")
         m_doc = json.loads(m_bytes.decode("utf-8"))
         if m_doc.get("engine_sha") != head:
             return _blocked("g05", f"G05 ZIP manifest engine_sha {m_doc.get('engine_sha')} != HEAD {head}")
+
+        files_list = m_doc.get("files") or []
+        if not isinstance(files_list, list) or not files_list:
+            return _blocked("g05", "G05 ZIP manifest missing non-empty files[] inventory")
+        for row in files_list:
+            rel = str(row.get("path") or "")
+            exp_h = str(row.get("sha256") or "")
+            if rel not in names or not exp_h:
+                return _blocked("g05", f"G05 ZIP missing/incomplete manifest file entry: {rel}")
+            if hashlib.sha256(zf.read(rel)).hexdigest() != exp_h:
+                return _blocked("g05", f"G05 ZIP member sha256 mismatch: {rel}")
+
+        def _verify_sums_text(sums_member: str, prefix: str = "") -> str | None:
+            raw_txt = zf.read(sums_member).decode("utf-8", errors="replace")
+            lines = [ln.strip() for ln in raw_txt.splitlines() if ln.strip()]
+            if not lines:
+                return f"{sums_member} is empty"
+            for ln in lines:
+                parts = ln.split(None, 1)
+                if len(parts) != 2:
+                    return f"malformed line in {sums_member}: {ln}"
+                exp_h, rel = parts[0], parts[1].lstrip("./")
+                full = f"{prefix}{rel}"
+                if full not in names:
+                    return f"{sums_member} lists missing member: {full}"
+                if hashlib.sha256(zf.read(full)).hexdigest() != exp_h:
+                    return f"{sums_member} sha256 mismatch for {full}"
+            return None
+
+        if err := _verify_sums_text("SHA256SUMS.txt", ""):
+            return _blocked("g05", f"G05 ZIP {err}")
+        if err := _verify_sums_text("g02cd/SHA256SUMS.txt", "g02cd/"):
+            return _blocked("g05", f"G05 ZIP {err}")
+
+        for check_json in (
+            "spatial_hand_arm/spatial_acceptance_report.json",
+            "g03_g04/right_render/manifest.json",
+            "g03_g04/left_render/manifest.json",
+        ):
+            if check_json in names and "/Users/" in zf.read(check_json).decode("utf-8", errors="replace"):
+                return _blocked("g05", f"G05 ZIP {check_json} contains non-portable /Users/ path")
 
     return _pass(
         "g05",

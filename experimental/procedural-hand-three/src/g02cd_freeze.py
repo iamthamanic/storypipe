@@ -120,6 +120,144 @@ def _measure_index_middle_clearance(Vp: np.ndarray, dom_name: np.ndarray) -> dic
     }
 
 
+_TRI_PAIR_CACHE: dict[tuple[int, int, str, str], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
+def _get_finger_tri_pairs(
+    tris: np.ndarray,
+    dom_name: np.ndarray,
+    pref_a: str,
+    pref_b: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    key = (id(tris), int(len(dom_name)), pref_a, pref_b)
+    cached = _TRI_PAIR_CACHE.get(key)
+    if cached is not None:
+        return cached
+    dom_str = dom_name.astype(str)
+    mask_a = np.any(np.char.find(dom_str[tris], pref_a) >= 0, axis=1)
+    mask_b = np.any(np.char.find(dom_str[tris], pref_b) >= 0, axis=1)
+    ta = tris[mask_a]
+    tb = tris[mask_b]
+    if not len(ta) or not len(tb):
+        not_shared = np.zeros((0, 0), dtype=bool)
+    else:
+        shared = np.any(ta[:, :, None, None] == tb[None, None, :, :], axis=(1, 3))
+        not_shared = ~shared
+    cached = (ta, tb, not_shared)
+    _TRI_PAIR_CACHE[key] = cached
+    return cached
+
+
+def _count_finger_pair_tri_intersections(
+    V: np.ndarray,
+    tris: np.ndarray,
+    dom_name: np.ndarray,
+    pref_a: str,
+    pref_b: str,
+) -> int:
+    """Count exact 3D non-adjacent triangle-triangle intersections between two fingers."""
+    ta, tb, not_shared = _get_finger_tri_pairs(tris, dom_name, pref_a, pref_b)
+    if not len(ta) or not len(tb):
+        return 0
+
+    pa = V[ta]  # (Na, 3, 3)
+    pb = V[tb]  # (Nb, 3, 3)
+    mn_a = pa.min(axis=1)[:, None, :]
+    mx_a = pa.max(axis=1)[:, None, :]
+    mn_b = pb.min(axis=1)[None, :, :]
+    mx_b = pb.max(axis=1)[None, :, :]
+    overlap = np.all((mx_a >= mn_b) & (mx_b >= mn_a), axis=2) & not_shared
+    cand_i, cand_j = np.where(overlap)
+    if not len(cand_i):
+        return 0
+
+    def _seg_tri(P: np.ndarray, Q: np.ndarray, A: np.ndarray, B: np.ndarray, C: np.ndarray) -> bool:
+        d = Q - P
+        e1 = B - A
+        e2 = C - A
+        h = np.cross(d, e2)
+        a = float(np.dot(e1, h))
+        if abs(a) < 1e-9:
+            return False
+        f = 1.0 / a
+        s = P - A
+        u = f * float(np.dot(s, h))
+        if u < -1e-6 or u > 1.0 + 1e-6:
+            return False
+        q = np.cross(s, e1)
+        v = f * float(np.dot(d, q))
+        if v < -1e-6 or u + v > 1.0 + 1e-6:
+            return False
+        t = f * float(np.dot(e2, q))
+        return 1e-6 < t < 1.0 - 1e-6
+
+    hits = 0
+    for ii, jj in zip(cand_i.tolist(), cand_j.tolist()):
+        a0, a1, a2 = pa[ii]
+        b0, b1, b2 = pb[jj]
+        if (
+            _seg_tri(a0, a1, b0, b1, b2)
+            or _seg_tri(a1, a2, b0, b1, b2)
+            or _seg_tri(a2, a0, b0, b1, b2)
+            or _seg_tri(b0, b1, a0, a1, a2)
+            or _seg_tri(b1, b2, a0, a1, a2)
+            or _seg_tri(b2, b0, a0, a1, a2)
+        ):
+            hits += 1
+    return hits
+
+
+def _measure_all_finger_self_intersections(V: np.ndarray, tris: np.ndarray, dom_name: np.ndarray) -> dict:
+    """Measure exact 3D triangle self-intersections between all adjacent finger pairs."""
+    im = _count_finger_pair_tri_intersections(V, tris, dom_name, "index-finger-phalanx", "middle-finger-phalanx")
+    mr = _count_finger_pair_tri_intersections(V, tris, dom_name, "middle-finger-phalanx", "ring-finger-phalanx")
+    rp = _count_finger_pair_tri_intersections(V, tris, dom_name, "ring-finger-phalanx", "pinky-finger-phalanx")
+    return {
+        "index_middle": int(im),
+        "middle_ring": int(mr),
+        "ring_pinky": int(rp),
+        "total": int(im + mr + rp),
+    }
+
+
+def _apply_mcp_splay(pose: dict, hand: SkinnedHand, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
+    """Rigidly abduct finger chains around phalanx-proximal MCP pivots in wrist plane (zero deformation)."""
+    from scipy.spatial.transform import Rotation
+
+    out = json.loads(json.dumps(pose))
+    loc = {b["name"]: {"translation": list(b["position"]), "rotation": list(b["quaternion"])} for b in out["bones"]}
+    _, Wm = hand.skin(loc)
+    m_w_inv = np.linalg.inv(Wm[hand.name["wrist"]])
+
+    def _wpos(jn: str) -> np.ndarray:
+        p = Wm[hand.name[jn]][:3, 3]
+        return (m_w_inv[:3, :3] @ p) + m_w_inv[:3, 3]
+
+    fwd = _wpos("middle-finger-metacarpal")
+    fwd /= np.linalg.norm(fwd)
+    across = _wpos("index-finger-metacarpal") - _wpos("pinky-finger-metacarpal")
+    across /= np.linalg.norm(across)
+    palm_n = np.cross(fwd, across)
+    palm_n /= np.linalg.norm(palm_n)
+
+    b_map = {b["name"]: b for b in out["bones"]}
+    for finger, deg in (("index", index_deg), ("pinky", pinky_deg)):
+        if abs(deg) < 1e-6:
+            continue
+        pivot = np.array(b_map[f"{finger}-finger-phalanx-proximal"]["position"], dtype=float)
+        r_delta = Rotation.from_rotvec(palm_n * np.radians(float(deg)))
+        r_mat = r_delta.as_matrix()
+        for seg in ("phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"):
+            jn = f"{finger}-finger-{seg}"
+            if jn not in b_map:
+                continue
+            p = np.array(b_map[jn]["position"], dtype=float)
+            b_map[jn]["position"] = [round(float(x), 7) for x in (pivot + r_mat @ (p - pivot))]
+            q = Rotation.from_quat(b_map[jn]["quaternion"])
+            b_map[jn]["quaternion"] = [round(float(x), 7) for x in (r_delta * q).as_quat()]
+    return out
+
+
 def _fit_full_hand_and_gentle_close(
     hand: SkinnedHand,
     pose0: dict,
@@ -131,26 +269,56 @@ def _fit_full_hand_and_gentle_close(
     grip_y_range: tuple[float, float],
     table_y: float,
 ) -> tuple[dict, np.ndarray, dict, dict]:
-    """Fit bottle into g02b Cup pose with full-hand <=0.45mm cap and +-3% hand-length preservation."""
+    """Fit bottle into g02b Cup pose with full-hand <=0.45mm cap, 0 tri self-intersections, and +-3% length."""
     z0_mm, r0_mm = _hand_extents_mm(hand, pose0)
     pose_base, m_oih0 = compute_wrist_oih(hand, pose0, m_pre)
 
-    # Tiny distal-only pre-touch (0.0 deg proximal curl!) so index/middle fingertips form a cup arc
+    dom_row = np.argmax(hand.W, axis=1)
+    dom_j = hand.J[np.arange(len(hand.pos)), dom_row]
+    dom_name = np.array([hand.nodes[hand.joints[int(ji)]]["name"] for ji in dom_j])
+
+    # Search minimal anatomical MCP splay so index-middle and ring-pinky have 0 triangle self-intersections
+    # (before and with tiny distal pre-curl). Sign of cross(fwd, across) flips across mirrored hands.
     pre_curl = {
         "index-finger-phalanx-distal": 6.0,
         "middle-finger-phalanx-intermediate": 4.0,
         "middle-finger-phalanx-distal": 9.0,
     }
+    best_splay = (0.0, 0.0)
+    for idx_mag in (0.0, 4.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0):
+        found_idx = None
+        for idx_deg in ([0.0] if idx_mag == 0.0 else [-idx_mag, idx_mag]):
+            cand_p = _apply_mcp_splay(pose_base, hand, index_deg=idx_deg, pinky_deg=0.0)
+            cand_pre = refine_grip_contact_curl(cand_p, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
+            loc_t = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in cand_pre["bones"]}
+            Vt, _ = hand.skin(loc_t)
+            if _count_finger_pair_tri_intersections(Vt, hand.idx, dom_name, "index-finger-phalanx", "middle-finger-phalanx") == 0:
+                found_idx = idx_deg
+                break
+        if found_idx is not None:
+            best_splay = (found_idx, 0.0)
+            break
+    for pnk_mag in (0.0, 3.0, 5.0, 6.0, 8.0, 10.0, 12.0):
+        found_pnk = None
+        for pnk_deg in ([0.0] if pnk_mag == 0.0 else [pnk_mag, -pnk_mag]):
+            cand_p = _apply_mcp_splay(pose_base, hand, index_deg=best_splay[0], pinky_deg=pnk_deg)
+            cand_pre = refine_grip_contact_curl(cand_p, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
+            loc_t = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in cand_pre["bones"]}
+            Vt, _ = hand.skin(loc_t)
+            if _count_finger_pair_tri_intersections(Vt, hand.idx, dom_name, "ring-finger-phalanx", "pinky-finger-phalanx") == 0:
+                found_pnk = pnk_deg
+                break
+        if found_pnk is not None:
+            best_splay = (best_splay[0], found_pnk)
+            break
+
+    pose_base = _apply_mcp_splay(pose_base, hand, index_deg=best_splay[0], pinky_deg=best_splay[1])
     pose_pre = refine_grip_contact_curl(pose_base, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
     loc0 = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in pose_pre["bones"]}
     Vp0, Wm0 = hand.skin(loc0)
     m_wrist0 = Wm0[hand.name["wrist"]]
     m_base = np.linalg.inv(m_wrist0 @ m_oih0)
     Vw0 = (m_base[:3, :3] @ Vp0.T).T + m_base[:3, 3]
-
-    dom_row = np.argmax(hand.W, axis=1)
-    dom_j = hand.J[np.arange(len(hand.pos)), dom_row]
-    dom_name = np.array([hand.nodes[hand.joints[int(ji)]]["name"] for ji in dom_j])
 
     r_m = diameter_mm / 2000.0
     yg0, yg1 = grip_y_range
@@ -285,10 +453,12 @@ def _fit_full_hand_and_gentle_close(
             test_c = dict(curls)
             for jn, wt in joints:
                 test_c[jn] = test_c.get(jn, 0.0) + mid * wt
-            s_t, Vw_t, _, p_t = eval_curls(test_c)
+            s_t, Vw_t, Vp_t, p_t = eval_curls(test_c)
             z_t, r_t = _hand_extents_mm(hand, p_t)
+            tri_ok = _measure_all_finger_self_intersections(Vp_t, hand.idx, dom_name)["total"] == 0
             if (
-                z_t >= 0.971 * z0_mm
+                tri_ok
+                and z_t >= 0.971 * z0_mm
                 and r_t >= 0.971 * r0_mm
                 and float(s_t[f_mask].min()) >= -0.00045
                 and float(s_t[dist_mask].min()) >= 0.00002
@@ -307,6 +477,8 @@ def _fit_full_hand_and_gentle_close(
     len_delta_z_pct = round((zf_mm - z0_mm) / z0_mm * 100.0, 2)
     len_delta_r_pct = round((rf_mm - r0_mm) / r0_mm * 100.0, 2)
     idx_mid_clearance = _measure_index_middle_clearance(Vp_final, dom_name)
+    finger_tri = _measure_all_finger_self_intersections(Vp_final, hand.idx, dom_name)
+    finger_tri["mcp_splay_deg"] = {"index": best_splay[0], "pinky": best_splay[1]}
 
     pose_out = json.loads(json.dumps(pose_out))
     pose_out["objectInHandBone"] = {
@@ -358,6 +530,7 @@ def _fit_full_hand_and_gentle_close(
         "hand_radius_delta_pct": len_delta_r_pct,
         "hand_length_within_3pct": bool(abs(len_delta_z_pct) <= 3.0 and abs(len_delta_r_pct) <= 3.0),
         "index_middle_clearance": idx_mid_clearance,
+        "finger_tri_intersections": finger_tri,
         "palm_min_signed_mm": round(float(s_mm[palm_mask].min()), 3),
         "hand_min_y_m": round(hand_min_y_m, 6),
         "table_y_m": round(float(table_y), 6),
@@ -392,7 +565,7 @@ def _run_live_measure_contact(job_path: Path, out_json: Path, extra_assets: Path
         timeout=60,
     )
     if res.returncode != 0:
-        raise RuntimeError(f"measure-contact.mjs failed ({res.returncode}): {res.stderr[-800:]}")
+        raise RuntimeError(f"measure-contact.mjs failed ({res.returncode}): stdout={res.stdout[-400:]} stderr={res.stderr[-400:]}")
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
@@ -596,6 +769,7 @@ def build_g02cd_bundle(
             "hand_radius_delta_pct": contact_metrics["hand_radius_delta_pct"],
             "hand_length_within_3pct": contact_metrics["hand_length_within_3pct"],
             "index_middle_clearance": contact_metrics["index_middle_clearance"],
+            "finger_tri_intersections": contact_metrics["finger_tri_intersections"],
             "palm_min_signed_mm": contact_metrics["palm_min_signed_mm"],
             "table_clearance_mm": contact_metrics["table_clearance_mm"],
             "table_ok": contact_metrics["table_ok"],

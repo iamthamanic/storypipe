@@ -436,6 +436,25 @@ function makeKatuluHeadTexture(mats) {
   return tex;
 }
 
+function _addStaticSegment(grp, aArr, bArr, rA, rB, mat, outlineMatRef) {
+  const a = new THREE.Vector3(...aArr);
+  const b = new THREE.Vector3(...bArr);
+  const diff = new THREE.Vector3().subVectors(b, a);
+  const len = diff.length();
+  const geo = new THREE.CylinderGeometry(rB, rA, len, 20);
+  geo.translate(0, len * 0.5, 0);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(a);
+  if (len > 1e-6) {
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), diff.normalize());
+  }
+  mesh.userData.isCharacter = true;
+  mesh.userData.isForearm = true;
+  if (outlineMatRef) addOutlineHull(mesh, outlineMatRef, false);
+  grp.add(mesh);
+  return mesh;
+}
+
 function buildKatuluCharacter(charSpec, mats) {
   const grp = new THREE.Group();
   grp.name = 'katulu_character';
@@ -444,31 +463,62 @@ function buildKatuluCharacter(charSpec, mats) {
 
   const coatMat = katuluToon(mats.sleeveHex || '#556e76');
   const collarMat = katuluToon(mats.capHex || '#ede5d7');
+  const skinMat = mats.fill.clone();
+  const bandMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.strokeHex || '#302c32') });
   const tc = charSpec.torso_center || [0.0, 0.08, -0.18];
   const ts = charSpec.torso_size_m || [0.28, 0.36, 0.08];
 
-  // Coat torso occluder (solid Z-depth for behind-body occlusion!)
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(ts[0], ts[1], ts[2]), coatMat);
+  // Sculpted rounded-shoulder coat torso (preserves occluder bounds [-0.14..0.14] x [-0.10..0.26] x [-0.22..-0.14])
+  const hw = ts[0] * 0.44;
+  const hh = ts[1] * 0.46;
+  const waistW = hw * 0.86;
+  const torsoShape = new THREE.Shape();
+  torsoShape.moveTo(-waistW, -hh);
+  torsoShape.lineTo(waistW, -hh);
+  torsoShape.quadraticCurveTo(hw * 1.06, -hh * 0.15, hw, hh * 0.72);
+  torsoShape.quadraticCurveTo(hw * 0.92, hh * 1.02, hw * 0.44, hh);
+  torsoShape.lineTo(-hw * 0.44, hh);
+  torsoShape.quadraticCurveTo(-hw * 0.92, hh * 1.02, -hw, hh * 0.72);
+  torsoShape.quadraticCurveTo(-hw * 1.06, -hh * 0.15, -waistW, -hh);
+  const extrudeDepth = Math.max(0.036, ts[2] * 0.65);
+  const bevel = 0.014;
+  const torsoGeo = new THREE.ExtrudeGeometry(torsoShape, {
+    depth: extrudeDepth,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 4,
+    curveSegments: 14,
+  });
+  torsoGeo.translate(0, 0, -extrudeDepth * 0.5);
+  const torso = new THREE.Mesh(torsoGeo, coatMat);
   torso.position.set(tc[0], tc[1], tc[2]);
   torso.userData.isCharacter = true;
   torso.userData.isForearm = true;
   addOutlineHull(torso, mats.outline, false);
   grp.add(torso);
 
-  // Coat collar & lapel trim on front face
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.042, 24), collarMat);
-  collar.position.set(tc[0], tc[1] + ts[1] * 0.5 + 0.01, tc[2] + 0.004);
+  // Coat collar & visible Katulu skin neck column
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.084, 0.038, 24), collarMat);
+  collar.position.set(tc[0], tc[1] + ts[1] * 0.5 + 0.004, tc[2] + 0.002);
   collar.userData.isCharacter = true;
   collar.userData.isForearm = true;
   addOutlineHull(collar, mats.outline, false);
   grp.add(collar);
 
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.045, 0.048, 20), skinMat);
+  neck.position.set(tc[0], tc[1] + ts[1] * 0.5 + 0.036, tc[2]);
+  neck.userData.isCharacter = true;
+  neck.userData.isForearm = true;
+  addOutlineHull(neck, mats.outline, false);
+  grp.add(neck);
+
   // Dark vertical coat placket on +Z torso front
   const placket = new THREE.Mesh(
-    new THREE.BoxGeometry(0.010, ts[1] * 0.92, 0.008),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(mats.strokeHex || '#302c32') }),
+    new THREE.BoxGeometry(0.010, ts[1] * 0.88, 0.008),
+    bandMat,
   );
-  placket.position.set(tc[0], tc[1], tc[2] + ts[2] * 0.5 + 0.003);
+  placket.position.set(tc[0], tc[1] - 0.005, tc[2] + extrudeDepth * 0.5 + bevel + 0.002);
   placket.userData.isCharacter = true;
   placket.userData.isForearm = true;
   grp.add(placket);
@@ -489,26 +539,34 @@ function buildKatuluCharacter(charSpec, mats) {
   addOutlineHull(head, mats.outline, false);
   grp.add(head);
 
-  // Resting non-acting opposite arm so character silhouette looks balanced
-  const otherSh = charSpec.other_shoulder_world || [tc[0] + ts[0] * 0.52, tc[1] + ts[1] * 0.34, tc[2]];
-  const otherShCap = new THREE.Mesh(new THREE.SphereGeometry(0.038, 18, 14), coatMat);
-  otherShCap.position.set(otherSh[0], otherSh[1] + 0.005, otherSh[2]);
+  // Articulated 2-segment resting opposite arm kept strictly above table_y (-0.06):
+  // shoulder (+0.16, 0.20, -0.16) -> elbow (+0.205, 0.045, -0.145) -> cuff/hand (+0.15, -0.016, -0.055)
+  const otherSh = charSpec.other_shoulder_world || [tc[0] + ts[0] * 0.54, tc[1] + ts[1] * 0.34, tc[2] + 0.01];
+  const otherElbow = [otherSh[0] + 0.045, 0.048, otherSh[2] + 0.015];
+  const otherCuff = [otherSh[0] - 0.005, -0.008, otherSh[2] + 0.095];
+  const otherWrist = [otherSh[0] - 0.012, -0.018, otherSh[2] + 0.115];
+
+  const otherShCap = new THREE.Mesh(new THREE.SphereGeometry(0.040, 18, 14), coatMat);
+  otherShCap.position.set(otherSh[0], otherSh[1], otherSh[2]);
   otherShCap.userData.isCharacter = true;
   otherShCap.userData.isForearm = true;
   addOutlineHull(otherShCap, mats.outline, false);
   grp.add(otherShCap);
 
-  const otherArm = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.030, 0.34, 18), coatMat);
-  otherArm.position.set(otherSh[0] + 0.022, otherSh[1] - 0.16, otherSh[2] + 0.02);
-  otherArm.rotation.z = 0.10;
-  otherArm.rotation.x = -0.10;
-  otherArm.userData.isCharacter = true;
-  otherArm.userData.isForearm = true;
-  addOutlineHull(otherArm, mats.outline, false);
-  grp.add(otherArm);
+  const otherElCap = new THREE.Mesh(new THREE.SphereGeometry(0.034, 18, 14), coatMat);
+  otherElCap.position.set(otherElbow[0], otherElbow[1], otherElbow[2]);
+  otherElCap.userData.isCharacter = true;
+  otherElCap.userData.isForearm = true;
+  addOutlineHull(otherElCap, mats.outline, false);
+  grp.add(otherElCap);
 
-  const otherHand = new THREE.Mesh(new THREE.SphereGeometry(0.029, 16, 14), mats.fill.clone());
-  otherHand.position.set(otherSh[0] + 0.042, otherSh[1] - 0.33, otherSh[2] + 0.038);
+  _addStaticSegment(grp, otherSh, otherElbow, 0.040, 0.034, coatMat, mats.outline);
+  _addStaticSegment(grp, otherElbow, otherCuff, 0.034, 0.028, coatMat, mats.outline);
+  _addStaticSegment(grp, otherCuff, otherWrist, 0.029, 0.029, bandMat, null);
+
+  const otherHand = new THREE.Mesh(new THREE.SphereGeometry(0.023, 16, 14), skinMat);
+  otherHand.scale.set(0.85, 0.95, 1.35);
+  otherHand.position.set(otherWrist[0] - 0.004, otherWrist[1] - 0.004, otherWrist[2] + 0.022);
   otherHand.userData.isCharacter = true;
   otherHand.userData.isForearm = true;
   addOutlineHull(otherHand, mats.outline, false);

@@ -176,6 +176,10 @@ def export_grip_first_clip_json(
     pm = bundle["prop_manifest"]
     table_y = float(pm["local_y_min_m"])
 
+    look_x = 0.04 if side == "right" else -0.04
+    side_az = -90 if side == "right" else 90
+    q34_az = 40 if side == "right" else -40
+
     doc = {
         "schema": JOB_SCHEMA,
         "renderer": "skinned_glb",
@@ -188,16 +192,16 @@ def export_grip_first_clip_json(
         "scene_schema": SCENE_SCHEMA,
         "camera": {
             "kind": "ortho",
-            "ortho_half_w": 0.185,
-            "ortho_half_h": 0.185,
+            "ortho_half_w": 0.25,
+            "ortho_half_h": 0.25,
             "near": 0.01,
             "far": 4.0,
-            "fixed_look_at": [0.02, 0.035, 0.0],
+            "fixed_look_at": [look_x, 0.045, 0.0],
         },
         "views": {
-            "front": {"azimuth_deg": 0, "elevation_deg": 10, "distance_m": 0.48},
-            "side": {"azimuth_deg": 90, "elevation_deg": 10, "distance_m": 0.48},
-            "q34": {"azimuth_deg": 40, "elevation_deg": 12, "distance_m": 0.48},
+            "front": {"azimuth_deg": 0, "elevation_deg": 10, "distance_m": 0.52},
+            "side": {"azimuth_deg": side_az, "elevation_deg": 10, "distance_m": 0.52},
+            "q34": {"azimuth_deg": q34_az, "elevation_deg": 12, "distance_m": 0.52},
         },
         "materials": {
             "profile": "katulu_flat_toon",
