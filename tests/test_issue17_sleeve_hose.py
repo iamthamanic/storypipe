@@ -58,3 +58,31 @@ def test_compose_apply_pose_wires_cel_sleeve_hose_opt_in():
     assert hose.get("data-cel") == "sleeve_hose"
     assert hose.get("fill") == "#556e76"
     assert hose.get("d", "").rstrip().endswith("Z")
+
+
+def test_puppet_compose_opt_in_cel_sleeve_hose(project):
+    """Pilot fixture rig: opt-in hose in composed SVG (katulu_hd production path unchanged)."""
+    import json
+
+    from storypipe.compose import camera, compose_svg
+    from test_v03 import _ctx, _shot, _state, add_puppet
+
+    root = project
+    add_puppet(root)
+    m = json.loads((root / "library" / "manifest.json").read_text())
+    m["rigs"]["puppet"]["skeleton"]["limbs"]["left_arm"]["cel_sleeve_hose"] = True
+    m["rigs"]["puppet"].setdefault("cel", {})["sleeve_hose_defaults"] = {
+        "fill": "#556e76",
+        "stroke": "#302c32",
+        "stroke_width": 2.5,
+    }
+    (root / "library" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    from storypipe.library import Library
+
+    Library(root / "library").write_index()
+    p, lib = _ctx(root)
+    shot = _shot()
+    st = _state(pose={"from": "neutral", "to": "point_up", "w": 1.0})
+    svg = compose_svg(shot, st, camera(shot, p, lib), p, lib, None).decode()
+    assert 'data-cel="sleeve_hose"' in svg
+    assert 'id="cel_sleeve_hose"' in svg
