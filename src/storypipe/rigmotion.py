@@ -348,7 +348,16 @@ def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | 
             else:
                 sc *= 1 + 0.012 * k * steps
             if not e.get("done"):
-                walk_phase = t // phase  # index into all cycle variants (apply_pose wraps it)
+                if wc.get("phase_mode") == "distance":
+                    from .cel.walk_phase import walk_phase_from_distance
+
+                    n_var = max(1, int(wc.get("cycle_variants", 2)))
+                    dist = abs(f * float(wc["stride_px"]) * k * steps) if f else 0.0
+                    walk_phase = walk_phase_from_distance(
+                        dist, stride_px=float(wc["stride_px"]), variants=n_var
+                    )
+                else:
+                    walk_phase = t // phase  # index into all cycle variants (apply_pose wraps it)
         elif v == "walk" and e.get("done"):  # (0.4) finished walk: stay at the arrival point, standing
             if f:
                 dx += f * 90 * k
