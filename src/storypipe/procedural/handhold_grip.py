@@ -398,6 +398,52 @@ def blend_bones(pose: dict, *, t_hold: float) -> list[dict]:
     return out
 
 
+# Finger chains open first on release (ring/pinky lead) before wrist withdraws.
+_RELEASE_OPEN_ORDER: tuple[tuple[str, float], ...] = (
+    ("ring-finger", 0.0),
+    ("pinky-finger", 0.05),
+    ("index-finger", 0.10),
+    ("middle-finger", 0.14),
+    ("thumb", 0.55),
+)
+
+
+def blend_bones_staggered_release(pose: dict, *, open_progress: float) -> list[dict]:
+    """Blend hold→rest with per-digit lead times. ``open_progress`` in [0,1]."""
+    u = max(0.0, min(1.0, float(open_progress)))
+    out: list[dict] = []
+    for b in pose.get("bones") or []:
+        name = str(b["name"])
+        delay = 0.0
+        for prefix, d in _RELEASE_OPEN_ORDER:
+            if name.startswith(prefix):
+                delay = d
+                break
+        span = max(1e-9, 1.0 - delay)
+        t = max(0.0, min(1.0, (u - delay) / span))
+        t_hold = 1.0 - t
+        rest = tuple(b.get("restQuaternion") or b["quaternion"])
+        hold = tuple(b["quaternion"])
+        q = _quat_slerp(rest, hold, t_hold)
+        entry: dict = {
+            "name": b["name"],
+            "quaternion": list(q),
+            "restQuaternion": list(rest),
+        }
+        if "position" in b and b["position"] is not None:
+            hold_pos = [float(x) for x in b["position"]]
+            if "restPosition" in b and b["restPosition"] is not None:
+                rp = [float(x) for x in b["restPosition"]]
+                entry["position"] = [rp[i] + (hold_pos[i] - rp[i]) * t_hold for i in range(3)]
+                entry["restPosition"] = rp
+                entry["position_blend"] = 1.0
+            else:
+                entry["position"] = hold_pos
+                entry["position_blend"] = t_hold
+        out.append(entry)
+    return out
+
+
 def sample_skinned_clip(
     grip: ValidatedGrip,
     *,
@@ -476,19 +522,32 @@ def sample_skinned_clip(
     # (static approach was PH-REV-2316 / issue #8 RED).
     hand_approach_start = hand_at_contact[:]
     hand_approach_end = hand_at_contact[:]
+    # Upright table fixture: prop base at world Y=0 after grip-first align.
+    table_y = 0.0
+    from .spatial_geometry import approach_table_clearance_lift_m
+
+    clearance_lift = approach_table_clearance_lift_m(
+        table_y=table_y,
+        wrist_world_y=float(hand_at_contact[13]),
+        pose=pose,
+        margin_mm=8.0,
+    )
+
     if approach_away_radial:
         rx, rz = float(hand_at_contact[12]), float(hand_at_contact[14])
         rn = math.hypot(rx, rz) or 1.0
         ux, uz = rx / rn, rz / rn
         hand_approach_start[12] = hand_at_contact[12] + 0.085 * ux
-        hand_approach_start[13] = hand_at_contact[13] + 0.015
+        hand_approach_start[13] = hand_at_contact[13] + 0.015 + clearance_lift
         hand_approach_start[14] = hand_at_contact[14] + 0.085 * uz
         hand_approach_end[12] = hand_at_contact[12] + 0.030 * ux
-        hand_approach_end[13] = hand_at_contact[13] + 0.006
+        hand_approach_end[13] = hand_at_contact[13] + 0.006 + clearance_lift * 0.55
         hand_approach_end[14] = hand_at_contact[14] + 0.030 * uz
     else:
         hand_approach_start[14] = hand_at_contact[14] + 0.10  # tz further
         hand_approach_end[14] = hand_at_contact[14] + 0.04
+        hand_approach_start[13] = hand_at_contact[13] + clearance_lift
+        hand_approach_end[13] = hand_at_contact[13] + clearance_lift * 0.55
 
     frames: list[dict] = []
     for i in range(n_frames):
@@ -502,10 +561,12 @@ def sample_skinned_clip(
             prop_world = prop_rest
             linked = False
         elif phase == "close":
+            from .spatial_geometry import wrist_hold_couple_u
+
             t_hold = local
-            hand_world = _mat_lerp_rigid(hand_approach_end, hand_at_contact, local)
-            # Keep prop at rest until linked at end of close
-            if local >= 0.95:
+            wrist_u = wrist_hold_couple_u(t_hold)
+            hand_world = _mat_lerp_rigid(hand_approach_end, hand_at_contact, wrist_u)
+            if local >= 0.98:
                 linked = True
                 prop_world = _mat_mul(hand_world, t_oih)
             else:
@@ -536,7 +597,10 @@ def sample_skinned_clip(
             hand_world = _mat_lerp_rigid(hand_from, hand_at_place, local)
             prop_world = _mat_mul(hand_world, t_oih)
         else:  # release
-            t_hold = 1.0 - local
+            from .spatial_geometry import release_finger_open_u
+
+            open_u = release_finger_open_u(local)
+            wrist_u = max(0.0, (local - 0.55) / 0.45) if local > 0.55 else 0.0
             hand_release = hand_at_place[:]
             if approach_away_radial:
                 px = float(hand_at_place[12] - prop_place[12])
@@ -547,9 +611,22 @@ def sample_skinned_clip(
                 hand_release[14] = hand_at_place[14] + 0.075 * (pz / pn)
             else:
                 hand_release[14] = hand_at_place[14] + 0.05
-            hand_world = _mat_lerp_rigid(hand_at_place, hand_release, local)
+            hand_world = _mat_lerp_rigid(hand_at_place, hand_release, wrist_u)
             prop_world = prop_place
             linked = False
+            bones = blend_bones_staggered_release(pose, open_progress=open_u)
+            frames.append({
+                "i": i,
+                "phase": phase,
+                "t": t,
+                "t_sec": i / float(fps),
+                "linked": linked,
+                "bones": bones,
+                "hand_world": hand_world,
+                "prop_world": prop_world,
+                "handBone": grip.hand_bone,
+            })
+            continue
 
         bones = blend_bones(pose, t_hold=t_hold)
         frames.append({

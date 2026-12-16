@@ -1,0 +1,100 @@
+"""Analytical spatial guards for skinned-hand acceptance (torso, table, continuity).
+
+Used by spatial job builders and G06 regression tests. No prop-specific hardcodes.
+"""
+from __future__ import annotations
+
+import math
+from typing import Iterable
+
+# Katulu torso AABB in shared scene metres (matches spatial_scene occlusion tag).
+TORSO_X_MIN = -0.14
+TORSO_X_MAX = 0.14
+TORSO_Y_MIN = -0.10
+TORSO_Y_MAX = 0.26
+TORSO_Z_BACK = -0.22
+
+# Conservative default open-hand drop below wrist origin (rest pose), metres.
+_DEFAULT_OPEN_HAND_DROP_M = 0.052
+
+
+def open_hand_drop_below_wrist_m(pose: dict | None) -> float:
+    """Estimate how far the open hand extends below the wrist in hand-local Y (negative)."""
+    if not pose:
+        return _DEFAULT_OPEN_HAND_DROP_M
+    mins: list[float] = []
+    for b in pose.get("bones") or []:
+        name = str(b.get("name") or "")
+        if "tip" in name or "distal" in name or "metacarpal" in name:
+            pos = b.get("restPosition") or b.get("position")
+            if pos and len(pos) >= 2:
+                mins.append(float(pos[1]))
+    if not mins:
+        return _DEFAULT_OPEN_HAND_DROP_M
+    return max(_DEFAULT_OPEN_HAND_DROP_M, -min(mins))
+
+
+def approach_table_clearance_lift_m(
+    *,
+    table_y: float,
+    wrist_world_y: float,
+    pose: dict | None,
+    margin_mm: float = 8.0,
+) -> float:
+    """World-Y lift so open-hand bottom stays ``margin_mm`` above ``table_y``."""
+    drop = open_hand_drop_below_wrist_m(pose)
+    margin_m = margin_mm / 1000.0
+    bottom_y = wrist_world_y - drop
+    need = (table_y + margin_m) - bottom_y
+    return max(0.0, float(need))
+
+
+def point_in_torso_aabb(x: float, y: float, z: float) -> bool:
+    return (
+        TORSO_X_MIN <= x <= TORSO_X_MAX
+        and TORSO_Y_MIN <= y <= TORSO_Y_MAX
+        and z < TORSO_Z_BACK
+    )
+
+
+def segment_may_intersect_torso(
+    p0: Iterable[float],
+    p1: Iterable[float],
+    *,
+    samples: int = 8,
+) -> bool:
+    """Coarse test: sample upper-arm + forearm segment against torso AABB."""
+    a = tuple(float(v) for v in p0)
+    b = tuple(float(v) for v in p1)
+    for k in range(samples + 1):
+        t = k / max(1, samples)
+        x = a[0] + (b[0] - a[0]) * t
+        y = a[1] + (b[1] - a[1]) * t
+        z = a[2] + (b[2] - a[2]) * t
+        if point_in_torso_aabb(x, y, z):
+            return True
+    return False
+
+
+def elbow_pixel_jump(f_prev: dict, f_curr: dict) -> float:
+    ep = f_prev.get("projected", {}).get("elbow")
+    ec = f_curr.get("projected", {}).get("elbow")
+    if not ep or not ec:
+        return 0.0
+    return math.hypot(float(ec[0]) - float(ep[0]), float(ec[1]) - float(ep[1]))
+
+
+def wrist_hold_couple_u(t_hold: float, *, finger_lead: float = 0.28) -> float:
+    """Map finger-close progress to wrist-inward progress (wrist lags open hand)."""
+    t = max(0.0, min(1.0, float(t_hold)))
+    if t <= finger_lead:
+        return 0.0
+    return (t - finger_lead) / max(1e-9, 1.0 - finger_lead)
+
+
+def release_finger_open_u(t_release: float, *, wrist_delay: float = 0.38) -> float:
+    """``t_release`` in [0,1] over release phase; fingers open before wrist retract."""
+    t = max(0.0, min(1.0, float(t_release)))
+    if t >= wrist_delay:
+        return 1.0
+    return t / max(1e-9, wrist_delay)

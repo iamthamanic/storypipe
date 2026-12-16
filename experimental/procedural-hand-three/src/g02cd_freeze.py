@@ -363,6 +363,9 @@ def _fit_full_hand_and_gentle_close(
         min_y = float(Vw[:, 1].min())
         if min_y < table_y + 0.001:
             lv += ((table_y + 0.001 - min_y) * 6000.0) ** 2
+        palm_out = float(s_all[palm_mask].max())
+        if palm_out > 0.0025:
+            lv += (palm_out * 12000.0) ** 2
         return lv
 
     best_res = minimize(loss, np.zeros(5), method="Nelder-Mead", options={"maxiter": 3000})
