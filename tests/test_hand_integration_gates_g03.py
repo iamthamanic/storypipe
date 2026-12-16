@@ -26,6 +26,20 @@ def test_outline_code_present():
     assert "SkinnedMesh(o.geometry, mats.outline" in app or "isOutline" in app
 
 
+def test_g03_calibration_manifest_public():
+    from storypipe.procedural.three_export import (
+        KATULU_G03_MATERIALS,
+        katulu_g03_calibration_manifest,
+        validate_katulu_g03_materials,
+    )
+
+    man = katulu_g03_calibration_manifest()
+    assert man["schema"].startswith("storypipe.katulu_g03")
+    assert man["materials"] == KATULU_G03_MATERIALS
+    assert validate_katulu_g03_materials(man["materials"]) == []
+    assert validate_katulu_g03_materials({"fill": "#ff00ff"}) != []
+
+
 @pytest.mark.skipif(_PRIVATE_G03_MISSING, reason="requires private PHR-03 reference image and g02cd_work bundle")
 def test_negative_wrong_fill_detected(monkeypatch, tmp_path):
     # Mutate export materials via monkeypatch of temporary job check

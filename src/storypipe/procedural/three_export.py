@@ -20,6 +20,51 @@ from .object import KATULU_MEDICINE_BOTTLE
 from .scene import AXIS, POC_CLOSEUP_CAMERA, SCENE_SCHEMA, S2_CAMERA_DOC, scene_manifest
 
 JOB_SCHEMA = "storypipe.procedural.hand_three/0.2"
+G03_CALIBRATION_SCHEMA = "storypipe.katulu_g03_calibration/1"
+
+# Canonical Katulu hand + series bottle tokens (issue #7); shared by export jobs and gate G03.
+KATULU_G03_MATERIALS: dict[str, object] = {
+    "profile": "katulu_flat_toon",
+    "fill": "#aab494",
+    "stroke": "#302c32",
+    "stroke_width_px": 2.5,
+    "bottle_body": "#c98e4d",
+    "bottle_cap": "#ede5d7",
+    "bottle_label": "#f3eddf",
+    "bottle_cross": "#ab4545",
+    "sleeve": "#556e76",
+    "forearm": True,
+}
+KATULU_G03_RENDERER_TOKENS = (
+    "outlineAdded",
+    "isOutline",
+    "makeKatuluBottleTexture",
+    "attachKatuluForearm",
+)
+
+
+def katulu_g03_calibration_manifest() -> dict:
+    """Machine-readable G03 calibration for series projects (no private bundle required)."""
+    return {
+        "schema": G03_CALIBRATION_SCHEMA,
+        "materials": dict(KATULU_G03_MATERIALS),
+        "prop_id": "medicine_bottle_calibrated",
+        "renderer_tokens": list(KATULU_G03_RENDERER_TOKENS),
+    }
+
+
+def validate_katulu_g03_materials(mats: dict) -> list[str]:
+    """Return human-readable mismatch reasons (empty list => palette OK)."""
+    reasons: list[str] = []
+    if mats.get("fill") not in ("#aab494", "#8d9776"):
+        reasons.append(f"fill colour {mats.get('fill')!r} not Katulu")
+    if mats.get("stroke") != "#302c32":
+        reasons.append(f"stroke {mats.get('stroke')!r} != #302c32")
+    if mats.get("bottle_body") != "#c98e4d":
+        reasons.append("bottle_body colour mismatch")
+    if mats.get("sleeve") != "#556e76" or not mats.get("forearm"):
+        reasons.append("Katulu sleeve/forearm styling missing")
+    return reasons
 
 
 def export_clip_json(

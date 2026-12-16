@@ -532,6 +532,17 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         js = (spec.get("limbs") or {}).get(lid, {})
         res = _rewrite_limb(el, float(js.get("shoulder", 0)), float(js.get("elbow", 0)),
                             float(js.get("upper", 1.0)), float(js.get("reach", 1.0))) if js else None
+        hose_cfg = ld.get("cel_sleeve_hose")
+        if hose_cfg is False:
+            hose_cfg = None
+        elif hose_cfg is True:
+            hose_cfg = dict((rig.get("cel") or {}).get("sleeve_hose_defaults") or {})
+        elif hose_cfg:
+            hose_cfg = dict(hose_cfg)
+        if hose_cfg is not None:
+            from .cel.sleeve_hose import paint_sleeve_hose_limb
+
+            paint_sleeve_hose_limb(el, hose_cfg)
         wrap(el, upper)
         hid = ld.get("hand")
         hel = by_id.get(pid(hid)) if hid else None

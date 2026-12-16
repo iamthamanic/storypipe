@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 import math
+import re
+import xml.etree.ElementTree as ET
+
+from ..svgsafe import tag
+
+_LIMB_RE = re.compile(r"^\s*M\s*(-?[\d.]+)[ ,]+(-?[\d.]+)((?:\s*L\s*-?[\d.]+[ ,]+-?[\d.]+)+)\s*$")
+_PT_RE = re.compile(r"L\s*(-?[\d.]+)[ ,]+(-?[\d.]+)")
 
 
 def sleeve_hose_polygon(
@@ -52,3 +59,62 @@ def polygon_area(poly: list[tuple[float, float]]) -> float:
         x2, y2 = poly[(i + 1) % len(poly)]
         a += x1 * y2 - x2 * y1
     return abs(a) * 0.5
+
+
+def limb_triplet_from_element(el: ET.Element) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]] | None:
+    """Shoulder, elbow, wrist from the first 3-point polyline path under a limb group."""
+    for p in el.iter(tag("path")):
+        m = _LIMB_RE.match(p.get("d", ""))
+        if not m:
+            continue
+        pts = [(float(m.group(1)), float(m.group(2)))] + [
+            (float(x), float(y)) for x, y in _PT_RE.findall(m.group(3))
+        ]
+        if len(pts) >= 3:
+            return pts[0], pts[1], pts[2]
+    return None
+
+
+def polygon_to_path_d(poly: list[tuple[float, float]]) -> str:
+    if not poly:
+        return ""
+    pts = " L".join(f"{x:.2f} {y:.2f}" for x, y in poly)
+    return f"M{pts} Z"
+
+
+def _strip_paths(el: ET.Element) -> None:
+    for child in list(el):
+        if child.tag == tag("path"):
+            el.remove(child)
+        else:
+            _strip_paths(child)
+
+
+def paint_sleeve_hose_limb(el: ET.Element, cfg: dict) -> bool:
+    """Opt-in compose hook: replace stroke limb art with a filled hose polygon."""
+    tri = limb_triplet_from_element(el)
+    if tri is None:
+        return False
+    p0, p1, p2 = tri
+    w_sh = float(cfg.get("w_sh", 9.0))
+    w_wr = float(cfg.get("w_wr", 7.0))
+    poly = sleeve_hose_polygon(p0, p1, p2, w_sh, w_wr)
+    fill = str(cfg.get("fill", "#556e76"))
+    stroke = str(cfg.get("stroke", "#302c32"))
+    sw = str(cfg.get("stroke_width", 2.5))
+    _strip_paths(el)
+    path = ET.SubElement(
+        el,
+        tag("path"),
+        {
+            "id": "cel_sleeve_hose",
+            "data-cel": "sleeve_hose",
+            "d": polygon_to_path_d(poly),
+            "fill": fill,
+            "stroke": stroke,
+            "stroke-width": sw,
+            "stroke-linejoin": "round",
+            "stroke-linecap": "round",
+        },
+    )
+    return path is not None
