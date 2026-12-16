@@ -82,3 +82,81 @@ def measure_arm_chain(
     if target_xy and w:
         out["hand_target_residual_px"] = round(math.hypot(w[0] - target_xy[0], w[1] - target_xy[1]), 4)
     return out
+
+
+# ABNAHME geometry gates (machine-readable; no hardcoded PASS in callers).
+LENGTH_ERR_FRAC_MAX = 0.005
+IK_SOLVER_RESIDUAL_MAX_PX = 1.0
+HAND_TARGET_RESIDUAL_MAX_PX = 5.0
+WRIST_OFFSET_NEGATIVE_MIN_PX = 15.0
+
+
+def evaluate_geometry_gate(metrics: dict[str, Any]) -> dict[str, Any]:
+    """Return per-check booleans from measured arm chain metrics."""
+    checks: list[dict[str, Any]] = []
+
+    def add(name: str, ok: bool | None, detail: str, value: Any = None):
+        row = {"check": name, "ok": ok, "detail": detail}
+        if value is not None:
+            row["value"] = value
+        checks.append(row)
+
+    if not metrics.get("shoulder") or not metrics.get("elbow") or not metrics.get("wrist"):
+        add("joints_present", False, "missing shoulder/elbow/wrist world positions")
+        return {"ok": False, "checks": checks}
+
+    add("joints_present", True, "shoulder, elbow, wrist solved")
+    for frac in metrics.get("length_err_frac") or []:
+        add(
+            "bone_length_frac",
+            frac <= LENGTH_ERR_FRAC_MAX,
+            f"length_err_frac {frac:.6f} <= {LENGTH_ERR_FRAC_MAX}",
+            frac,
+        )
+
+    ik = metrics.get("ik_solver_residual_px")
+    if ik is not None:
+        add(
+            "ik_solver_residual_px",
+            ik <= IK_SOLVER_RESIDUAL_MAX_PX,
+            f"residual {ik} <= {IK_SOLVER_RESIDUAL_MAX_PX}",
+            ik,
+        )
+
+    ht = metrics.get("hand_target_residual_px")
+    if ht is not None:
+        add(
+            "hand_target_residual_px",
+            ht <= HAND_TARGET_RESIDUAL_MAX_PX,
+            f"hand target residual {ht} <= {HAND_TARGET_RESIDUAL_MAX_PX}",
+            ht,
+        )
+
+    ok = all(c["ok"] for c in checks if c["ok"] is not None)
+    return {"ok": ok, "checks": checks}
+
+
+def evaluate_wrist_offset_negative(
+    metrics_at_misaligned_target: dict[str, Any],
+    *,
+    min_residual_px: float = WRIST_OFFSET_NEGATIVE_MIN_PX,
+) -> dict[str, Any]:
+    """Negative control: asserting wrong target must fail the hand-target gate."""
+    ht = metrics_at_misaligned_target.get("hand_target_residual_px")
+    if ht is None:
+        return {
+            "ok": False,
+            "checks": [{"check": "hand_target_residual_px", "ok": False, "detail": "no residual measured"}],
+        }
+    failed_as_expected = ht > min_residual_px
+    return {
+        "ok": failed_as_expected,
+        "checks": [
+            {
+                "check": "wrist_offset_negative",
+                "ok": failed_as_expected,
+                "detail": f"residual {ht} > {min_residual_px} (misaligned target)",
+                "value": ht,
+            }
+        ],
+    }
