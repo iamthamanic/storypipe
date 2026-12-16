@@ -1,0 +1,1 @@
+"""Cel-studio geometry helpers (issue #16/#17 roadmap)."""
