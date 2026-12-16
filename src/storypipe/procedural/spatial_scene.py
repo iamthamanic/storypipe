@@ -20,6 +20,7 @@ from .handhold_grip import (
     _quat_slerp,
     _sha256,
     blend_bones,
+    blend_bones_staggered_release,
     grip_zone_from_bundle,
     load_grip_first_bundle,
     prop_world_from_reference,
@@ -34,12 +35,33 @@ from .scene import (
     project_world_point,
     scene_manifest,
 )
+from .spatial_geometry import (
+    approach_table_clearance_lift_m,
+    release_finger_open_u,
+    segment_may_intersect_torso,
+    wrist_hold_couple_u,
+)
 from .three_export import JOB_SCHEMA
 
 
 def _smoothstep(u: float) -> float:
     u = max(0.0, min(1.0, float(u)))
     return u * u * (3.0 - 2.0 * u)
+
+
+def _clamp_wrist_step(
+    prev: tuple[float, float, float] | None,
+    wp: tuple[float, float, float],
+    *,
+    max_step_m: float,
+) -> tuple[float, float, float]:
+    if prev is None:
+        return wp
+    d = math.dist(prev, wp)
+    if d <= max_step_m:
+        return wp
+    f = max_step_m / d
+    return tuple(prev[j] + (wp[j] - prev[j]) * f for j in range(3))
 
 
 def _lerp3(a: tuple[float, float, float], b: tuple[float, float, float], t: float) -> tuple[float, float, float]:
@@ -177,9 +199,9 @@ def _solve_frame_record(
     prop_bottom_y = float(p_pos[1]) + float(grip_zone.local_y_min_m)
     clearance_mm = (prop_bottom_y - table_y) * 1000.0
 
-    # Shared torso AABB for analytical occlusion tagging: x in [-0.14, 0.14], y in [-0.10, 0.26], z_back = -0.22
+    # Torso occlusion volume: sternum box plus right-flank sweep (behind-body job).
     hand_behind_torso = (
-        -0.14 <= arm_sol.wrist_world[0] <= 0.14
+        -0.36 <= arm_sol.wrist_world[0] <= 0.14
         and -0.10 <= arm_sol.wrist_world[1] <= 0.26
         and arm_sol.wrist_world[2] < -0.22
     )
@@ -230,6 +252,11 @@ def _solve_frame_record(
         "prop_table_clearance_mm": round(clearance_mm, 3),
         "hold_binding": bind_check,
         "hand_behind_torso": bool(hand_behind_torso),
+        "arm_torso_overlap": segment_may_intersect_torso(
+            arm_sol.shoulder_world,
+            arm_sol.elbow_world,
+        )
+        or segment_may_intersect_torso(arm_sol.elbow_world, arm_sol.wrist_world),
     }
     return rec, arm_sol
 
@@ -299,9 +326,15 @@ def build_ten_stage_spatial_job(
     # Keyframe poses (all explicit reference orientations)
     w_idle_pos = (-0.23, 0.045, -0.02)
     w_idle_quat = w_grasp_quat
+    approach_lift = approach_table_clearance_lift_m(
+        table_y=table_y,
+        wrist_world_y=float(w_grasp_pos[1]),
+        pose=pose,
+        margin_mm=8.0,
+    )
     w_pregrasp_pos = (
         w_grasp_pos[0] + 0.055 * approach_world[0],
-        w_grasp_pos[1] + 0.015,
+        w_grasp_pos[1] + 0.015 + approach_lift,
         w_grasp_pos[2] + 0.055 * approach_world[2],
     )
 
@@ -348,6 +381,8 @@ def build_ten_stage_spatial_job(
 
     frames: list[dict] = []
     prev_arm: ArmIKSolution | None = None
+    prev_wp_target: tuple[float, float, float] | None = None
+    s8_frozen: dict | None = None
     idx = 0
     for phase_name, stage_num, count in stages:
         for k in range(count):
@@ -363,19 +398,17 @@ def build_ten_stage_spatial_job(
                 w_m = _mat_from(w_idle_pos, w_idle_quat)
                 t_hold = 0.0
             elif stage_num == 2:
-                # Approach idle -> pregrasp (0..0.55) -> grasp (0.55..1.0)
-                if u < 0.55:
-                    t1 = _smoothstep(u / 0.55)
-                    wp = _lerp3(w_idle_pos, w_pregrasp_pos, t1)
-                else:
-                    t2 = _smoothstep((u - 0.55) / 0.45)
-                    wp = _lerp3(w_pregrasp_pos, tuple(w_grasp_pos), t2)
+                # Reach pregrasp with open hand; final close+inward wrist is stage 3.
+                t1 = _smoothstep(u)
+                wp = _lerp3(w_idle_pos, w_pregrasp_pos, t1)
                 w_m = _mat_from(wp, w_grasp_quat)
                 t_hold = 0.0
             elif stage_num == 3:
-                w_m = t_wrist_grasp
                 t_hold = s
-                linked = k == count - 1
+                wrist_u = _smoothstep(wrist_hold_couple_u(t_hold))
+                wp = _lerp3(w_pregrasp_pos, tuple(w_grasp_pos), wrist_u)
+                w_m = _mat_from(wp, w_grasp_quat)
+                linked = (k == count - 1) and t_hold >= 0.98
             elif stage_num == 4:
                 linked = True
                 t_hold = 1.0
@@ -441,14 +474,41 @@ def build_ten_stage_spatial_job(
                 w_m = _mat_from(wp, wq)
             else:
                 linked = False
-                t_hold = 1.0 - s
-                if u < 0.4:
-                    wp = _lerp3(tuple(w_grasp_pos), w_pregrasp_pos, _smoothstep(u / 0.4))
+                open_u = release_finger_open_u(u)
+                wrist_u = max(0.0, (u - 0.55) / 0.45) if u > 0.55 else 0.0
+                if wrist_u < 1e-6:
+                    wp = tuple(w_grasp_pos)
+                elif wrist_u < 0.4:
+                    wp = _lerp3(tuple(w_grasp_pos), w_pregrasp_pos, _smoothstep(wrist_u / 0.4))
                 else:
-                    wp = _lerp3(w_pregrasp_pos, w_idle_pos, _smoothstep((u - 0.4) / 0.6))
+                    wp = _lerp3(w_pregrasp_pos, w_idle_pos, _smoothstep((wrist_u - 0.4) / 0.6))
+                wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=0.026)
+                prev_wp_target = wp
                 w_m = _mat_from(wp, w_grasp_quat)
+                bones = blend_bones_staggered_release(pose, open_progress=open_u)
+                rec, prev_arm = _solve_frame_record(
+                    i=idx,
+                    phase=phase_name,
+                    stage_num=stage_num,
+                    fps=fps,
+                    n_frames=n_frames,
+                    arm_spec=arm_spec,
+                    wrist_mat4_target=w_m,
+                    prop_world_mat4=prop_m,
+                    bones=bones,
+                    linked=linked,
+                    grip_zone=grip_zone,
+                    cam=cam,
+                    prev_arm=prev_arm,
+                    camera_cut=cam_cut,
+                )
+                frames.append(rec)
+                idx += 1
+                continue
 
             bones = blend_bones(pose, t_hold=t_hold)
+            pos, _, _ = _mat_decompose_trs(w_m)
+            prev_wp_target = tuple(pos)
             rec, prev_arm = _solve_frame_record(
                 i=idx,
                 phase=phase_name,
@@ -465,6 +525,32 @@ def build_ten_stage_spatial_job(
                 prev_arm=prev_arm,
                 camera_cut=cam_cut,
             )
+            if stage_num == 8:
+                if k == 0:
+                    s8_frozen = {
+                        "arm": rec["arm"],
+                        "hand_world": rec["hand_world"],
+                        "prop_world": rec["prop_world"],
+                        "hold_binding": rec["hold_binding"],
+                        "depth_m": rec["depth_m"],
+                    }
+                elif s8_frozen is not None:
+                    rec["arm"] = s8_frozen["arm"]
+                    rec["hand_world"] = s8_frozen["hand_world"]
+                    rec["prop_world"] = s8_frozen["prop_world"]
+                    rec["hold_binding"] = s8_frozen["hold_binding"]
+                    rec["depth_m"] = s8_frozen["depth_m"]
+                    proj_wrist = project_world_point(rec["arm"]["wrist_world"], cam)
+                    proj_elbow = project_world_point(rec["arm"]["elbow_world"], cam)
+                    proj_shoulder = project_world_point(rec["arm"]["shoulder_world"], cam)
+                    p_pos, _, _ = _mat_decompose_trs(rec["prop_world"])
+                    proj_prop = project_world_point((float(p_pos[0]), float(p_pos[1]), float(p_pos[2])), cam)
+                    rec["projected"] = {
+                        "shoulder": [proj_shoulder["x_px"], proj_shoulder["y_px"]],
+                        "elbow": [proj_elbow["x_px"], proj_elbow["y_px"]],
+                        "wrist": [proj_wrist["x_px"], proj_wrist["y_px"]],
+                        "prop": [proj_prop["x_px"], proj_prop["y_px"]],
+                    }
             frames.append(rec)
             idx += 1
 
@@ -574,50 +660,67 @@ def build_behind_body_occlusion_job(
     _, w_quat_back, _ = _mat_decompose_trs(solve_wrist_from_prop_grip(t_prop_back, grip_zone, side="right"))
 
     n_frames = 36
-    # Waypoints: front chest -> lateral flank -> strictly behind torso (z=-0.31 < back=-0.22) -> return
+    pole_front = (-0.36, -0.02, -0.18)
+    pole_flank = (-0.46, -0.04, -0.24)
+    pole_behind = (-0.42, -0.01, -0.40)
+    wp_front = (-0.01, 0.11, 0.05)
+    wp_flank = (-0.33, 0.08, -0.14)
+    # Lateral flank behind torso — thumb kept off sternum (was -0.02, 0.09, -0.31).
+    wp_behind = (-0.24, 0.10, -0.28)
+
+    def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
+        if i <= 7:
+            return wp_front, pole_front, w_quat_front
+        if i <= 23:
+            t = _smoothstep((i - 7) / 16.0)
+            if t < 0.45:
+                u = t / 0.45
+                wp = _lerp3(wp_front, wp_flank, u)
+                pole = _lerp3(pole_front, pole_flank, u)
+            else:
+                u = (t - 0.45) / 0.55
+                wp = _lerp3(wp_flank, wp_behind, u)
+                pole = _lerp3(pole_flank, pole_behind, u)
+            wq = _quat_slerp(w_quat_front, w_quat_back, t)
+            return wp, pole, wq
+        t = _smoothstep((i - 23) / 12.0)
+        if t < 0.45:
+            u = t / 0.45
+            wp = _lerp3(wp_behind, wp_flank, u)
+            pole = _lerp3(pole_behind, pole_flank, u)
+        else:
+            u = (t - 0.45) / 0.55
+            wp = _lerp3(wp_flank, wp_front, u)
+            pole = _lerp3(pole_flank, pole_front, u)
+        wq = _quat_slerp(w_quat_back, w_quat_front, t)
+        return wp, pole, wq
+
+    arm_base = ArmSpec(
+        side="right",
+        shoulder_world=(-0.16, 0.20, -0.16),
+        upper_length_m=0.26,
+        forearm_length_m=0.25,
+        pole_hint_world=pole_front,
+        neutral_arm_dir=(0.0, -1.0, 0.0),
+        limits=ArmJointLimits(),
+    )
     frames: list[dict] = []
     prev_arm: ArmIKSolution | None = None
     open_bones = blend_bones(pose, t_hold=0.15)
+    prev_wp_target: tuple[float, float, float] | None = None
     for i in range(n_frames):
-        if i <= 7:
-            wp = (-0.01, 0.11, 0.05)
-            pole = (-0.36, -0.02, -0.18)
-            wq = w_quat_front
-        elif i <= 14:
-            t = _smoothstep((i - 7) / 7.0)
-            wq = _quat_slerp(w_quat_front, w_quat_back, t)
-            if t < 0.5:
-                u = t / 0.5
-                wp = _lerp3((-0.01, 0.11, 0.05), (-0.33, 0.08, -0.14), u)
-                pole = _lerp3((-0.36, -0.02, -0.18), (-0.46, -0.04, -0.24), u)
-            else:
-                u = (t - 0.5) / 0.5
-                wp = _lerp3((-0.33, 0.08, -0.14), (-0.02, 0.09, -0.31), u)
-                pole = _lerp3((-0.46, -0.04, -0.24), (-0.38, -0.02, -0.38), u)
-        elif i <= 23:
-            wp = (-0.02, 0.09, -0.31)
-            pole = (-0.38, -0.02, -0.38)
-            wq = w_quat_back
-        else:
-            t = _smoothstep((i - 23) / 12.0)
-            wq = _quat_slerp(w_quat_back, w_quat_front, t)
-            if t < 0.5:
-                u = t / 0.5
-                wp = _lerp3((-0.02, 0.09, -0.31), (-0.33, 0.08, -0.14), u)
-                pole = _lerp3((-0.38, -0.02, -0.38), (-0.46, -0.04, -0.24), u)
-            else:
-                u = (t - 0.5) / 0.5
-                wp = _lerp3((-0.33, 0.08, -0.14), (-0.01, 0.11, 0.05), u)
-                pole = _lerp3((-0.46, -0.04, -0.24), (-0.36, -0.02, -0.18), u)
-
+        wp, pole, wq = _path_state(i)
+        max_step = 0.040 if i <= 23 else 0.022
+        wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)
+        prev_wp_target = wp
         arm_spec = ArmSpec(
-            side="right",
-            shoulder_world=(-0.16, 0.20, -0.16),
-            upper_length_m=0.26,
-            forearm_length_m=0.25,
+            side=arm_base.side,
+            shoulder_world=arm_base.shoulder_world,
+            upper_length_m=arm_base.upper_length_m,
+            forearm_length_m=arm_base.forearm_length_m,
             pole_hint_world=pole,
-            neutral_arm_dir=(0.0, -1.0, 0.0),
-            limits=ArmJointLimits(),
+            neutral_arm_dir=arm_base.neutral_arm_dir,
+            limits=arm_base.limits,
         )
         phase = "front_visible" if (i <= 7 or i >= 29) else ("behind_torso_occluded" if 15 <= i <= 23 else "flank_sweep")
         rec, prev_arm = _solve_frame_record(

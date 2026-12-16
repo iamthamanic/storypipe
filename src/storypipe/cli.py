@@ -62,15 +62,35 @@ def cmd_version(args):
 
 
 def cmd_doctor(args):
+    import os
+    import sys
+
+    if sys.platform == "darwin" and not os.environ.get("DYLD_FALLBACK_LIBRARY_PATH"):
+        brew_lib = Path("/opt/homebrew/lib")
+        if (brew_lib / "libcairo.2.dylib").is_file():
+            os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = str(brew_lib)
     checks = {}
     for tool in ("ffmpeg", "ffprobe"):
         checks[tool] = bool(shutil.which(tool))
+    cairo_hint = None
     for mod in ("cairosvg", "PIL", "numpy", "soundfile"):
         try:
-            __import__(mod)
+            if mod == "cairosvg":
+                import cairosvg
+
+                cairosvg.svg2png(bytestring=b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+            else:
+                __import__(mod)
             checks[mod] = True
-        except Exception:
+        except Exception as exc:
             checks[mod] = False
+            if mod == "cairosvg" and sys.platform == "darwin":
+                cairo_hint = (
+                    "cairosvg needs Homebrew cairo: brew install cairo; "
+                    "export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib (see docs/TEST_ENVIRONMENT.md)"
+                )
+                if "cairo" in str(exc).lower():
+                    cairo_hint += f" ({exc.__class__.__name__})"
     opt = {}
     for pkg in ("kokoro-onnx", "faster-whisper"):
         try:
@@ -86,7 +106,10 @@ def cmd_doctor(args):
     except StoryPipeError as e:
         proj = {"error": e.message}
     status = "ok" if all(checks.values()) else "fail"
-    return emit(args, {"status": status, "engine": engine_identity(), "required": checks, "optional": opt, "project": proj})
+    out = {"status": status, "engine": engine_identity(), "required": checks, "optional": opt, "project": proj}
+    if cairo_hint:
+        out["hints"] = {"cairosvg": cairo_hint}
+    return emit(args, out)
 
 
 def cmd_assets(args):

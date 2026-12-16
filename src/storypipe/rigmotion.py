@@ -348,7 +348,16 @@ def motion(events: list[dict], facing: int, talk: float = 0.0, talk_cfg: dict | 
             else:
                 sc *= 1 + 0.012 * k * steps
             if not e.get("done"):
-                walk_phase = t // phase  # index into all cycle variants (apply_pose wraps it)
+                if wc.get("phase_mode") == "distance":
+                    from .cel.walk_phase import walk_phase_from_distance
+
+                    n_var = max(1, int(wc.get("cycle_variants", 2)))
+                    dist = abs(f * float(wc["stride_px"]) * k * steps) if f else 0.0
+                    walk_phase = walk_phase_from_distance(
+                        dist, stride_px=float(wc["stride_px"]), variants=n_var
+                    )
+                else:
+                    walk_phase = t // phase  # index into all cycle variants (apply_pose wraps it)
         elif v == "walk" and e.get("done"):  # (0.4) finished walk: stay at the arrival point, standing
             if f:
                 dx += f * 90 * k
@@ -532,6 +541,17 @@ def apply_pose(g: ET.Element, prefix: str, rig: dict, angle: str, spec: dict, mo
         js = (spec.get("limbs") or {}).get(lid, {})
         res = _rewrite_limb(el, float(js.get("shoulder", 0)), float(js.get("elbow", 0)),
                             float(js.get("upper", 1.0)), float(js.get("reach", 1.0))) if js else None
+        hose_cfg = ld.get("cel_sleeve_hose")
+        if hose_cfg is False:
+            hose_cfg = None
+        elif hose_cfg is True:
+            hose_cfg = dict((rig.get("cel") or {}).get("sleeve_hose_defaults") or {})
+        elif hose_cfg:
+            hose_cfg = dict(hose_cfg)
+        if hose_cfg is not None:
+            from .cel.sleeve_hose import paint_sleeve_hose_limb
+
+            paint_sleeve_hose_limb(el, hose_cfg)
         wrap(el, upper)
         hid = ld.get("hand")
         hel = by_id.get(pid(hid)) if hid else None

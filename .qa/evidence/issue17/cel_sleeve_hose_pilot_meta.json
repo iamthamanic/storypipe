@@ -1,0 +1,8 @@
+{
+  "schema": "storypipe.cel_sleeve_hose_pilot/1",
+  "rig": "puppet",
+  "production_katulu_hd": "default_off",
+  "compose_evidence": ".qa/evidence/issue17/cel_sleeve_hose_puppet_compose.svg",
+  "frame_png": ".qa/evidence/issue17/cel_sleeve_hose_puppet_frame.png",
+  "opt_in": "skeleton.limbs.left_arm.cel_sleeve_hose"
+}

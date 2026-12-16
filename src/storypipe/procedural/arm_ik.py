@@ -181,6 +181,12 @@ def solve_arm_ik_3d(
 
     # Pole-plane bend direction orthogonal to shoulder->wrist vector
     pole_vec = pole_hint - shoulder
+    if prev_solution is not None:
+        prev_elbow = np.asarray(prev_solution.elbow_world, dtype=float) - shoulder
+        prev_bend = prev_elbow - float(np.dot(prev_elbow, dir_sw)) * dir_sw
+        pn = float(np.linalg.norm(prev_bend))
+        if pn > 1e-5:
+            pole_vec = 0.15 * pole_vec + 0.85 * prev_bend
     bend_proj = pole_vec - float(np.dot(pole_vec, dir_sw)) * dir_sw
     if float(np.linalg.norm(bend_proj)) < 1e-6:
         if prev_solution is not None:

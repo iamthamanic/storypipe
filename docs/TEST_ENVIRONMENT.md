@@ -9,7 +9,7 @@ Three test tiers. Do **not** claim a lower tier as full E2E with real speech mod
 | StoryPipe source + `uv` + pytest | Available (`feat/animation-quality-foundation` worktree) |
 | Generic fixture series (`tests/conftest.py`) | Available |
 | FFmpeg / ffprobe | Available (Homebrew) |
-| Cairo (for cairosvg) | Available (Homebrew `cairo`; use `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` if needed) |
+| Cairo (for cairosvg) | `brew install cairo` then `export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib` (or wrap CLI with `scripts/sp_macos_env.sh`). `storypipe doctor` probes a 1×1 SVG render on macOS. |
 | Qwen3-TTS / Kokoro models | **Not installed** (not required for Tier 1) |
 | faster-whisper weights | **Not installed** (tests stub aligner via `no_ml`) |
 | Rhubarb binary | Not on the default PATH; the perf-audit `tools/` copy was used for Tier 2 |

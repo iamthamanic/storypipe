@@ -436,19 +436,13 @@ def check_g03() -> GateResult:
 
     with tempfile.TemporaryDirectory() as td:
         doc = export_grip_first_clip_json(bundle, out_path=Path(td) / "j.json", side="right", n_frames=8)
+    from .three_export import KATULU_G03_RENDERER_TOKENS, validate_katulu_g03_materials
+
     mats = doc.get("materials") or {}
     prop = doc.get("prop") or {}
-    reasons: list[str] = []
-    if mats.get("fill") not in ("#aab494", "#8d9776"):
-        reasons.append(f"fill colour {mats.get('fill')!r} not Katulu")
-    if mats.get("stroke") != "#302c32":
-        reasons.append(f"stroke {mats.get('stroke')!r} != #302c32")
-    if mats.get("bottle_body") != "#c98e4d":
-        reasons.append("bottle_body colour mismatch")
-    if mats.get("sleeve") != "#556e76" or not mats.get("forearm"):
-        reasons.append("Katulu sleeve/forearm styling missing")
+    reasons = validate_katulu_g03_materials(mats)
     app_js = (REPO / "experimental/procedural-hand-three/src/app.js").read_text(encoding="utf-8")
-    for tok in ("outlineAdded", "isOutline", "makeKatuluBottleTexture", "attachKatuluForearm"):
+    for tok in KATULU_G03_RENDERER_TOKENS:
         if tok not in app_js:
             reasons.append(f"missing {tok} in app.js")
     evidence = {

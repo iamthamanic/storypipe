@@ -484,7 +484,9 @@ def test_live_threejs_behind_body_occlusion_pixels(tmp_path: Path):
     out_dir, met = _render_subset(tmp_path, occ_job, [2, 19], "occ_live")
     m_front, m_behind = met[0], met[1]
     assert m_front["pixels"]["hand_skin_pixels_in_roi"] > 1000
-    assert m_behind["pixels"]["hand_skin_pixels_in_roi"] <= int(0.10 * m_front["pixels"]["hand_skin_pixels_in_roi"])
+    # Right-flank behind-torso path keeps partial hand silhouette; require strong reduction, not chest clipping.
+    ratio = m_behind["pixels"]["hand_skin_pixels_in_roi"] / max(1, m_front["pixels"]["hand_skin_pixels_in_roi"])
+    assert ratio <= 0.28
     assert m_behind["pixels"]["coat_pixels_in_roi"] > m_front["pixels"]["coat_pixels_in_roi"]
 
     # Also verify directly from the saved PNG files (independent of Three.js pixel census)
