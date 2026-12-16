@@ -52,7 +52,7 @@ def test_ik_hand_target_within_5px(rig11c):
         target_xy=tuple(target),
     )
     assert m.get("ik_solver_residual_px", 99) <= 1.0, m
-    assert m["hand_target_residual_px"] <= 7.0, m
+    assert m["hand_target_residual_px"] <= 5.0, m
 
 
 def test_negative_offset_wrist_fails_then_restore(rig11c):
@@ -78,7 +78,7 @@ def test_negative_offset_wrist_fails_then_restore(rig11c):
         target_xy=tuple(target),
     )
     assert m_ok.get("ik_solver_residual_px", 99) <= 1.0
-    assert m_ok["hand_target_residual_px"] <= 7.0
+    assert m_ok["hand_target_residual_px"] <= 5.0
 
 
 def test_joint_pivot_consistency_1px(rig11c):

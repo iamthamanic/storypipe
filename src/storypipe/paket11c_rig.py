@@ -12,16 +12,33 @@ MASTER_C_SHA256 = "0b21fe534f1246e088930753d52861997676e19fbf8e95a497189fdea56ca
 CHAIN = ("upper_arm_l", "fore_arm_l", "hand_l")
 
 
+def _segment_rest_deg_from_pivots(joints: dict, angle: str, j0: str, j1: str) -> float:
+    """Rest draw direction of j0→j1 vs +y (matches ``ik.solve_two_bone`` / ``rigmotion.R``)."""
+
+    def pv(name: str) -> tuple[float, float]:
+        p = joints[name]["pivot"]
+        if isinstance(p, dict):
+            p = p.get(angle) or p.get("front")
+        return float(p[0]), float(p[1])
+
+    a, b = pv(j0), pv(j1)
+    return math.degrees(math.atan2(-(b[0] - a[0]), b[1] - a[1]))
+
+
 def left_arm_ik_chain(joints: dict, angle: str = "front") -> dict[str, Any]:
     l1, l2 = segment_lengths_from_pivots(joints, angle, CHAIN)
     sh = joints["upper_arm_l"]["pivot"]
     if isinstance(sh, dict):
         sh = sh.get(angle) or sh.get("front")
+    rest1 = _segment_rest_deg_from_pivots(joints, angle, CHAIN[0], CHAIN[1])
+    rest2_abs = _segment_rest_deg_from_pivots(joints, angle, CHAIN[1], CHAIN[2])
     return {
         "type": "joints",
         "joints": ["upper_arm_l", "fore_arm_l"],
         "lengths": [l1, l2],
         "root_pivot": {"front": list(sh)},
+        "rest1_deg": rest1,
+        "rest2_deg": rest2_abs - rest1,
         "pole_default": 1,
         "limits": {"parent": [-135, 110], "child": [-130, 160]},
     }
