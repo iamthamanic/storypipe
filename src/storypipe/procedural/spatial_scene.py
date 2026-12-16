@@ -749,12 +749,22 @@ def build_behind_body_occlusion_job(
         )
         frames.append(rec)
 
+    scene = _katulu_scene_spec(table_y)
+    # Extra coat shell on Katulu's right flank — depth-occludes the mesh-safe sweep at f19 (PH-REV #10).
+    scene["character"] = {
+        **scene["character"],
+        "behind_body_right_flank_occluder": {
+            "center": [-0.27, 0.10, -0.08],
+            "size_m": [0.14, 0.27, 0.15],
+        },
+    }
+
     pm = bundle["prop_manifest"]
     return {
         "schema": JOB_SCHEMA,
         "renderer": "skinned_glb",
         "fps": fps,
-        "scene": _katulu_scene_spec(table_y),
+        "scene": scene,
         "axis": AXIS,
         "scene_schema": SCENE_SCHEMA,
         "camera": _cam_dict(cam),

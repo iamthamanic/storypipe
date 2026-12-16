@@ -498,6 +498,21 @@ function buildKatuluCharacter(charSpec, mats) {
   addOutlineHull(torso, mats.outline, false);
   grp.add(torso);
 
+  const flankSpec = charSpec.behind_body_right_flank_occluder;
+  if (flankSpec) {
+    const fc = flankSpec.center || [-0.27, 0.10, -0.10];
+    const fs = flankSpec.size_m || [0.16, 0.28, 0.16];
+    const flankPad = new THREE.Mesh(
+      new THREE.BoxGeometry(fs[0], fs[1], fs[2]),
+      coatMat,
+    );
+    flankPad.position.set(fc[0], fc[1], fc[2]);
+    flankPad.userData.isCharacter = true;
+    flankPad.userData.isForearm = true;
+    addOutlineHull(flankPad, mats.outline, false);
+    grp.add(flankPad);
+  }
+
   // Coat collar & visible Katulu skin neck column
   const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.084, 0.038, 24), collarMat);
   collar.position.set(tc[0], tc[1] + ts[1] * 0.5 + 0.004, tc[2] + 0.002);
