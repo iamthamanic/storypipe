@@ -55,27 +55,41 @@ def katulu_modular_11c_from_rig2(rig2: dict) -> dict:
     return r
 
 
-def animation_target_frame(frame: int, total: int, *, variant: int = 1) -> list[float]:
-    """Timeline for KATULU_MODULAR_ARM_PROOF_001 / _002 (24fps, no face motion)."""
-    t = frame / max(1, total - 1)
+def _smoothstep(u: float) -> float:
+    u = max(0.0, min(1.0, u))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def _lerp(a: float, b: float, u: float) -> float:
+    return a + (b - a) * u
+
+
+# ABNAHME proof 001/002 frame bands @ 24 fps (144 frames): rest / to-chest / hold / return / rest.
+REST_IK = [170.0, 270.0]
+CHEST_IK_V1 = [158.0, 238.0]
+CHEST_IK_V2 = [162.0, 228.0]
+
+
+def animation_target_frame(frame: int, total: int = 144, *, variant: int = 1) -> list[float]:
+    """IK hand target timeline for modular arm proofs (frame-indexed; no motion in rest bands)."""
+    _ = total  # fixed 144-frame contract; total kept for callers
     if variant == 1:
-        if t < 0.15:
-            u = t / 0.15
-            return [170.0 + 20.0 * u, 270.0 - 55.0 * u]
-        if t < 0.55:
-            u = (t - 0.15) / 0.4
-            return [190.0 + 15.0 * math.sin(u * math.pi), 215.0 - 25.0 * u]
-        if t < 0.85:
-            u = (t - 0.55) / 0.3
-            return [205.0 - 40.0 * u, 190.0 + 35.0 * u]
-        u = (t - 0.85) / 0.15
-        return [165.0 + 5.0 * u, 225.0 + 20.0 * (1.0 - u)]
-    # Proof 002: different path / timing (shorter emphasis on high reach)
-    if t < 0.25:
-        u = t / 0.25
-        return [175.0, 260.0 - 70.0 * u]
-    if t < 0.6:
-        u = (t - 0.25) / 0.35
-        return [175.0 + 35.0 * u, 190.0 - 30.0 * u]
-    u = (t - 0.6) / 0.4
-    return [210.0 - 45.0 * u, 160.0 + 50.0 * u]
+        if frame <= 23 or frame >= 120:
+            return list(REST_IK)
+        if frame <= 59:
+            u = _smoothstep((frame - 24) / 35.0)
+            return [_lerp(REST_IK[0], CHEST_IK_V1[0], u), _lerp(REST_IK[1], CHEST_IK_V1[1], u)]
+        if frame <= 83:
+            return list(CHEST_IK_V1)
+        u = _smoothstep((frame - 84) / 35.0)
+        return [_lerp(CHEST_IK_V1[0], REST_IK[0], u), _lerp(CHEST_IK_V1[1], REST_IK[1], u)]
+    # Proof 002: different chest target and shifted transition windows.
+    if frame <= 19 or frame >= 124:
+        return list(REST_IK)
+    if frame <= 55:
+        u = _smoothstep((frame - 20) / 35.0)
+        return [_lerp(REST_IK[0], CHEST_IK_V2[0], u), _lerp(REST_IK[1], CHEST_IK_V2[1], u)]
+    if frame <= 87:
+        return list(CHEST_IK_V2)
+    u = _smoothstep((frame - 88) / 35.0)
+    return [_lerp(CHEST_IK_V2[0], REST_IK[0], u), _lerp(CHEST_IK_V2[1], REST_IK[1], u)]
