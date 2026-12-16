@@ -7,19 +7,64 @@ from typing import Any
 from . import rigmotion as rm
 
 
+def _pivot_xy(joints: dict, name: str, angle: str) -> tuple[float, float]:
+    jd = joints[name]
+    p = jd.get("pivot")
+    if isinstance(p, dict):
+        p = p.get(angle) or p.get("front")
+    return float(p[0]), float(p[1])
+
+
 def segment_lengths_from_pivots(joints: dict, angle: str, chain: tuple[str, str, str]) -> tuple[float, float]:
     """True bone lengths from skeleton pivot positions (shoulder–elbow–wrist joints)."""
     j0, j1, j2 = chain
-
-    def pv(name):
-        jd = joints[name]
-        p = jd.get("pivot")
-        if isinstance(p, dict):
-            p = p.get(angle) or p.get("front")
-        return float(p[0]), float(p[1])
-
-    a, b, c = pv(j0), pv(j1), pv(j2)
+    a, b, c = _pivot_xy(joints, j0, angle), _pivot_xy(joints, j1, angle), _pivot_xy(joints, j2, angle)
     return math.hypot(b[0] - a[0], b[1] - a[1]), math.hypot(c[0] - b[0], c[1] - b[1])
+
+
+def rest_segment_angles(joints: dict, angle: str, chain: tuple[str, str, str]) -> tuple[float, float]:
+    """Drawn rest directions in rigmotion R(+y) convention: parent absolute, child relative."""
+    j0, j1, j2 = chain
+    p0, p1, p2 = _pivot_xy(joints, j0, angle), _pivot_xy(joints, j1, angle), _pivot_xy(joints, j2, angle)
+
+    def dir_deg(a: tuple[float, float], b: tuple[float, float]) -> float:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        return math.degrees(math.atan2(-dx, dy))
+
+    rest1 = dir_deg(p0, p1)
+    rest2 = dir_deg(p1, p2) - rest1
+    return rest1, rest2
+
+
+def audit_ik_poles(
+    root_xy: tuple[float, float],
+    lengths: tuple[float, float],
+    target: tuple[float, float],
+    *,
+    rest1_deg: float = 0.0,
+    rest2_deg: float = 0.0,
+    limits: dict | None = None,
+) -> dict[str, float]:
+    """Solver residual for pole ±1 (SP_V3 phase 4.2: document both bend sides)."""
+    from .ik import solve_two_bone
+
+    lim = limits or {}
+    out = {}
+    for pole in (1, -1):
+        sol = solve_two_bone(
+            root_xy,
+            lengths[0],
+            lengths[1],
+            target,
+            pole=pole,
+            limit1=lim.get("parent"),
+            limit2=lim.get("child"),
+            rest1_deg=rest1_deg,
+            rest2_deg=rest2_deg,
+        )
+        out[f"pole_{pole}_residual_px"] = round(sol["residual"], 6)
+        out[f"pole_{pole}_clamped"] = float(bool(sol["clamped"]))
+    return out
 
 
 def solve_spec_pose(rig: dict, angle: str, spec: dict) -> tuple[dict, dict]:
@@ -81,6 +126,17 @@ def measure_arm_chain(
         ]
     if target_xy and w:
         out["hand_target_residual_px"] = round(math.hypot(w[0] - target_xy[0], w[1] - target_xy[1]), 4)
+    ik_end = None
+    for rep in solved.get("ik_report") or []:
+        end = rep.get("end")
+        if end:
+            ik_end = (float(end[0]), float(end[1]))
+            break
+    if ik_end and w:
+        out["ik_to_joint_wrist_px"] = round(math.hypot(w[0] - ik_end[0], w[1] - ik_end[1]), 4)
+    out["joint_length_continuity_ok"] = bool(
+        s and e and w and all(f <= 0.005 for f in out.get("length_err_frac") or [])
+    )
     return out
 
 
