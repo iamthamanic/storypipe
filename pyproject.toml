@@ -43,7 +43,7 @@ Homepage = "https://github.com/iamthamanic/storypipe"
 Issues = "https://github.com/iamthamanic/storypipe/issues"
 
 [dependency-groups]
-dev = ["pytest>=8", "twine>=5"]
+dev = ["pytest>=8", "twine>=5", "vtk>=9.3"]
 
 [tool.hatch.build]
 artifacts = ["src/storypipe/_build_info.py"]

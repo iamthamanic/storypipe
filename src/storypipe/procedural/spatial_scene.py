@@ -38,6 +38,7 @@ from .scene import (
 from .spatial_geometry import (
     approach_table_clearance_lift_m,
     release_finger_open_u,
+    release_wrist_table_lift_m,
     segment_may_intersect_torso,
     wrist_hold_couple_u,
 )
@@ -201,7 +202,7 @@ def _solve_frame_record(
 
     # Torso occlusion volume: sternum box plus right-flank sweep (behind-body job).
     hand_behind_torso = (
-        -0.36 <= arm_sol.wrist_world[0] <= 0.14
+        -0.44 <= arm_sol.wrist_world[0] <= 0.14
         and -0.10 <= arm_sol.wrist_world[1] <= 0.26
         and arm_sol.wrist_world[2] < -0.22
     )
@@ -482,7 +483,14 @@ def build_ten_stage_spatial_job(
                     wp = _lerp3(tuple(w_grasp_pos), w_pregrasp_pos, _smoothstep(wrist_u / 0.4))
                 else:
                     wp = _lerp3(w_pregrasp_pos, w_idle_pos, _smoothstep((wrist_u - 0.4) / 0.6))
-                wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=0.026)
+                lift = release_wrist_table_lift_m(
+                    table_y=table_y,
+                    wrist_world_y=float(wp[1]),
+                    pose=pose,
+                    open_progress=open_u,
+                )
+                wp = (wp[0], wp[1] + lift, wp[2])
+                wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=0.034)
                 prev_wp_target = wp
                 w_m = _mat_from(wp, w_grasp_quat)
                 bones = blend_bones_staggered_release(pose, open_progress=open_u)
@@ -654,7 +662,7 @@ def build_behind_body_occlusion_job(
         (0.0, 0.10, -0.31),
         up_dir=(0.0, 1.0, 0.0),
         facing_dir=(math.sin(math.radians(190.0)), 0.0, math.cos(math.radians(190.0))),
-        roll_deg=75.0,
+        roll_deg=42.0,
         roll_axis_world=(1.0, 0.0, 0.0),
     )
     _, w_quat_back, _ = _mat_decompose_trs(solve_wrist_from_prop_grip(t_prop_back, grip_zone, side="right"))
@@ -664,9 +672,9 @@ def build_behind_body_occlusion_job(
     pole_flank = (-0.46, -0.04, -0.24)
     pole_behind = (-0.42, -0.01, -0.40)
     wp_front = (-0.01, 0.11, 0.05)
-    wp_flank = (-0.33, 0.08, -0.14)
-    # Lateral flank behind torso — thumb kept off sternum (was -0.02, 0.09, -0.31).
-    wp_behind = (-0.24, 0.10, -0.28)
+    # Lateral path: zero torso mesh penetration (PH-REV mesh QC); render occlusion checked at f19.
+    wp_flank = (-0.33, 0.10, -0.15)
+    wp_behind = (-0.39, 0.152, -0.23)
 
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
         if i <= 7:
@@ -681,7 +689,7 @@ def build_behind_body_occlusion_job(
                 u = (t - 0.45) / 0.55
                 wp = _lerp3(wp_flank, wp_behind, u)
                 pole = _lerp3(pole_flank, pole_behind, u)
-            wq = _quat_slerp(w_quat_front, w_quat_back, t)
+            wq = w_quat_front
             return wp, pole, wq
         t = _smoothstep((i - 23) / 12.0)
         if t < 0.45:
@@ -692,7 +700,7 @@ def build_behind_body_occlusion_job(
             u = (t - 0.45) / 0.55
             wp = _lerp3(wp_flank, wp_front, u)
             pole = _lerp3(pole_flank, pole_front, u)
-        wq = _quat_slerp(w_quat_back, w_quat_front, t)
+        wq = w_quat_front
         return wp, pole, wq
 
     arm_base = ArmSpec(
@@ -710,7 +718,7 @@ def build_behind_body_occlusion_job(
     prev_wp_target: tuple[float, float, float] | None = None
     for i in range(n_frames):
         wp, pole, wq = _path_state(i)
-        max_step = 0.040 if i <= 23 else 0.022
+        max_step = 0.040 if i <= 23 else 0.052
         wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)
         prev_wp_target = wp
         arm_spec = ArmSpec(

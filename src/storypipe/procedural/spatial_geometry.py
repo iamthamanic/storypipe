@@ -98,3 +98,21 @@ def release_finger_open_u(t_release: float, *, wrist_delay: float = 0.38) -> flo
     if t >= wrist_delay:
         return 1.0
     return t / max(1e-9, wrist_delay)
+
+
+def release_wrist_table_lift_m(
+    *,
+    table_y: float,
+    wrist_world_y: float,
+    pose: dict | None,
+    open_progress: float,
+    margin_mm: float = 0.1,
+) -> float:
+    """Lift wrist while digits open so deformed mesh stays above the table."""
+    drop = open_hand_drop_below_wrist_m(pose)
+    u = max(0.0, min(1.0, float(open_progress)))
+    effective_drop = drop * (1.0 - 0.15 * u)
+    margin_m = margin_mm / 1000.0
+    bottom_y = wrist_world_y - effective_drop
+    need = (table_y + margin_m) - bottom_y
+    return max(0.0, float(need))
