@@ -478,10 +478,10 @@ function buildKatuluCharacter(charSpec, mats) {
   torsoShape.quadraticCurveTo(hw * 1.06, -hh * 0.15, hw, hh * 0.72);
   torsoShape.quadraticCurveTo(hw * 0.92, hh * 1.02, hw * 0.44, hh);
   torsoShape.lineTo(-hw * 0.40, hh);
-  torsoShape.quadraticCurveTo(-hw * 0.98, hh * 1.04, -hw * 1.10, hh * 0.55);
-  torsoShape.quadraticCurveTo(-hw * 1.20, hh * 0.10, -hw * 1.06, -hh * 0.45);
+  torsoShape.quadraticCurveTo(-hw * 0.98, hh * 1.04, -hw * 1.145, hh * 0.55);
+  torsoShape.quadraticCurveTo(-hw * 1.24, hh * 0.10, -hw * 1.10, -hh * 0.45);
   torsoShape.quadraticCurveTo(-hw * 1.12, -hh * 0.15, -waistW, -hh);
-  const extrudeDepth = Math.max(0.048, ts[2] * 1.02);
+  const extrudeDepth = Math.max(0.052, ts[2] * 1.08);
   const bevel = 0.014;
   const torsoGeo = new THREE.ExtrudeGeometry(torsoShape, {
     depth: extrudeDepth,

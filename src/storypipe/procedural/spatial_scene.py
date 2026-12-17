@@ -74,6 +74,27 @@ def _lerp3(a: tuple[float, float, float], b: tuple[float, float, float], t: floa
     )
 
 
+def _eval_waypoint_chain(
+    waypoints: list[tuple[float, float, float]],
+    breakpoints: list[float],
+    u: float,
+) -> tuple[float, float, float]:
+    """Piecewise wrist path through mesh-validated waypoints (``u`` in [0, 1])."""
+    u = max(0.0, min(1.0, float(u)))
+    if len(waypoints) != len(breakpoints):
+        raise ValueError("waypoints and breakpoints length mismatch")
+    if u <= breakpoints[0]:
+        return waypoints[0]
+    for seg in range(len(waypoints) - 1):
+        b0, b1 = breakpoints[seg], breakpoints[seg + 1]
+        if u <= b1 or seg == len(waypoints) - 2:
+            span = b1 - b0
+            local = (u - b0) / span if span > 1e-9 else 1.0
+            local = max(0.0, min(1.0, local))
+            return _lerp3(waypoints[seg], waypoints[seg + 1], local)
+    return waypoints[-1]
+
+
 def default_spatial_scene_cameras(*, kind: str = "perspective", width: int = 960, height: int = 720) -> dict[str, CameraSpec]:
     """Shared scene camera presets (primary front/perspective + Stage 8 camera cuts)."""
     if kind not in ("perspective", "orthographic", "ortho"):
@@ -680,40 +701,35 @@ def build_behind_body_occlusion_job(
 
     n_frames = 36
     pole_front = (-0.36, -0.02, -0.18)
-    pole_flank = (-0.46, -0.04, -0.24)
+    pole_flank = (-0.420, -0.006, -0.270)
     pole_behind = (-0.42, -0.01, -0.40)
     wp_front = (-0.01, 0.11, 0.05)
-      # Tuck under coat at f19; lateral ``wp_lat_behind`` holds avoid VTK torso lerp on transition frames.
     wp_flank = (-0.35, 0.102, -0.17)
     wp_lat_behind = (-0.39, 0.161, -0.278)
-    wp_behind = (-0.178, 0.151, -0.328)
+    wp_deep_behind = (-0.405, 0.155, -0.355)
+    wp_behind = (-0.148, 0.149, -0.329)
+    pole_lat = (-0.50, -0.01, -0.30)
+    pole_deep = (-0.52, 0.0, -0.38)
+    path_u_in = [0.0, 0.32, 0.50, 0.56, 1.0]
+    path_u_out = [0.0, 0.30, 0.56, 0.74, 1.0]
+    wps_in = [wp_front, wp_flank, wp_lat_behind, wp_deep_behind, wp_behind]
+    wps_out = [wp_behind, wp_deep_behind, wp_lat_behind, wp_flank, wp_front]
+    poles_in = [pole_front, pole_flank, pole_lat, pole_deep, pole_behind]
+    poles_out = [pole_behind, pole_deep, pole_lat, pole_flank, pole_front]
 
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
         if i <= 7:
             return wp_front, pole_front, w_quat_front
         if i <= 23:
-            t = _smoothstep((i - 7) / 16.0)
-            if t < 0.32:
-                u = t / 0.32
-                wp = _lerp3(wp_front, wp_flank, u)
-                pole = _lerp3(pole_front, pole_flank, u)
-            else:
-                u = (t - 0.32) / 0.68
-                wp = _lerp3(wp_flank, wp_behind, u)
-                pole = _lerp3(pole_flank, pole_behind, u)
-            wq = _quat_slerp(w_quat_front, w_quat_back, _smoothstep(u))
+            u = _smoothstep((i - 7) / 16.0)
+            wp = _eval_waypoint_chain(wps_in, path_u_in, u)
+            pole = _eval_waypoint_chain(poles_in, path_u_in, u)
+            wq = _quat_slerp(w_quat_front, w_quat_back, u)
             return wp, pole, wq
-        t = _smoothstep((i - 23) / 12.0)
-        if t < 0.45:
-            u = t / 0.45
-            wp = _lerp3(wp_behind, wp_flank, u)
-            pole = _lerp3(pole_behind, pole_flank, u)
-            wq = _quat_slerp(w_quat_back, w_quat_front, _smoothstep(u))
-        else:
-            u = (t - 0.45) / 0.55
-            wp = _lerp3(wp_flank, wp_front, u)
-            pole = _lerp3(pole_flank, pole_front, u)
-            wq = w_quat_front
+        u = _smoothstep((i - 23) / 12.0)
+        wp = _eval_waypoint_chain(wps_out, path_u_out, u)
+        pole = _eval_waypoint_chain(poles_out, path_u_out, u)
+        wq = _quat_slerp(w_quat_back, w_quat_front, u) if u < 0.72 else w_quat_front
         return wp, pole, wq
 
     arm_base = ArmSpec(
@@ -733,12 +749,16 @@ def build_behind_body_occlusion_job(
     for i in range(n_frames):
         wp, pole, wq = _path_state(i)
         if prev_pole is not None:
-            pole = _lerp3(prev_pole, pole, 0.38)
+            pole = _lerp3(prev_pole, pole, 0.322)
         prev_pole = pole
         if i <= 7:
             max_step = 0.040
-        elif i <= 23:
+        elif i <= 16:
             max_step = 0.042 + 0.014 * ((i - 7) / 16.0)
+        elif i <= 22:
+            max_step = 0.055 + 0.0146 * _smoothstep((i - 16) / 6.0)
+        elif i <= 23:
+            max_step = 0.060
         else:
             max_step = 0.064
         wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)

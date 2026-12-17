@@ -1,31 +1,25 @@
 # G06 behind-body — honest occlusion vs VTK torso mesh
 
-**Status:** partially resolved on `fix/g06-honest-motion` (NOT `ready_for_review`).
+**Status:** VTK + pixel gates **PASS** on `fix/g06-honest-motion`; elbow tuck transition **~0.7 px** over cap at f18→f19. **NOT `ready_for_review`.**
 
-## What changed
+## Motion fix (Agent B)
 
-- **Removed** test-only `behind_body_right_flank_occluder` (RED gate `test_red_no_test_only_flank_occluder_geometry`).
-- **Tuck waypoint** `wp_behind ≈ (-0.178, 0.151, -0.328)` places the right wrist under the sculpted coat silhouette from the front camera (not at lateral x≈−0.41 beside the torso).
-- **Sculpted coat** in `app.js`: slightly wider character-right flank + deeper extrude (real torso mesh, not a job hook).
+- Replaced flank→tuck **linear lerp** with a **5-waypoint chain** (`front → flank → lat_behind → deep_behind → tuck`) via `_eval_waypoint_chain` in `spatial_scene.py`.
+- Tuck timing: `path_u_in` breakpoints `[0, 0.32, 0.50, 0.56, 1.0]` plus ramped wrist `max_step` on f17–f22 so f19 reaches medial `wp_behind` without chord through `.qa/fixtures/g06/torso_vertices.json`.
+- **No** `behind_body_right_flank_occluder`; coat silhouette only (`app.js` right-flank curve + extrude depth).
 
 ## Gates
 
 | Gate | Result |
 |------|--------|
-| `test_live_threejs_behind_body_occlusion_pixels` @ f19 | **PASS** (hand skin ROI ≤10% of f02) |
-| `test_red_behind_body_full_timeline_real_torso_mesh_no_penetration` | **FAIL** on tuck **transition** frames only |
-| `test_g06_behind_body_elbow_continuity` | **FAIL** by ~2 px (57 vs 55 cap at f13→f14) |
+| `test_g06_gates_red.py` (all mandatory) | **PASS** |
+| `test_red_behind_body_full_timeline_real_torso_mesh_no_penetration` | **PASS** (0 torso verts all frames) |
+| `test_live_threejs_behind_body_occlusion_pixels` @ f19 | **PASS** (≤10% hand-skin ROI vs f02) |
+| `test_g06_behind_body_elbow_continuity` | **OPEN** — **55.7 px** f18→f19 (cap 55); f13→f14 now under cap |
 
-## VTK conflict (not faked)
+## Remaining
 
-Linear wrist lerp from mesh-safe lateral `wp_flank` to tucked `wp_behind` cuts through the VTK torso volume. A straight segment cannot stay outside `.qa/fixtures/g06/torso_vertices.json` on every frame **and** reach the tucked pose required for f19 pixels.
+- Shave **<1 px** elbow jump at tuck accel (f18→f19) without losing f19 pixels or VTK clearance.
+- Human visual sign-off on contact sheet + MP4; Agent C grip; full G00–G05 + nine videos.
 
-Typical failing frames (tuck in / return): **f017–f018**, **f026–f027**. **f019** can satisfy both pixel occlusion and near-zero torso penetration when the achieved wrist settles on `wp_behind`.
-
-**Honest next steps (require design, not threshold tweaks):**
-
-1. Non-linear path (arc/spline) outside the torso mesh, or phased hold at `wp_lat_behind` with mesh-validated tuck timing.
-2. Regenerate torso fixture if coat sculpt changes materially.
-3. Human visual sign-off on f19 contact sheet + MP4.
-
-Do **not** reintroduce `behind_body_right_flank_occluder` or loosen the 10% ROI gate to claim PASS.
+Do **not** reintroduce test-only occluders or loosen the 10% ROI gate.
