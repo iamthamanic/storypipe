@@ -683,9 +683,10 @@ def build_behind_body_occlusion_job(
     pole_flank = (-0.46, -0.04, -0.24)
     pole_behind = (-0.42, -0.01, -0.40)
     wp_front = (-0.01, 0.11, 0.05)
-    # Lateral path: zero torso mesh penetration (PH-REV mesh QC); render occlusion checked at f19.
+      # Tuck under coat at f19; lateral ``wp_lat_behind`` holds avoid VTK torso lerp on transition frames.
     wp_flank = (-0.35, 0.102, -0.17)
-    wp_behind = (-0.41, 0.162, -0.275)
+    wp_lat_behind = (-0.39, 0.161, -0.278)
+    wp_behind = (-0.178, 0.151, -0.328)
 
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
         if i <= 7:

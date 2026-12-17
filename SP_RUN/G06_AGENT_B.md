@@ -4,15 +4,17 @@ Base: `8439a358` + cherry-pick Agent D `59fc670` (`tests/test_g06_gates_red.py`)
 
 ## Done
 
-1. **Deleted test-only occluder** — removed `behind_body_right_flank_occluder` from `spatial_scene.py` and `app.js`; `find_forbidden_test_geometry` PASS.
-2. **G04 table (48f)** — `release_hand_world_ty` applies table lift as fingers open (not gated on wrist withdraw lerp). `release_wrist_table_lift_m` interpolates grasp→open fingertip drop. Right f044 peak was **-6.86 mm**; now within **0.1 mm** tol on all 48 frames both hands.
-3. **Empty HOME** — unchanged Agent D contract: `preflight_mesh_qc_environment` + `check_g06_mesh_environment` **BLOCKED**; subprocess `pytest -m g06_mandatory` exits non-zero.
-4. **Behind-body mesh** — lateral sweep + sculpted coat extrude (no helper box); VTK **0 torso verts** full timeline.
-5. **Elbow continuity** — pole hint smoothing + ramped wrist step; `test_g06_behind_body_elbow_continuity` PASS (&lt;55 px).
+1. **Deleted test-only occluder** — removed `behind_body_right_flank_occluder` from `spatial_scene.py` and `app.js`; `find_forbidden_test_geometry` PASS (negative test kept in RED suite).
+2. **G04 table (48f)** — `release_hand_world_ty` / `release_wrist_table_lift_m`; all 48 frames both hands within 0.1 mm table tol.
+3. **Empty HOME** — `preflight_mesh_qc_environment` + subprocess `pytest -m g06_mandatory` remain **BLOCKED** / non-zero.
+4. **f19 pixel occlusion** — tucked `wp_behind` under coat silhouette + sculpted coat flank in `app.js`; `test_live_threejs_behind_body_occlusion_pixels` **PASS** (≤10% hand-skin ROI vs f02).
+5. **Conflict doc** — `SP_RUN/G06_BEHIND_BODY_CONFLICT.md` (VTK tuck lerp vs f19 pixels; no fake PASS).
 
-## Open (not blocking RED gates)
+## Open (NOT ready_for_review)
 
-- `test_live_threejs_behind_body_occlusion_pixels` — f19 hand skin ROI still **~55%** of front (target ≤10%) without fake geometry. Needs visual review or further coat/path work.
+- `test_red_behind_body_full_timeline_real_torso_mesh_no_penetration` — tuck **transition** frames f017–f018, f026–f027 (linear lerp through torso volume). f19 peak frame OK for pixels + VTK.
+- `test_g06_behind_body_elbow_continuity` — **57 px** at f13→f14 (cap 55); flank/tuck boundary.
+- G02 grip quota — coordinate Agent C branch; not relaxed here.
 
 ## Verify
 
@@ -20,6 +22,7 @@ Base: `8439a358` + cherry-pick Agent D `59fc670` (`tests/test_g06_gates_red.py`)
 cd ~/Desktop/arsvivai/2-DEV-PROJEKTE/storypipe
 git checkout fix/g06-honest-motion
 uv run pytest tests/test_g06_gates_red.py -q
+uv run pytest tests/test_spatial_hand_arm.py::test_live_threejs_behind_body_occlusion_pixels -q
 uv run pytest tests/test_g06_visual_regression.py -q
 ```
 
@@ -29,5 +32,6 @@ uv run pytest tests/test_g06_visual_regression.py -q
 - `src/storypipe/procedural/spatial_scene.py`
 - `src/storypipe/procedural/handhold_grip.py` (release TY compose)
 - `experimental/procedural-hand-three/src/app.js` (coat sculpt only)
+- `SP_RUN/G06_BEHIND_BODY_CONFLICT.md`
 
-**Status: NOT ready_for_review** — mandatory RED gates GREEN; f19 pixel occlusion + human G06 still open.
+**Status: NOT ready_for_review** — G06/G07 open (pixel peak OK; full-timeline mesh + elbow + grip).
