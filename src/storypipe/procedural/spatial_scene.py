@@ -17,6 +17,7 @@ from .handhold_grip import (
     _DEFAULT_ASSETS as DEFAULT_ASSETS_DIR,
     GripZoneSpec,
     _mat_decompose_trs,
+    _mat_from_trs,
     _mat_mul,
     _quat_slerp,
     _sha256,
@@ -77,9 +78,23 @@ def _lerp3(a: tuple[float, float, float], b: tuple[float, float, float], t: floa
 
 
 def _behind_body_pole_prev_blend(frame_i: int) -> float:
-    if frame_i == 18:
+    if frame_i in (18, 19):
         return 0.93
+    if frame_i == 17:
+        return 0.85
+    if 18 <= frame_i <= 23:
+        return 0.90
+    if 24 <= frame_i <= 33:
+        return 0.92
     return 0.85
+
+
+def _record_arm_torso_overlap(rec: dict) -> bool:
+    arm = rec["arm"]
+    return bool(
+        segment_may_intersect_torso(arm["shoulder_world"], arm["elbow_world"])
+        or segment_may_intersect_torso(arm["elbow_world"], arm["wrist_world"])
+    )
 
 
 def _solve_behind_body_frame_with_subbeat(
@@ -92,21 +107,79 @@ def _solve_behind_body_frame_with_subbeat(
 ) -> tuple[dict, ArmIKSolution]:
     scheduled = float(arm_spec.pole_prev_blend)
 
-    def _solve(blend: float) -> tuple[dict, ArmIKSolution]:
+    def _solve(blend: float, *, wrist_dx: float = 0.0) -> tuple[dict, ArmIKSolution]:
+        kw = solve_kwargs
+        if wrist_dx != 0.0:
+            w_pos, w_quat, w_scale = _mat_decompose_trs(solve_kwargs["wrist_mat4_target"])
+            w_adj = (float(w_pos[0]) + wrist_dx, float(w_pos[1]), float(w_pos[2]))
+            kw = {
+                **solve_kwargs,
+                "wrist_mat4_target": _mat_from_trs(w_adj, w_quat, w_scale),
+            }
         spec = replace(arm_spec, pole_prev_blend=blend)
-        rec, sol = _solve_frame_record(arm_spec=spec, prev_arm=prev_arm, **solve_kwargs)
+        rec, sol = _solve_frame_record(arm_spec=spec, prev_arm=prev_arm, **kw)
         rec["pole_prev_blend_applied"] = blend
+        if wrist_dx != 0.0:
+            rec["wrist_lateral_nudge_m"] = wrist_dx
         return rec, sol
 
-    rec, sol = _solve(scheduled)
-    if prev_rec is not None and elbow_pixel_jump(prev_rec, rec) >= 55.0:
-        for blend in (0.95, 0.94, 0.92):
-            if blend <= scheduled:
-                continue
-            trial, trial_sol = _solve(blend)
-            if elbow_pixel_jump(prev_rec, trial) < 55.0:
-                return trial, trial_sol
+    def _jump_ok(rec: dict) -> bool:
+        return prev_rec is None or elbow_pixel_jump(prev_rec, rec) < 55.0
 
+    def _pick_with_wrist_nudge(wrist_dx: float = 0.0) -> tuple[dict, ArmIKSolution] | None:
+        continuous: list[tuple[dict, ArmIKSolution]] = []
+        for blend in ordered:
+            rec, sol = _solve(blend, wrist_dx=wrist_dx)
+            if _jump_ok(rec):
+                continuous.append((rec, sol))
+        for rec, sol in reversed(continuous):
+            if not _record_arm_torso_overlap(rec):
+                return rec, sol
+        if continuous:
+            return continuous[-1]
+        return None
+
+    seen: set[float] = set()
+    ordered: list[float] = []
+    for b in (
+        scheduled,
+        0.95,
+        0.94,
+        0.93,
+        0.92,
+        0.90,
+        0.88,
+        0.85,
+        0.82,
+        0.80,
+        0.78,
+        0.76,
+        0.74,
+        0.72,
+        0.70,
+        0.68,
+    ):
+        k = round(b, 4)
+        if k not in seen:
+            seen.add(k)
+            ordered.append(b)
+
+    nudge_steps = (0.0, -0.010, -0.018, -0.026, -0.034, -0.042, -0.050)
+    if frame_i in (18, 19, 20):
+        nudge_steps = (0.0, -0.010, -0.018, -0.026, -0.034, -0.042, -0.050, -0.058, -0.066)
+    for wrist_dx in nudge_steps:
+        picked = _pick_with_wrist_nudge(wrist_dx)
+        if picked is None:
+            continue
+        rec, sol = picked
+        if not _record_arm_torso_overlap(rec):
+            return rec, sol
+
+    picked = _pick_with_wrist_nudge(0.0)
+    if picked is not None:
+        return picked
+
+    rec, sol = _solve(scheduled)
     return rec, sol
 
 
@@ -740,21 +813,23 @@ def build_behind_body_occlusion_job(
     pole_flank = (-0.420, -0.006, -0.270)
     pole_behind = (-0.42, -0.01, -0.40)
     wp_front = (-0.01, 0.11, 0.05)
-    wp_flank = (-0.35, 0.102, -0.17)
+    wp_flank = (-0.38, 0.102, -0.17)
+    wp_tuck_flank = (-0.42, 0.118, -0.215)
     wp_lat_behind = (-0.39, 0.161, -0.278)
     wp_deep_behind = (-0.405, 0.155, -0.355)
     wp_behind = (-0.148, 0.149, -0.329)
     pole_lat = (-0.50, -0.01, -0.30)
-    pole_lat_tuck = (-0.63, 0.03, -0.31)
+    pole_lat_tuck = (-0.72, 0.02, -0.29)
     pole_deep = (-0.52, 0.0, -0.38)
-    path_u_in = [0.0, 0.32, 0.50, 0.56, 1.0]
+    path_u_in = [0.0, 0.30, 0.44, 0.52, 0.58, 1.0]
     # Pole IK schedule decoupled from wrist medial tuck (lateral elbow through f19 beat).
-    path_u_pole_in = [0.0, 0.32, 0.50, 0.58, 0.93, 1.0]
+    path_u_pole_in = [0.0, 0.32, 0.50, 0.54, 0.88, 1.0]
     path_u_out = [0.0, 0.30, 0.56, 0.74, 1.0]
-    wps_in = [wp_front, wp_flank, wp_lat_behind, wp_deep_behind, wp_behind]
+    path_u_pole_out = [0.0, 0.22, 0.42, 0.58, 0.76, 1.0]
+    wps_in = [wp_front, wp_flank, wp_tuck_flank, wp_lat_behind, wp_deep_behind, wp_behind]
     wps_out = [wp_behind, wp_deep_behind, wp_lat_behind, wp_flank, wp_front]
     poles_in = [pole_front, pole_flank, pole_lat, pole_lat_tuck, pole_lat_tuck, pole_behind]
-    poles_out = [pole_behind, pole_deep, pole_lat, pole_flank, pole_front]
+    poles_out = [pole_behind, pole_deep, pole_lat_tuck, pole_lat, pole_flank, pole_front]
 
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
         if i <= 7:
@@ -768,7 +843,7 @@ def build_behind_body_occlusion_job(
             return wp, pole, wq
         u = _smoothstep((i - 23) / 12.0)
         wp = _eval_waypoint_chain(wps_out, path_u_out, u)
-        pole = _eval_waypoint_chain(poles_out, path_u_out, u)
+        pole = _eval_waypoint_chain(poles_out, path_u_pole_out, u)
         wq = _quat_slerp(w_quat_back, w_quat_front, u) if u < 0.72 else w_quat_front
         return wp, pole, wq
 
@@ -803,10 +878,16 @@ def build_behind_body_occlusion_job(
                 max_step *= 0.998
         elif i <= 23:
             max_step = 0.060
+        elif i <= 27:
+            # Flank return: ease wrist so pole/IK can hold elbow continuity ≤55 px.
+            t_ret = (i - 24) / 3.0
+            max_step = 0.044 + 0.012 * _smoothstep(t_ret)
         elif i <= 28:
-            max_step = 0.086
+            max_step = 0.058
+        elif i <= 33:
+            max_step = 0.048
         else:
-            max_step = 0.094
+            max_step = 0.072
         wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)
         prev_wp_target = wp
         arm_spec = ArmSpec(
@@ -834,7 +915,7 @@ def build_behind_body_occlusion_job(
             "cam": cam,
             "camera_cut": "front",
         }
-        if 19 <= i <= 24:
+        if 17 <= i <= 35:
             rec, prev_arm = _solve_behind_body_frame_with_subbeat(
                 frame_i=i,
                 arm_spec=arm_spec,

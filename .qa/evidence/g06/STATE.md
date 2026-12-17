@@ -1,22 +1,24 @@
 # G06 — fix/g06-honest-motion (Agent B motion)
 
-**Status: OPEN** — analytic `arm_torso_overlap` **10 frames** (17–26); first elbow cap miss **f24→f25 58.7 px** (cap 55). **NOT ready_for_review.**
+**Status: OPEN** — `test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap` **PASS** @ latest local; **NOT ready_for_review** (human visual / bundle sign-off pending).
 
 ## Landed (this branch)
 
-- **`ArmSpec.pole_prev_blend`** schedule: **0.93** on f18; default **0.85** elsewhere.
-- **Continuity IK sub-beat** on f19–f24: if `elbow_pixel_jump ≥ 55`, re-solve with blends **0.95 → 0.92** (f19 applies **0.95**, clears f18→f19).
-- Baseline `path_u_pole_in` / wrist path unchanged for f19 pixel ROI.
+- **Flank return** f24–27: slower wrist `max_step` (0.044→0.056 m), decoupled **`path_u_pole_out`** with lateral tuck on return, sub-beat through **f35**.
+- **`_solve_behind_body_frame_with_subbeat`**: pole blend ladder + optional **wrist lateral nudge** (≤66 mm on tuck f18–20) to clear analytic overlap while keeping elbow jumps **<55 px**.
+- **`wp_tuck_flank`** + extended **`path_u_in`** / stronger **`pole_lat_tuck`** for tuck beat.
+- **`pole_prev_blend` schedule**: f17 **0.85**; f18–19 **0.93**; f18–23 **0.90**; f24–33 **0.92**.
 
 ## Gates (measured @ local `g02cd_work`)
 
 | Gate | Result |
 |------|--------|
 | `test_g06_gates_red.py` (all mandatory) | **PASS** |
-| `test_g06_behind_body_full_timeline_no_torso_or_table_penetration` | **PASS** |
+| `test_g06_behind_body_full_timeline_no_torso_or_table_penetration` | **PASS** (in RED suite) |
 | `test_live_threejs_behind_body_occlusion_pixels` @ f19 | **PASS** |
-| `test_g06_behind_body_elbow_continuity` | **OPEN** — **58.7 px** f24→f25 (first miss); f25+ worsen if sub-beat extended |
-| `arm_torso_overlap` analytic cap | **OPEN** — **10 frames** (i **17–26**) |
+| `test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap` | **PASS** |
+| Max elbow jump (pair) | **~54.9 px** (f19→f20, f31→f32, f32→f33 band) |
+| `arm_torso_overlap` analytic cap | **0 frames** |
 
 ## Verify (Agent B)
 

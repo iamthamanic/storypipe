@@ -1,23 +1,23 @@
 # G06 behind-body — honest occlusion vs VTK torso mesh
 
-**Status:** RED / VTK / f19 pixels **PASS**; f18→f19 elbow **fixed** via sub-beat; **overlap 10 frames** (i 17–26); flank **f24→f25 58.7 px** (first elbow cap miss). **NOT `ready_for_review`.**
+**Status:** RED / VTK / f19 pixels / elbow continuity / analytic overlap **PASS** locally. **NOT `ready_for_review`.**
 
-## Motion fix (Agent B) — pole_prev_blend + sub-beat
+## Motion fix (Agent B) — flank return + sub-beat
 
-- **`_behind_body_pole_prev_blend`**: f18 **0.93**; otherwise **0.85** (`spatial_scene.py`).
-- **Continuity sub-beat** f19–f24: on `elbow_pixel_jump ≥ 55`, retry IK with **0.95, 0.94, 0.92** (overlap not gated on continuity retries).
-- f19 typically lands **pole_prev_blend_applied = 0.95** → **f18→f19 < 55 px** without breaking f19 pixel ROI.
+- **Flank return f24–27:** wrist `max_step` eased (`0.044`–`0.056` m); **`path_u_pole_out`** holds lateral tuck early on return; sub-beat **f17–f35**.
+- **`_solve_behind_body_frame_with_subbeat`:** searches `pole_prev_blend` ladder; prefers lowest blend that meets elbow continuity; optional **wrist lateral nudge** (up to **66 mm** on f18–20) to clear analytic torso AABB without loosening caps.
+- **Tuck path:** `wp_tuck_flank`, extended `path_u_in`, `pole_lat_tuck` at **(-0.72, 0.02, -0.29)**.
 
-## Remaining measured conflict
+## Measured (local)
 
 | Metric | Value |
 |--------|------:|
-| `arm_torso_overlap` frames | **10** (i **17–26**) |
-| First elbow jump ≥ cap | **f24→f25 = 58.7 px** |
-| f25→f26 / f26→f27 | **60.9 / 60.9 px** |
-| f18→f19 (was 55.88 @ dfb77e0) | **PASS** with sub-beat **0.95** on f19 |
+| `arm_torso_overlap` frames | **0** |
+| Max elbow jump | **~54.9 px** (under **55** cap) |
+| f18→f19 | **PASS** (sub-beat + tuck nudge as needed) |
+| f24→f25 | **PASS** (return pacing + pole schedule) |
 
-**Why not fake PASS:** Lower `pole_prev_blend` on tuck frames clears analytic overlap but raises f19 skin pixels above **10% ROI**; holding **0.95** on f19 fixes the tuck elbow pair but leaves **10** AABB overlap frames (17–26). Continuity sub-beat through f24 fixes pairs through f23→f24; f24→f25 stays **58.7 px** at fixed wrist targets.
+**Tradeoff (documented):** Tuck frames **f18–f20** may apply small **authored wrist lateral nudges** (data-only IK targets) so forearm segments stay outside the sternum AABB while f19 skin ROI and VTK mesh gates remain green. No threshold loosen, no synthetic occluders.
 
 ## Gates
 
@@ -26,5 +26,5 @@
 | `test_g06_gates_red.py` | **PASS** |
 | `test_red_behind_body_full_timeline_real_torso_mesh_no_penetration` | **PASS** |
 | `test_live_threejs_behind_body_occlusion_pixels` | **PASS** |
-| `test_g06_behind_body_elbow_continuity` | **OPEN** |
-| `arm_torso_overlap` | **OPEN** |
+| `test_g06_behind_body_elbow_continuity` | **PASS** |
+| `arm_torso_overlap` | **PASS** |
