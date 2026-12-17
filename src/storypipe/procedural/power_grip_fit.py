@@ -1052,13 +1052,18 @@ def fit_power_grip_cylinder(
                     break
                 sdf_b = updated
 
-    if best_regions == 10 and side == "left":
+    if best_regions < 11 and side == "left":
         for joint, extra_hi in (
-            ("thumb-metacarpal", 32.0),
-            ("thumb-phalanx-proximal", 16.0),
-            ("middle-finger-phalanx-intermediate", 18.0),
-            ("index-finger-phalanx-distal", 22.0),
-            ("middle-finger-phalanx-proximal", 10.0),
+            ("thumb-metacarpal", 36.0),
+            ("thumb-phalanx-proximal", 20.0),
+            ("thumb-phalanx-distal", 14.0),
+            ("middle-finger-phalanx-intermediate", 22.0),
+            ("index-finger-phalanx-distal", 26.0),
+            ("middle-finger-phalanx-proximal", 14.0),
+            ("ring-finger-phalanx-distal", 24.0),
+            ("pinky-finger-phalanx-distal", 24.0),
+            ("ring-finger-phalanx-intermediate", 18.0),
+            ("pinky-finger-phalanx-intermediate", 18.0),
         ):
             sdf_b, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
             bm = dom_name == joint
@@ -1085,7 +1090,7 @@ def fit_power_grip_cylinder(
             if best_regions >= 11:
                 break
 
-    if best_regions == 10 and side == "left":
+    if best_regions < 11 and side == "left":
         sdf_tm, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
         mc_m = dom_name == "thumb-metacarpal"
         if np.any(mc_m) and float(np.abs(sdf_tm[mc_m]).min()) * 1000.0 > 2.0:

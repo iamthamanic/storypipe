@@ -1,8 +1,17 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Engine pin for review:** `e62ae49` (`fix(g06): left curl headroom and borderline shell chase`)  
+**Tip SHA (full):** run `git rev-parse HEAD` on `fix/g06-honest-motion` — do not trust stale pins (`e62ae49`, `69a412e`, `1846883` are historical only).  
+**Engine pin for review:** see **Tip SHA** above after each push.  
 **Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
+
+## In-flight freeze @ `c881e26` (2026-12-17)
+
+| Item | Value |
+|------|--------|
+| **PID** | sibling agent ~24192 @ 18:36+01:00 |
+| **Log** | `/tmp/g02cd_freeze_c881e26_20261217T183643.log` |
+| **Stage** | diameter sweep (candidates 48.6–50.1 mm); left-chase fitter delta vs `69a412e` |
 
 ## Freeze outcome @ `69a412e` (2026-12-17)
 
