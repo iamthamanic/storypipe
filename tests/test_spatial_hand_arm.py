@@ -365,7 +365,7 @@ def test_ten_stage_and_occlusion_geometry_invariants(tmp_path: Path):
 
     # Behind-body occlusion sequence enters z < torso_back_z cleanly within anatomical limits
     jocc = build_behind_body_occlusion_job(bdir)
-    assert len(jocc["frames"]) == 36
+    assert len(jocc["frames"]) == 48  # 48f inbound tuck + return homing (G06 VTK wrist reset)
     assert all(f["arm"]["reachable"] for f in jocc["frames"])
     if using_real_bundle:
         assert all(f["arm"]["within_limits"] for f in jocc["frames"])

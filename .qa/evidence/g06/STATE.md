@@ -19,9 +19,12 @@ Behind-body motion: VTK-validated deep tuck inbound (waypoint chain + back wrist
 
 ## Residual blockers
 
-- **`test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap`:** analytic torso AABB overlap on tuck **f19–f20** (deep tuck vs shallow `1bdfe6d` tradeoff).
-- **Grip:** frozen `g02cd_work` still **6/15** regions; palm **~17–20 mm**; re-freeze required after engine grip merge.
-- **G00–G05 / 9 videos / review ZIP:** not on an evidenced review candidate commit yet.
+- **Grip:** frozen `g02cd_work` still **6/15** regions; palm **~17–20 mm**; **`g02cd_freeze.py` in flight** (PID watch; prior `/tmp/g02cd_freeze_1bdfe6d_*` and nohup @ 11:19 aborted empty).
+- **G00–G05 / 9 videos / review ZIP:** blocked on freeze + evidenced commit **`967a144`** (AABB+nudge; not review-candidate until grip ≥11/15).
+
+## Fixed @ `967a144` (after `eeff478`)
+
+- **`test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap`:** **PASS** — tuck peak `wp_tuck_peak` @ **-0.17** + authored **`wrist_lateral_nudge_m`** (e.g. **-18 mm** on f19) clears sternum AABB; f19 pixels still **PASS**.
 
 ## Verify
 
