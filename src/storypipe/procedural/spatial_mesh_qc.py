@@ -5,6 +5,7 @@ VTK implicit distances on skinned hand vertices — same method as PH-REV review
 from __future__ import annotations
 
 import json
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,9 @@ G02_ASSETS = REPO / "experimental/procedural-hand-three/assets"
 
 TABLE_PENETRATION_TOL_MM = 0.10
 PROP_PENETRATION_TOL_MM = 2.0
+
+# Test-only geometry that fakes depth occlusion without VTK torso clearance (GrokBuild §2).
+FORBIDDEN_TEST_ONLY_GEOMETRY_KEYS = frozenset({"behind_body_right_flank_occluder"})
 
 
 def vtk_available() -> bool:
@@ -190,6 +194,51 @@ def scan_job(
     prop = bundle_dir / "props/medicine_bottle_cup_retarget.glb"
     qc = SpatialMeshQC(hand_glb=hand, prop_glb=prop)
     return [qc.measure_frame(f, job, occlusion=occlusion, g04_isolated=g04_isolated) for f in job["frames"]]
+
+
+def mesh_qc_bundle_dir() -> Path:
+    """Resolve grip-first bundle; STORYPIPE_GRIP_BUNDLE override else private store."""
+    env_bundle = os.environ.get("STORYPIPE_GRIP_BUNDLE")
+    if env_bundle:
+        return Path(env_bundle).expanduser()
+    env_home = os.environ.get("HOME")
+    if env_home is not None and env_home == "":
+        return Path("/nonexistent/empty-home-refuse-fallback")
+    home = Path(env_home) if env_home else Path.home()
+    return home / "storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work"
+
+
+def preflight_mesh_qc_environment() -> list[str]:
+    """Fail-closed blockers for mandatory G06 mesh QC (empty HOME must not skip→0)."""
+    errs: list[str] = []
+    home = os.environ.get("HOME")
+    if home is not None and home == "":
+        errs.append("empty HOME — refuse private evidence fallback (BLOCKED)")
+    bundle = mesh_qc_bundle_dir()
+    if not (bundle / "summary.json").is_file():
+        errs.append(f"grip-first bundle missing: {bundle}")
+    if not vtk_available():
+        errs.append("vtk not importable — mandatory mesh QC BLOCKED")
+    return errs
+
+
+def find_forbidden_test_geometry(job: dict, *, app_js_text: str | None = None) -> list[str]:
+    """Keys/mesh hooks that exist only to cheat occlusion gates."""
+    found: list[str] = []
+    scene = job.get("scene") or {}
+    char = scene.get("character")
+    if isinstance(char, dict):
+        for key in FORBIDDEN_TEST_ONLY_GEOMETRY_KEYS:
+            if key in char:
+                found.append(f"job.scene.character.{key}")
+    notes = job.get("notes") or {}
+    if notes.get("test_only_flank_occluder"):
+        found.append("job.notes.test_only_flank_occluder")
+    if app_js_text:
+        for key in FORBIDDEN_TEST_ONLY_GEOMETRY_KEYS:
+            if key in app_js_text:
+                found.append(f"app.js references {key}")
+    return found
 
 
 def violations(metrics: list[FrameMeshMetrics], *, occlusion: bool = False) -> list[str]:

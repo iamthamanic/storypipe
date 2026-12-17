@@ -2,6 +2,12 @@
 
 **Status: OPEN** (G07 locked). Independent visual + Ben approval still required.
 
+## Agent D (RED gates @ 8439a358)
+
+- Branch `fix/g06-gates-red-only` (worktree `storypipe-g06-red-only`) — **tests only**, no motion fix claimed.
+- Runbook: `SP_RUN/G06_AGENT_D_RED.md`
+- Proven RED: forbidden `behind_body_right_flank_occluder`, G04 **f044 -6.857 mm** on all 48 frames; empty HOME → BLOCKED (not skip→0).
+
 ## Gates (engine)
 
 | Check | 4573f7e7 (QA) | This branch |
