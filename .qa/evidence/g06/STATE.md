@@ -1,8 +1,9 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Tip SHA (full):** `5c3c87f532b0a4ce664f42864a7ade6bf4b0e361` — **Draft PR #24** @ `origin/fix/g06-honest-motion` (2026-12-17)  
-**Short:** `5c3c87f` (`fix(g06): widen left sub-11 region chase; document tip SHA`)  
+**Branch tip SHA:** `7a99e64f080fa5408cb25ea517fbfbbe95ca37c4` (`7a99e64`)  
+**Grip-engine SHA:** `5c3c87f532b0a4ce664f42864a7ade6bf4b0e361` (`5c3c87f` — left sub-11 chase)  
+**Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **Stale pins (do not use for review):** `e62ae49`, `69a412e`, `c881e26`, `1846883`  
 **Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
 
