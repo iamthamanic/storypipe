@@ -148,12 +148,14 @@ def build_g02cd_bundle(
         round(d_hi, 2),
         round(d_hi, 1),
     ]
+    d_hi_key = round(d_hi, 2)
     candidates = sorted(
         {
             round(x, 2) if abs(x - d_hi) < 0.05 else round(x, 1)
             for x in raw_candidates
             if d_lo - 1e-6 <= x <= d_hi + 1e-6
-        }
+        },
+        key=lambda d: (0 if abs(d - d_hi_key) < 0.001 else 1, -d),
     )
     _freeze_log(
         f"measured inscribed_d_mm R={d_r:.2f} L={d_l:.2f} anchor={anchor} candidates={candidates}"
@@ -228,6 +230,9 @@ def build_g02cd_bundle(
         _freeze_log(f"diameter d={d_cand:.1f} score={score}")
         if best_choice is None or score > best_choice[0]:
             best_choice = (score, d_cand, fits)
+        if both_quality and ok_both and min_regions >= 11:
+            _freeze_log(f"early exit: d={d_cand:.2f} satisfies Agent C both hands")
+            break
 
     if best_choice is None:
         raise RuntimeError(f"no valid diameter candidate within +-2mm of measured R={d_r}, L={d_l}")
