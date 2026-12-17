@@ -139,15 +139,19 @@ def build_g02cd_bundle(
     d_lo = max(d_r - 2.0, d_l - 2.0)
     d_hi = min(d_r + 2.0, d_l + 2.0)
     anchor = round(0.5 * (d_lo + d_hi), 1)
+    # Prefer exact ∩ upper bound (e.g. 50.08 mm); coarse 0.1 mm rounding can miss the only
+    # shared diameter where both L/R meet Agent C on asymmetric inscribed apertures.
+    raw_candidates = [
+        anchor - 0.5,
+        anchor,
+        anchor + 0.5,
+        round(d_hi, 2),
+        round(d_hi, 1),
+    ]
     candidates = sorted(
         {
-            round(x, 1)
-            for x in (
-                anchor - 0.5,
-                anchor,
-                anchor + 0.5,
-                d_hi,
-            )
+            round(x, 2) if abs(x - d_hi) < 0.05 else round(x, 1)
+            for x in raw_candidates
             if d_lo - 1e-6 <= x <= d_hi + 1e-6
         }
     )
