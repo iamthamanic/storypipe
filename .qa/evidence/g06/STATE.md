@@ -1,7 +1,7 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Engine pin for review:** `69a412e` (`fix(g06): improve power-grip fit and freeze diameter sweep`)  
+**Engine pin for review:** `e62ae49` (`fix(g06): left curl headroom and borderline shell chase`)  
 **Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
 
 ## Freeze outcome @ `69a412e` (2026-12-17)
@@ -28,12 +28,12 @@ Prior @ `1846883`: **FAILED** 7/15 regions, palm ~4.3 mm (R @ 48.5 mm mesh).
 
 **Fit improvements in `69a412e`:** `_phys_ok` vs contact shell; thumb-metacarpal opposition; palm-only OIH minimize; diameter candidates in ∩[inscribed±2 mm]; coupled OIH `_better` apply fix; freeze `_freeze_log` + quality in sweep score.
 
-## Gates @ `69a412e`
+## Gates @ `e62ae49`
 
 | Gate | Status |
 |------|--------|
-| G00–G04 | **PASS** (`--allow-dirty` @ prior HEAD; re-run after freeze) |
-| G05 | **BLOCKED** — review ZIP pin stale; no portable package @ `69a412e` |
+| G00–G04 | **PASS** (`--allow-dirty` @ `e62ae49`) |
+| G05 | **BLOCKED** — review ZIP pin stale; no portable package @ `e62ae49` |
 | G06 human | **BLOCKED** — freeze + left-hand contact quota + nine-video pack |
 | G07 | **LOCKED** |
 
@@ -52,4 +52,6 @@ export STORYPIPE_GRIP_DEEP_COVERAGE=1
 uv run python -u experimental/procedural-hand-three/src/g02cd_freeze.py 2>&1 | tee /tmp/g02cd_freeze_$(git rev-parse --short HEAD)_$(date +%Y%m%dT%H%M%S).log
 ```
 
-**ZIP paths:** none @ `69a412e` — stale `~/Downloads/storypipe/GROKBOT_REVIEW_8439a358.zip` only.
+**ZIP paths:** none @ `e62ae49` — stale `~/Downloads/storypipe/GROKBOT_REVIEW_8439a358.zip` only.
+
+Evidence sweep log: `/tmp/g06_fit_final.txt` (d=49.5 / 50.0, both hands).
