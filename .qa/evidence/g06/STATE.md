@@ -1,51 +1,47 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Branch tip SHA:** `fe6e24a8ce68b18ce09cb08eb4ad138f0cb7703d` (`fe6e24a`)  
-**Grip-engine SHA:** `5c3c87f532b0a4ce664f42864a7ade6bf4b0e361` (`5c3c87f` — left sub-11 chase)  
+**Branch tip SHA:** `f31bff1f3abaf4a9691d509666c59d25018ae41c` (`f31bff1`) + **working tree** (distal shell + live Three.js refine; not yet committed)  
+**Grip-engine:** `5c3c87f532b0a4ce664f42864a7ade6bf4b0e361` (`5c3c87f` — left sub-11 chase) + WT `power_grip_fit` / `g02cd_freeze`  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
-**Stale pins (do not use for review):** `e62ae49`, `69a412e`, `c881e26`, `1846883`  
+**Stale pins (do not use for review):** `e62ae49`, `69a412e`, `c881e26`, `1846883`, `1e685f8`  
 **Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
 
-## In-flight freeze @ `c881e26` (2026-12-17)
+## Breakthrough for Ben (VTK @ shared Ø **50.08 mm**)
 
-| Item | Value |
-|------|--------|
-| **PID** | sibling agent ~24192 @ 18:36+01:00 |
-| **Log** | `/tmp/g02cd_freeze_c881e26_20261217T183643.log` |
-| **Stage** | diameter sweep (candidates 48.6–50.1 mm); left-chase fitter delta vs `69a412e` |
+| Side | Regions /15 @ 2 mm | Palm outside gap | `evaluate_power_grip_quality` |
+|------|---------------------|------------------|-------------------------------|
+| **R** | **11** | **0.0 mm** | PASS |
+| **L** | **11** | **1.39 mm** | PASS |
 
-## Freeze outcome @ `69a412e` (2026-12-17)
+Sweep-only; **does not** imply live `measure-contact.mjs` PASS until freeze completes with distal + live gates.
 
-| Item | Value |
-|------|--------|
-| **Result** | **FAILED** — `RuntimeError` right palm gap @ write (`49.1` mm shared Ø) |
-| **Exit** | `1` @ `2026-12-17T16:40:20+01:00` |
-| **Primary log** | `/tmp/g02cd_freeze_69a412e_20261217T160440.log` |
-| **Sweep** | R **12/15** palm **3.73–3.82 mm**; L **6–7/15** palm **4.27–4.29 mm** (d=48.6–49.6); `50.1` excluded (L tol upper **50.08** mm) |
-| **Dec 15 bundle** | `g02cd_work/summary.json` unchanged until freeze PASS |
+## Root cause (1e685f8 / f31bff1 freeze attempts)
 
-Prior @ `1846883`: **FAILED** 7/15 regions, palm ~4.3 mm (R @ 48.5 mm mesh).
+Proximal polish hit **11/15** Agent C while **index/middle/ring distals** stayed **7–14 mm** from prop shell (VTK and Three.js agree). `distal_5_digits_pass` was **false** (`distal_contact_count=1`, pinky only) but freeze ranked **`both_quality` above `distal_pass`**, then failed live contact: `independent_finger_contacts=1`, `ok=false` on right/bottle.
 
-## Grip metrics (engine `fit_power_grip_cylinder` on watertight bottle mesh)
+**Fix (WT, honest — no threshold loosen):**
 
-| Config | R regions / palm gap | L regions / palm gap | `evaluate_power_grip_quality` |
-|--------|------------------------|------------------------|--------------------------------|
-| d=48.5 mm (pre-`69a412e`) | 7 / 4.33 mm | 7 / 4.96 mm | FAIL both |
-| d=49.1 mm @ `69a412e` | **12** / 3.85 mm | 7 / 4.27 mm | FAIL (R palm; L quota) |
-| d=50.0 mm @ `69a412e` | **11** / **2.64** mm | 7 / 3.89 mm | FAIL (R palm; L quota) |
+1. Freeze score prioritizes `distal_pass_both` → `ok_both` → Agent C.
+2. `power_grip_fit`: distal shell chase (curl + OIH nudge) before return.
+3. `g02cd_freeze`: **live Three.js refine loop** (curl + OIH step) when VTK `distal_5_digits_pass` is false; fail-closed if refine exhausts.
 
-**Residual blocker:** shared L/R prop Ø + fitter reaches **≥11/15 on right** at d≈49–50 mm, but **left stalls at 7/15** (thumb-metacarpal ~16 mm, ring/pinky distal ~10 mm). Palm gap ~2.6–3.9 mm on best runs (need ≤2.0 mm both hands). No threshold loosening.
+## Freeze runs (2026-12-17)
 
-**Fit improvements in `69a412e`:** `_phys_ok` vs contact shell; thumb-metacarpal opposition; palm-only OIH minimize; diameter candidates in ∩[inscribed±2 mm]; coupled OIH `_better` apply fix; freeze `_freeze_log` + quality in sweep score.
+| Run | Commit | Log | Outcome |
+|-----|--------|-----|---------|
+| 1 | `1e685f8` | `/tmp/g02cd_freeze_1e685f8_20261217T200324.log` | Ø **50.08** chosen; **EXIT 1** live `measure-contact` right/bottle |
+| 2 | `67a5788` | `/tmp/g02cd_freeze_67a5788_20261217T212343.log` | **Killed** (stale sibling after WT fix) |
+| 3 | `f31bff1` | `/tmp/g02cd_freeze_f31bff1_20261217T2145*.log` (approx) | **EXIT** @ chosen 50.08 — `distal_5_digits_pass` gate (pre-refine) |
+| 4 | `f31bff1` + WT | `PID 72272` @ `21:45+` local → monitor `/tmp/g02cd_freeze_f31bff1_*` latest | **IN FLIGHT** — sweep + live refine |
 
-## Gates @ `e62ae49`
+## Gates
 
 | Gate | Status |
 |------|--------|
-| G00–G04 | **PASS** (`--allow-dirty` @ `e62ae49`) |
-| G05 | **BLOCKED** — review ZIP pin stale; no portable package @ `e62ae49` |
-| G06 human | **BLOCKED** — freeze + left-hand contact quota + nine-video pack |
+| G00–G04 | **Stale** @ `e62ae49` — re-run @ tip after freeze **PASS** |
+| G05 | **BLOCKED** — no portable ZIP @ `f31bff1` |
+| G06 human | **BLOCKED** until freeze PASS + Ben review |
 | G07 | **LOCKED** |
 
 ## Automated tests
@@ -53,7 +49,6 @@ Prior @ `1846883`: **FAILED** 7/15 regions, palm ~4.3 mm (R @ 48.5 mm mesh).
 ```bash
 uv run pytest tests/test_spatial_hand_arm.py tests/test_g06_engine_regressions.py \
   tests/test_g06_grip_quality_agent_c.py tests/test_g06_gates_red.py -m g06_mandatory -q
-# Fast grip regressions green @ 69a412e; full engine VTK fit test still RED region/palm on mesh
 ```
 
 ## Verify
@@ -63,6 +58,4 @@ export STORYPIPE_GRIP_DEEP_COVERAGE=1
 uv run python -u experimental/procedural-hand-three/src/g02cd_freeze.py 2>&1 | tee /tmp/g02cd_freeze_$(git rev-parse --short HEAD)_$(date +%Y%m%dT%H%M%S).log
 ```
 
-**ZIP paths:** none @ `e62ae49` — stale `~/Downloads/storypipe/GROKBOT_REVIEW_8439a358.zip` only.
-
-Evidence sweep log: `/tmp/g06_fit_final.txt` (d=49.5 / 50.0, both hands).
+**ZIP paths:** stale only — `~/Downloads/storypipe/GROKBOT_REVIEW_8439a358.zip` / private `GROKBOT_REVIEW_8439a358.zip`. Target after green freeze: `~/Downloads/storypipe/GROKBOT_REVIEW_<HEAD>.zip` via `scripts/build_grokbot_review_package.py`.

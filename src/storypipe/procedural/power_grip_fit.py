@@ -1278,6 +1278,97 @@ def fit_power_grip_cylinder(
                         best_regions, best_palm, best_pen = reg_pf, palm_pf, pen_pf
                         oih_shift_mm = (float(dx), float(dy), float(dz))
 
+    # Live Three.js measure-contact needs thumb + two non-thumb digit shells within 2 mm.
+    # Proximal-only polish can hit 11/15 regions while index/middle/ring distals stay open.
+    digit_chains: tuple[tuple[str, ...], ...] = (
+        (
+            "middle-finger-phalanx-proximal",
+            "middle-finger-phalanx-intermediate",
+            "middle-finger-phalanx-distal",
+        ),
+        (
+            "index-finger-phalanx-proximal",
+            "index-finger-phalanx-intermediate",
+            "index-finger-phalanx-distal",
+        ),
+        (
+            "ring-finger-phalanx-proximal",
+            "ring-finger-phalanx-intermediate",
+            "ring-finger-phalanx-distal",
+        ),
+    )
+
+    def _distal_gaps_mm(sdf: np.ndarray) -> dict[str, float]:
+        return {
+            b: float(np.abs(sdf[dom_name == b]).min()) * 1000.0
+            for b in dist_bones[1:]
+            if np.any(dom_name == b)
+        }
+
+    def _finger_shell_hits(sdf: np.ndarray) -> int:
+        return sum(
+            1
+            for b in dist_bones[1:]
+            if np.any(dom_name == b) and float(np.abs(sdf[dom_name == b]).min()) <= 0.002
+        )
+
+    for _pass in range(6):
+        sdf_d, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
+        gaps = _distal_gaps_mm(sdf_d)
+        hits = _finger_shell_hits(sdf_d)
+        thumb_g = float(np.abs(sdf_d[thumb_mask]).min()) * 1000.0
+        if thumb_g <= 2.0 + 1e-6 and hits >= 3:
+            break
+        improved = False
+        for chain in digit_chains:
+            distal = chain[-1]
+            if gaps.get(distal, 99.0) <= 2.0 + 1e-6:
+                continue
+            for joint in chain:
+                for extra in (1.0, 2.0, 3.0, 5.0, 7.0, 9.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0):
+                    tc = dict(curls)
+                    tc[joint] = round(tc.get(joint, 0.0) + extra, 2)
+                    sdf_t, vw_t, vp_t, pt_t, _ = _metrics_from_state(m_oih_new, tc)
+                    if not _phys_ok(sdf_t, vw_t, vp_t, pt_t):
+                        continue
+                    reg_t = _region_count(sdf_t)
+                    if reg_t < 11:
+                        continue
+                    g_mm = float(np.abs(sdf_t[dom_name == distal]).min()) * 1000.0
+                    hits_t = _finger_shell_hits(sdf_t)
+                    thumb_t = float(np.abs(sdf_t[thumb_mask]).min()) * 1000.0
+                    if g_mm + 1e-6 < gaps.get(distal, 99.0) and thumb_t <= 2.1:
+                        if hits_t >= hits or g_mm <= 2.0 + 0.05:
+                            curls = tc
+                            gaps = _distal_gaps_mm(sdf_t)
+                            hits = hits_t
+                            improved = True
+                            if g_mm <= 2.0 + 1e-6 and hits >= 3 and thumb_t <= 2.0:
+                                break
+                if gaps.get(distal, 99.0) <= 2.0 + 1e-6:
+                    break
+        if not improved:
+            for tx_mm in (-8.0, -4.0, 0.0, 4.0, 8.0):
+                m_try = _m_oih_from_shift(
+                    float(oih_shift_mm[0]) + tx_mm,
+                    float(oih_shift_mm[1]),
+                    float(oih_shift_mm[2]),
+                    oih_drx,
+                    oih_drz,
+                )
+                sdf_t, vw_t, vp_t, pt_t, _ = _metrics_from_state(m_try, curls)
+                if not _phys_ok(sdf_t, vw_t, vp_t, pt_t) or _region_count(sdf_t) + 1 < best_regions:
+                    continue
+                hits_t = _finger_shell_hits(sdf_t)
+                if hits_t > hits:
+                    m_oih_new = m_try
+                    oih_shift_mm = (float(oih_shift_mm[0]) + tx_mm, float(oih_shift_mm[1]), float(oih_shift_mm[2]))
+                    hits = hits_t
+                    improved = True
+                    break
+        if not improved:
+            break
+
     s_final, Vw, Vp_final, pose_out, _ = _metrics_from_state(m_oih_new, curls)
     zf_mm, rf_mm = _hand_extents_mm(hand, pose_out)
     len_delta_z_pct = round((zf_mm - z0_mm) / z0_mm * 100.0, 2)
@@ -1366,4 +1457,101 @@ def fit_power_grip_cylinder(
         "regions_15": regions_15,
     }
     return pose_out, m_oih_new, metrics, curls
+
+
+def evaluate_grip_hold_metrics(
+    hand: Any,
+    pose_hold: dict,
+    m_oih: np.ndarray,
+    curls: dict[str, float],
+    *,
+    side: str,
+    grip: CylinderGripTarget,
+    z0_mm: float | None = None,
+    r0_mm: float | None = None,
+) -> tuple[dict, np.ndarray, dict]:
+    """VTK 15-region + distal shell metrics at a hold pose (no re-fit)."""
+    table_y = float(grip.table_y_m)
+    len_floor = 1.0 - float(grip.length_slack_pct)
+    if z0_mm is None or r0_mm is None:
+        z0_mm, r0_mm = _hand_extents_mm(hand, pose_hold)
+    dom_row = np.argmax(hand.W, axis=1)
+    dom_j = hand.J[np.arange(len(hand.pos)), dom_row]
+    dom_name = np.array([hand.nodes[hand.joints[int(ji)]]["name"] for ji in dom_j])
+    signed_dist = _grip_sdf_fn(grip)
+    dist_bones = [
+        "thumb-phalanx-distal",
+        "index-finger-phalanx-distal",
+        "middle-finger-phalanx-distal",
+        "ring-finger-phalanx-distal",
+        "pinky-finger-phalanx-distal",
+    ]
+    thumb_mask = np.isin(dom_name, ["thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip"])
+    palm_mask = np.isin(
+        dom_name,
+        [
+            "wrist",
+            "thumb-metacarpal",
+            "index-finger-metacarpal",
+            "middle-finger-metacarpal",
+            "ring-finger-metacarpal",
+            "pinky-finger-metacarpal",
+        ],
+    )
+    loc = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in pose_hold["bones"]}
+    vp, wm = hand.skin(loc)
+    mb = np.linalg.inv(wm[hand.name["wrist"]] @ m_oih)
+    vw = (mb[:3, :3] @ vp.T).T + mb[:3, 3]
+    s_final = signed_dist(vw)
+    zf_mm, rf_mm = _hand_extents_mm(hand, pose_hold)
+    len_delta_z_pct = round((zf_mm - z0_mm) / z0_mm * 100.0, 2)
+    len_delta_r_pct = round((rf_mm - r0_mm) / r0_mm * 100.0, 2)
+    regions_15 = {}
+    for b in REGION_BONES_15:
+        pts = s_final[dom_name == b]
+        regions_15[b] = {
+            "vertex_count": int(len(pts)),
+            "min_signed_mm": round(float(pts.min() * 1000.0), 3) if len(pts) else None,
+            "min_abs_mm": round(float(np.abs(pts).min()) * 1000.0, 3) if len(pts) else None,
+        }
+    s_mm = s_final * 1000.0
+    max_all_pen_mm = max(0.0, -float(s_mm.min()))
+    thumb_abs_mm = float(np.abs(s_mm[thumb_mask]).min())
+    finger_dists = [float(np.abs(s_mm[dom_name == b]).min()) for b in dist_bones[1:] if np.any(dom_name == b)]
+    n_fingers_ok = sum(1 for d in finger_dists if d <= 2.0)
+    hand_min_y_m = float(vw[:, 1].min())
+    table_clearance_mm = round((hand_min_y_m - table_y) * 1000.0, 3)
+    metrics = {
+        "thumb_min_abs_mm": round(thumb_abs_mm, 3),
+        "distal_contact_count": int(n_fingers_ok),
+        "distal_gaps_mm": {
+            b.split("-")[0]: round(float(np.abs(s_mm[dom_name == b]).min()), 3)
+            for b in dist_bones
+            if np.any(dom_name == b)
+        },
+        "distal_5_digits_pass": bool(thumb_abs_mm <= 2.0 and n_fingers_ok >= 3 and max_all_pen_mm <= 2.0),
+        "all_hand_max_penetration_mm": round(max_all_pen_mm, 3),
+        "hand_length_delta_pct": len_delta_z_pct,
+        "hand_radius_delta_pct": len_delta_r_pct,
+        "hand_length_within_3pct": bool(abs(len_delta_z_pct) <= 3.0 and abs(len_delta_r_pct) <= 3.0),
+        "palm_max_outside_gap_mm": round(
+            float(np.min(s_final[palm_mask][s_final[palm_mask] > 0]) * 1000.0)
+            if np.any(s_final[palm_mask] > 0)
+            else 0.0,
+            3,
+        ),
+        "regions_within_2mm": int(
+            sum(
+                1
+                for b in REGION_BONES_15
+                if len(s_final[dom_name == b])
+                and float(np.abs(s_final[dom_name == b]).min()) <= 0.002
+            )
+        ),
+        "table_clearance_mm": table_clearance_mm,
+        "table_ok": table_clearance_mm >= -0.1,
+        "regions_15": regions_15,
+        "contact_curl_deg": dict(curls),
+    }
+    return pose_hold, m_oih, metrics
 
