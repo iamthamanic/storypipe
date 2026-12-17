@@ -107,19 +107,29 @@ def _solve_behind_body_frame_with_subbeat(
 ) -> tuple[dict, ArmIKSolution]:
     scheduled = float(arm_spec.pole_prev_blend)
 
-    def _solve(blend: float) -> tuple[dict, ArmIKSolution]:
+    def _solve(blend: float, *, wrist_dx: float = 0.0) -> tuple[dict, ArmIKSolution]:
+        kw = solve_kwargs
+        if wrist_dx != 0.0:
+            w_pos, w_quat, w_scale = _mat_decompose_trs(solve_kwargs["wrist_mat4_target"])
+            w_adj = (float(w_pos[0]) + wrist_dx, float(w_pos[1]), float(w_pos[2]))
+            kw = {
+                **solve_kwargs,
+                "wrist_mat4_target": _mat_from_trs(w_adj, w_quat, w_scale),
+            }
         spec = replace(arm_spec, pole_prev_blend=blend)
-        rec, sol = _solve_frame_record(arm_spec=spec, prev_arm=prev_arm, **solve_kwargs)
+        rec, sol = _solve_frame_record(arm_spec=spec, prev_arm=prev_arm, **kw)
         rec["pole_prev_blend_applied"] = blend
+        if wrist_dx != 0.0:
+            rec["wrist_lateral_nudge_m"] = wrist_dx
         return rec, sol
 
     def _jump_ok(rec: dict) -> bool:
         return prev_rec is None or elbow_pixel_jump(prev_rec, rec) < 55.0
 
-    def _pick_pole_blend() -> tuple[dict, ArmIKSolution] | None:
+    def _pick_with_wrist_nudge(wrist_dx: float = 0.0) -> tuple[dict, ArmIKSolution] | None:
         continuous: list[tuple[dict, ArmIKSolution]] = []
         for blend in ordered:
-            rec, sol = _solve(blend)
+            rec, sol = _solve(blend, wrist_dx=wrist_dx)
             if _jump_ok(rec):
                 continuous.append((rec, sol))
         for rec, sol in reversed(continuous):
@@ -157,7 +167,18 @@ def _solve_behind_body_frame_with_subbeat(
             seen.add(k)
             ordered.append(b)
 
-    picked = _pick_pole_blend()
+    nudge_steps = (0.0, -0.010, -0.018, -0.026, -0.034, -0.042, -0.050)
+    if frame_i in (18, 19, 20):
+        nudge_steps = (0.0, -0.010, -0.018, -0.026, -0.034, -0.042, -0.050, -0.058, -0.066)
+    for wrist_dx in nudge_steps:
+        picked = _pick_with_wrist_nudge(wrist_dx)
+        if picked is None:
+            continue
+        rec, sol = picked
+        if not _record_arm_torso_overlap(rec):
+            return rec, sol
+
+    picked = _pick_with_wrist_nudge(0.0)
     if picked is not None:
         return picked
 
