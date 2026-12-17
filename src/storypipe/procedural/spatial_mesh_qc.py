@@ -209,6 +209,8 @@ def violations(metrics: list[FrameMeshMetrics], *, occlusion: bool = False) -> l
 
 def count_grip_regions_within_2mm(bundle_dir: Path, side: str, frame: dict) -> int:
     """15-region cup grip audit (G02v2) from frozen measure JSON + live mesh."""
+    from .grip_contact_metrics import REGION_BONES_15
+
     path = bundle_dir / "grip" / f"grip_measure_{side}_Cup.json"
     if not path.is_file():
         raise FileNotFoundError(f"missing grip region spec {path}")
@@ -220,7 +222,7 @@ def count_grip_regions_within_2mm(bundle_dir: Path, side: str, frame: dict) -> i
     _, local = hand.pose(frame)
     dist_mm = prop_dist(local)
     hits = 0
-    for bone in regions:
+    for bone in REGION_BONES_15:
         mask = hand.bone_labels == bone
         if not mask.any():
             continue
