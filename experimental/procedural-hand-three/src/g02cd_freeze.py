@@ -22,6 +22,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -55,6 +56,12 @@ from storypipe.procedural.grip_contact_metrics import evaluate_power_grip_qualit
 from storypipe.procedural.power_grip_fit import CylinderGripTarget, fit_power_grip_cylinder
 
 SHARED_GRIP_Y_RANGE = (-0.056, 0.036)
+
+
+def _freeze_log(msg: str) -> None:
+    ts = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    print(f"[g02cd_freeze {ts}] {msg}", flush=True)
+
 
 def _run_live_measure_contact(job_path: Path, out_json: Path, extra_assets: Path) -> dict:
     mc = REPO / "experimental/procedural-hand-three/src/measure-contact.mjs"
@@ -96,6 +103,8 @@ def build_g02cd_bundle(
     for sub in ("poses", "grip", "props", "jobs", "contact", "renders"):
         (out / sub).mkdir(exist_ok=True)
 
+    _freeze_log(f"bundle out={out} g02a={g02a}")
+
     # 1. Measure raw unmodified g02b Cup aperture on BOTH Right & Left first!
     pre_by_side: dict[str, dict] = {}
     for side in ("right", "left"):
@@ -126,8 +135,25 @@ def build_g02cd_bundle(
     # Derive candidate prop diameters directly from measured g02b inscribed cylinder (within <=2.0mm!)
     d_r = float(pre_by_side["right"]["m_pre"]["inscribed_diameter_mm"])
     d_l = float(pre_by_side["left"]["m_pre"]["inscribed_diameter_mm"])
-    anchor = round(0.5 * (d_r + d_l) - 0.65, 1)
-    candidates = sorted({round(anchor + off, 1) for off in (-0.5, 0.0, 0.5)})
+    # Shared Ø must lie in ∩_side [inscribed±2mm] (validate_prop_grip_compatibility).
+    d_lo = max(d_r - 2.0, d_l - 2.0)
+    d_hi = min(d_r + 2.0, d_l + 2.0)
+    anchor = round(0.5 * (d_lo + d_hi), 1)
+    candidates = sorted(
+        {
+            round(x, 1)
+            for x in (
+                anchor - 0.5,
+                anchor,
+                anchor + 0.5,
+                d_hi,
+            )
+            if d_lo - 1e-6 <= x <= d_hi + 1e-6
+        }
+    )
+    _freeze_log(
+        f"measured inscribed_d_mm R={d_r:.2f} L={d_l:.2f} anchor={anchor} candidates={candidates}"
+    )
 
     best_choice = None
     bottle_y_min = -0.056
@@ -135,7 +161,7 @@ def build_g02cd_bundle(
     sweep_props.mkdir(parents=True, exist_ok=True)
     for d_cand in candidates:
         # Must stay within +-2.0mm of BOTH measured real inscribed diameters
-        if abs(d_cand - d_r) > 2.0 or abs(d_cand - d_l) > 2.0:
+        if d_cand < d_lo - 1e-6 or d_cand > d_hi + 1e-6:
             continue
         prop_glb_cand = sweep_props / f"medicine_bottle_d{d_cand:.1f}.glb"
         build_watertight_medicine_bottle(
@@ -149,9 +175,11 @@ def build_g02cd_bundle(
         min_regions = 99
         max_palm_mm = 0.0
         worst_pen = 0.0
+        _freeze_log(f"diameter sweep: trying d={d_cand:.1f} mm")
         for side in ("right", "left"):
             sd = pre_by_side[side]
             pose_wb, m_oih_seed = compute_wrist_oih(sd["hand"], sd["pose0"], sd["m_pre"])
+            _freeze_log(f"  fit_power_grip_cylinder side={side} d={d_cand:.1f} (VTK/optim — may take minutes)")
             pose_f, oih_f, met_f, curls_f = fit_power_grip_cylinder(
                 sd["hand"],
                 pose_wb,
@@ -177,13 +205,30 @@ def build_g02cd_bundle(
             min_regions = min(min_regions, int(met_f.get("regions_within_2mm", 0)))
             max_palm_mm = max(max_palm_mm, float(met_f.get("palm_max_outside_gap_mm") or 99.0))
             worst_pen = max(worst_pen, float(met_f["all_hand_max_penetration_mm"]))
-        score = (int(ok_both), min_regions, -max_palm_mm, min_hits, -worst_pen, -abs(d_cand - 48.5))
+            q_errs = evaluate_power_grip_quality(met_f)
+            _freeze_log(
+                f"  side={side} d={d_cand:.1f} ok={ok_both} regions_2mm={met_f.get('regions_within_2mm')} "
+                f"palm_gap_mm={met_f.get('palm_max_outside_gap_mm')} pen_mm={met_f['all_hand_max_penetration_mm']} "
+                f"quality={'PASS' if not q_errs else '; '.join(q_errs)}"
+            )
+        both_quality = all(not evaluate_power_grip_quality(fits[s][2]) for s in fits)
+        score = (
+            int(both_quality),
+            int(ok_both),
+            min_regions,
+            -max_palm_mm,
+            min_hits,
+            -worst_pen,
+            -abs(d_cand - anchor),
+        )
+        _freeze_log(f"diameter d={d_cand:.1f} score={score}")
         if best_choice is None or score > best_choice[0]:
             best_choice = (score, d_cand, fits)
 
     if best_choice is None:
         raise RuntimeError(f"no valid diameter candidate within +-2mm of measured R={d_r}, L={d_l}")
     _, shared_d_mm, chosen_fits = best_choice
+    _freeze_log(f"chosen shared_diameter_mm={shared_d_mm}")
 
     # Build BOTH watertight props at the exact measured shared_d_mm
     bottle_path = out / "props" / "medicine_bottle_cup_retarget.glb"
@@ -270,6 +315,7 @@ def build_g02cd_bundle(
         if run_live_contact:
             for prop_key, jp in (("bottle", bottle_job), ("reagent", reagent_job)):
                 c_out = out / "contact" / f"{side}_{prop_key}_contact.json"
+                _freeze_log(f"live measure-contact side={side} prop={prop_key}")
                 c_doc = _run_live_measure_contact(jp, c_out, out / "props")
                 if not c_doc.get("ok") or not c_doc.get("full_hand_ok", True):
                     raise RuntimeError(
@@ -334,6 +380,8 @@ def build_g02cd_bundle(
 
 
 def main() -> None:
+    # Freeze is the slow path; allow full OIH grid for 15-region + palm targets (issue #6).
+    os.environ.setdefault("STORYPIPE_GRIP_DEEP_COVERAGE", "1")
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--g02a",

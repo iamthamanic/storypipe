@@ -259,8 +259,10 @@ def fit_power_grip_cylinder(
     # (before and with tiny distal pre-curl). Sign of cross(fwd, across) flips across mirrored hands.
     pre_curl = {
         "index-finger-phalanx-distal": 6.0,
-        "middle-finger-phalanx-intermediate": 4.0,
-        "middle-finger-phalanx-distal": 9.0,
+        "middle-finger-phalanx-proximal": 5.0,
+        "middle-finger-phalanx-intermediate": 5.0,
+        "middle-finger-phalanx-distal": 10.0,
+        "ring-finger-phalanx-distal": 7.0,
     }
     best_splay = (0.0, 0.0)
     for idx_mag in (0.0, 4.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0):
@@ -388,7 +390,11 @@ def fit_power_grip_cylinder(
     cur_t_dist = float(np.abs(s0_t[thumb_mask]).min())
     best_t_dir = None
     best_t_gap = cur_t_dist
-    t_joints = [("thumb-phalanx-proximal", 0.35), ("thumb-phalanx-distal", 0.80)]
+    t_joints = [
+        ("thumb-metacarpal", 0.55),
+        ("thumb-phalanx-proximal", 0.35),
+        ("thumb-phalanx-distal", 0.80),
+    ]
     for sign in (1.0, -1.0):
         lo, hi, best_a = 0.0, 22.0, 0.0
         for _ in range(14):
@@ -427,6 +433,38 @@ def fit_power_grip_cylinder(
             if abs(val) > 0.1:
                 curls[jn] = round(curls.get(jn, 0.0) + val, 2)
 
+    thumb_mc_mask = dom_name == "thumb-metacarpal"
+    s_mc0, _, _, _ = eval_curls(curls)
+    best_mc_gap = float(np.abs(s_mc0[thumb_mc_mask]).min())
+    best_mc_delta = 0.0
+    for sign in (1.0, -1.0):
+        lo, hi, pick_gap, pick_ang = 0.0, 30.0, float("inf"), 0.0
+        for _ in range(14):
+            mid = 0.5 * (lo + hi)
+            test_c = dict(curls)
+            test_c["thumb-metacarpal"] = round(test_c.get("thumb-metacarpal", 0.0) + sign * mid, 2)
+            st, Vwt, Vp_t, pt = eval_curls(test_c)
+            zt, rt = _hand_extents_mm(hand, pt)
+            if (
+                _measure_all_finger_self_intersections(Vp_t, hand.idx, dom_name)["total"] == 0
+                and zt >= len_floor * z0_mm
+                and rt >= len_floor * r0_mm
+                and float(-st.min()) <= max_pen_m
+                and float(Vwt[:, 1].min()) >= table_y + 0.0005
+            ):
+                gap_mc = float(np.abs(st[thumb_mc_mask]).min())
+                if gap_mc < pick_gap:
+                    pick_gap = gap_mc
+                    pick_ang = sign * mid
+                lo = mid
+            else:
+                hi = mid
+        if pick_gap + 1e-6 < best_mc_gap and abs(pick_ang) > 0.1:
+            best_mc_gap = pick_gap
+            best_mc_delta = pick_ang
+    if abs(best_mc_delta) > 0.1:
+        curls["thumb-metacarpal"] = round(curls.get("thumb-metacarpal", 0.0) + best_mc_delta, 2)
+
     finger_specs = [
         (
             "index",
@@ -441,7 +479,7 @@ def fit_power_grip_cylinder(
             [
                 ("middle-finger-phalanx-proximal", 0.35),
                 ("middle-finger-phalanx-intermediate", 0.30),
-                ("middle-finger-phalanx-distal", 0.90),
+                ("middle-finger-phalanx-distal", 1.0),
             ],
         ),
         (
@@ -449,7 +487,7 @@ def fit_power_grip_cylinder(
             [
                 ("ring-finger-phalanx-proximal", 0.40),
                 ("ring-finger-phalanx-intermediate", 0.55),
-                ("ring-finger-phalanx-distal", 0.65),
+                ("ring-finger-phalanx-distal", 0.95),
             ],
         ),
         (
@@ -461,7 +499,7 @@ def fit_power_grip_cylinder(
             ],
         ),
     ]
-    max_curl_deg = 22.0
+    max_curl_deg = 28.0
     for finger, joints in finger_specs:
         f_mask = np.char.startswith(dom_name.astype(str), finger)
         dist_mask = dom_name == f"{finger}-finger-phalanx-distal"
@@ -479,7 +517,7 @@ def fit_power_grip_cylinder(
                 and z_t >= len_floor * z0_mm
                 and r_t >= len_floor * r0_mm
                 and float(s_t[f_mask].min()) >= -max_pen_m
-                and float(s_t[dist_mask].min()) >= 0.00002
+                and float(s_t[dist_mask].min()) >= -max_pen_m
                 and float(Vw_t[:, 1].min()) >= table_y + 0.0005
             ):
                 best_a = mid
@@ -549,7 +587,8 @@ def fit_power_grip_cylinder(
                 n += 1
         return n
 
-    def _state_ok(sdf: np.ndarray, vw: np.ndarray, vp: np.ndarray, pt: dict) -> bool:
+    def _phys_ok(sdf: np.ndarray, vw: np.ndarray, vp: np.ndarray, pt: dict) -> bool:
+        """Collision / length / table — contact shell quotas optimized separately."""
         zt, rt = _hand_extents_mm(hand, pt)
         if _measure_all_finger_self_intersections(vp, hand.idx, dom_name)["total"] != 0:
             return False
@@ -558,6 +597,11 @@ def fit_power_grip_cylinder(
         if float(-sdf.min()) * 1000.0 > 2.0:
             return False
         if float(vw[:, 1].min()) < table_y + 0.0005:
+            return False
+        return True
+
+    def _state_ok(sdf: np.ndarray, vw: np.ndarray, vp: np.ndarray, pt: dict) -> bool:
+        if not _phys_ok(sdf, vw, vp, pt):
             return False
         for db in dist_bones:
             dm = dom_name == db
@@ -571,6 +615,26 @@ def fit_power_grip_cylinder(
         return _region_count(sdf), palm_gap, pen
 
     best_regions, best_palm, best_pen = _snapshot(m_oih_new, curls)
+
+    def _better(regions: int, palm_gap: float, pen: float) -> bool:
+        palm_tgt = 0.002
+        if regions > best_regions:
+            return True
+        if regions < best_regions:
+            return False
+        palm_better = palm_gap + 1e-6 < best_palm
+        if regions >= 11:
+            if palm_gap <= palm_tgt + 1e-6 and best_palm > palm_tgt + 1e-6:
+                return True
+            if palm_better:
+                return True
+        elif regions >= 10 and palm_better and palm_gap <= max(best_palm, palm_tgt + 0.002):
+            return True
+        elif palm_better:
+            return True
+        if abs(palm_gap - best_palm) < 1e-6 and pen + 1e-6 < best_pen:
+            return True
+        return False
 
     # Phase 3: joint-aware coupled OIH rigid shift + wrist FK + proximal/intermediate + distal trim.
     n_cov = len(coverage_joints)
@@ -586,6 +650,8 @@ def fit_power_grip_cylinder(
             delta = float(x[off + i])
             if jn == "wrist":
                 delta = max(-18.0, min(18.0, delta))
+            elif jn.startswith("thumb"):
+                delta = max(-22.0, min(28.0, delta))
             else:
                 delta = max(0.0, min(26.0, delta))
             if abs(delta) > 1e-6:
@@ -604,17 +670,18 @@ def fit_power_grip_cylinder(
         sdf, vw, vp, pt, palm_gap_m = _metrics_from_state(m_try, test_c)
         pen_mm = max(0.0, -float(sdf.min())) * 1000.0
         palm_mm = palm_gap_m * 1000.0
-        if not _state_ok(sdf, vw, vp, pt):
+        if not _phys_ok(sdf, vw, vp, pt):
             return 1e7 + pen_mm * 3e5 + palm_mm * 1e5
         regions = _region_count(sdf)
-        lv = -float(regions) * 3e6 + palm_mm * 1.2e5 + pen_mm * 5e3
+        palm_wt = 2.5e5 if palm_mm <= 2.0 else 1.2e6
+        lv = -float(regions) * 3e6 + max(0.0, palm_mm - 2.0) * palm_wt + palm_mm * 2.0e4 + pen_mm * 5e3
         for bone in REGION_BONES_15:
             bm = dom_name == bone
             if not np.any(bm):
                 continue
             g_mm = float(np.abs(sdf[bm]).min()) * 1000.0
             if g_mm > 2.0:
-                wt = 6e5 if ("proximal" in bone or "metacarpal" in bone) else 3e5
+                wt = 8e5 if bone == "thumb-metacarpal" else (6e5 if ("proximal" in bone or "metacarpal" in bone) else 3e5)
                 lv += ((g_mm - 2.0) * wt) ** 2
         return lv
 
@@ -624,6 +691,13 @@ def fit_power_grip_cylinder(
     best_x = x_coupled.copy()
     inits = [x_coupled]
     inits.append(np.concatenate([[8.0, -5.0, 1.0, 0.06, -0.05], np.zeros(n_cov + n_dist)]))
+    thumb_init = np.zeros(dim, dtype=float)
+    for i, jn in enumerate(coverage_joints):
+        if jn == "thumb-metacarpal":
+            thumb_init[5 + i] = 14.0
+        elif jn == "thumb-phalanx-proximal":
+            thumb_init[5 + i] = 10.0
+    inits.append(thumb_init)
     w0 = np.zeros(dim, dtype=float)
     w0[5] = -10.0
     inits.append(w0)  # wrist pronation/supination only
@@ -641,20 +715,9 @@ def fit_power_grip_cylinder(
             best_x = res.x
     m_opt, c_opt = _coupled_from_x(best_x)
     sdf_o, vw_o, vp_o, pt_o, palm_o = _metrics_from_state(m_opt, c_opt)
-    if _state_ok(sdf_o, vw_o, vp_o, pt_o):
+    if _phys_ok(sdf_o, vw_o, vp_o, pt_o):
         reg_o = _region_count(sdf_o)
         pen_o = max(0.0, -float(sdf_o.min())) * 1000.0
-    def _better(regions: int, palm_gap: float, pen: float) -> bool:
-        if regions > best_regions:
-            return True
-        if regions < best_regions:
-            return False
-        if palm_gap + 1e-6 < best_palm:
-            return True
-        if abs(palm_gap - best_palm) < 1e-6 and pen + 1e-6 < best_pen:
-            return True
-        return False
-
         if _better(reg_o, palm_o, pen_o):
             m_oih_new = m_opt
             curls = c_opt
@@ -667,7 +730,7 @@ def fit_power_grip_cylinder(
             test_c = dict(curls)
             test_c[joint] = round(test_c.get(joint, 0.0) + extra, 2)
             sdf, vw, vp, pt, _ = _metrics_from_state(m_oih_new, test_c)
-            if not _state_ok(sdf, vw, vp, pt):
+            if not _phys_ok(sdf, vw, vp, pt):
                 continue
             regions = _region_count(sdf)
             palm_gap = float(np.min(sdf[palm_mask][sdf[palm_mask] > 0])) if np.any(sdf[palm_mask] > 0) else 0.0
@@ -700,7 +763,7 @@ def fit_power_grip_cylinder(
                 tc = dict(test_c)
                 tc[joint] = round(tc.get(joint, 0.0) + mid, 2)
                 sdf, vw, vp, pt, _ = _metrics_from_state(m_try, tc)
-                if _state_ok(sdf, vw, vp, pt):
+                if _phys_ok(sdf, vw, vp, pt):
                     pick = mid
                     lo = mid
                 else:
@@ -708,7 +771,7 @@ def fit_power_grip_cylinder(
             if pick > 0.05:
                 test_c[joint] = round(test_c.get(joint, 0.0) + pick, 2)
         sdf, vw, vp, pt, palm_gap_m = _metrics_from_state(m_try, test_c)
-        if not _state_ok(sdf, vw, vp, pt):
+        if not _phys_ok(sdf, vw, vp, pt):
             return None
         regions = _region_count(sdf)
         pen = max(0.0, -float(sdf.min())) * 1000.0
@@ -719,7 +782,7 @@ def fit_power_grip_cylinder(
         for ty_mm in (-6.0, 0.0, 6.0):
             m_try = _m_oih_from_shift(float(tx_mm), ty_mm, 0.0)
             sdf_p, vw_p, vp_p, pt_p, palm_p = _metrics_from_state(m_try, curls)
-            if not _state_ok(sdf_p, vw_p, vp_p, pt_p):
+            if not _phys_ok(sdf_p, vw_p, vp_p, pt_p):
                 continue
             reg_p = _region_count(sdf_p)
             pen_p = max(0.0, -float(sdf_p.min())) * 1000.0
@@ -744,7 +807,7 @@ def fit_power_grip_cylinder(
             best_x2 = res.x
     m2, c2 = _coupled_from_x(best_x2)
     sdf2, vw2, vp2, pt2, palm2 = _metrics_from_state(m2, c2)
-    if _state_ok(sdf2, vw2, vp2, pt2):
+    if _phys_ok(sdf2, vw2, vp2, pt2):
         reg2 = _region_count(sdf2)
         pen2 = max(0.0, -float(sdf2.min())) * 1000.0
         if _better(reg2, palm2, pen2):
@@ -807,7 +870,7 @@ def fit_power_grip_cylinder(
             for dz in (-4.0, 0.0, 4.0):
                 m_try = _nudge_oih(m_oih_new, float(dx), dy, dz)
                 sdf_f, vw_f, vp_f, pt_f, palm_f = _metrics_from_state(m_try, curls)
-                if not _state_ok(sdf_f, vw_f, vp_f, pt_f):
+                if not _phys_ok(sdf_f, vw_f, vp_f, pt_f):
                     continue
                 reg_f = _region_count(sdf_f)
                 pen_f = max(0.0, -float(sdf_f.min())) * 1000.0
@@ -823,9 +886,195 @@ def fit_power_grip_cylinder(
         if fin is not None:
             test_c, regions, palm_gap_m, pen = fin
             sdf_f, vw_f, vp_f, pt_f, _ = _metrics_from_state(m_oih_new, test_c)
-            if _state_ok(sdf_f, vw_f, vp_f, pt_f) and _better(regions, palm_gap_m, pen):
+            if _phys_ok(sdf_f, vw_f, vp_f, pt_f) and _better(regions, palm_gap_m, pen):
                 curls = test_c
                 best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+
+    if best_regions >= 10 and best_palm > 0.002:
+
+        def _palm_only_loss(x: np.ndarray) -> float:
+            m_try = _m_oih_from_shift(float(x[0]), float(x[1]), float(x[2]), oih_drx, oih_drz)
+            sdf, vw, vp, pt, palm_g = _metrics_from_state(m_try, curls)
+            if not _phys_ok(sdf, vw, vp, pt):
+                return 1e9
+            reg = _region_count(sdf)
+            if reg + 1 < best_regions:
+                return 1e8 + float(best_regions - reg) * 1e5
+            pen = max(0.0, -float(sdf.min())) * 1000.0
+            palm_mm = palm_g * 1000.0
+            miss = sum(
+                1
+                for b in REGION_BONES_15
+                if np.any(dom_name == b) and float(np.abs(sdf[dom_name == b]).min()) > 0.002
+            )
+            return palm_mm * 8e4 + miss * 2e4 + pen * 200.0 - float(reg) * 500.0
+
+        x_palm = np.array([oih_shift_mm[0], oih_shift_mm[1], oih_shift_mm[2]], dtype=float)
+        best_pl = _palm_only_loss(x_palm)
+        for x0 in (
+            x_palm,
+            x_palm + np.array([6.0, -4.0, 0.0]),
+            x_palm + np.array([-6.0, 4.0, 0.0]),
+            x_palm + np.array([0.0, 0.0, 4.0]),
+        ):
+            res = minimize(_palm_only_loss, x0, method="Nelder-Mead", options={"maxiter": 120, "adaptive": True})
+            if float(res.fun) < best_pl:
+                best_pl = float(res.fun)
+                x_palm = res.x
+        m_p = _m_oih_from_shift(float(x_palm[0]), float(x_palm[1]), float(x_palm[2]), oih_drx, oih_drz)
+        sdf_p, vw_p, vp_p, pt_p, palm_p = _metrics_from_state(m_p, curls)
+        if _phys_ok(sdf_p, vw_p, vp_p, pt_p):
+            reg_p = _region_count(sdf_p)
+            pen_p = max(0.0, -float(sdf_p.min())) * 1000.0
+            if _better(reg_p, palm_p, pen_p):
+                m_oih_new = m_p
+                best_regions, best_palm, best_pen = reg_p, palm_p, pen_p
+                oih_shift_mm = (float(x_palm[0]), float(x_palm[1]), float(x_palm[2]))
+
+    if best_regions >= 11 and best_palm > 0.002:
+        for dx in np.linspace(-14.0, 14.0, 29):
+            for dy in np.linspace(-10.0, 10.0, 21):
+                for dz in (-6.0, -3.0, 0.0, 3.0, 6.0):
+                    m_try = _m_oih_from_shift(float(dx), float(dy), float(dz), oih_drx, oih_drz)
+                    sdf_p, vw_p, vp_p, pt_p, palm_p = _metrics_from_state(m_try, curls)
+                    if not _phys_ok(sdf_p, vw_p, vp_p, pt_p):
+                        continue
+                    reg_p = _region_count(sdf_p)
+                    if reg_p + 1 < best_regions:
+                        continue
+                    pen_p = max(0.0, -float(sdf_p.min())) * 1000.0
+                    if _better(reg_p, palm_p, pen_p):
+                        m_oih_new = m_try
+                        best_regions, best_palm, best_pen = reg_p, palm_p, pen_p
+                        oih_shift_mm = (float(dx), float(dy), float(dz))
+
+    # Last pass: per-missing-region curl chase at best OIH (physics-only gate).
+    if best_regions < 11:
+        for _pass in range(2):
+            sdf_ch, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
+            for bone in REGION_BONES_15:
+                bm = dom_name == bone
+                if not np.any(bm) or float(np.abs(sdf_ch[bm]).min()) <= 0.002:
+                    continue
+                joint = bone
+                for extra in (1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0):
+                    tc = dict(curls)
+                    tc[joint] = round(tc.get(joint, 0.0) + extra, 2)
+                    sdf_t, vw_t, vp_t, pt_t, palm_t = _metrics_from_state(m_oih_new, tc)
+                    if not _phys_ok(sdf_t, vw_t, vp_t, pt_t):
+                        continue
+                    reg_t = _region_count(sdf_t)
+                    pen_t = max(0.0, -float(sdf_t.min())) * 1000.0
+                    if _better(reg_t, palm_t, pen_t):
+                        curls = tc
+                        best_regions, best_palm, best_pen = reg_t, palm_t, pen_t
+                        sdf_ch = sdf_t
+
+    # Palm gap uses min positive SDF on metacarpals (often pinky MC while 15-region quota is met).
+    palm_shell_m = 0.002
+    if best_regions >= 11 and best_palm > palm_shell_m + 1e-6:
+
+        def _palm_closure_loss(x: np.ndarray) -> float:
+            dx, dy, dz, drx, drz, pnk_extra = (float(v) for v in x)
+            if max(abs(dx), abs(dy), abs(dz)) > 28.0 or max(abs(drx), abs(drz)) > 0.22:
+                return 1e9
+            m_try = _m_oih_from_shift(dx, dy, dz, drx, drz)
+            test_c = dict(curls)
+            if abs(pnk_extra) > 1e-6:
+                test_c["pinky-finger-phalanx-proximal"] = round(
+                    test_c.get("pinky-finger-phalanx-proximal", 0.0) + pnk_extra, 2
+                )
+            sdf, vw, vp, pt, palm_m = _metrics_from_state(m_try, test_c)
+            pen_mm = max(0.0, -float(sdf.min())) * 1000.0
+            palm_mm = palm_m * 1000.0
+            if not _phys_ok(sdf, vw, vp, pt):
+                return 1e8 + pen_mm * 3e5 + palm_mm * 8e4
+            regions = _region_count(sdf)
+            if regions < 11:
+                return 1e7 + (11 - regions) * 6e6 + palm_mm * 2e3
+            over = max(0.0, palm_mm - 2.0)
+            return palm_mm * 1e6 + over * 8e6 + pen_mm * 80.0
+
+        x_palm = np.array(
+            [
+                float(oih_shift_mm[0]),
+                float(oih_shift_mm[1]),
+                float(oih_shift_mm[2]),
+                float(oih_drx),
+                float(oih_drz),
+                0.0,
+            ],
+            dtype=float,
+        )
+        best_pl = _palm_closure_loss(x_palm)
+        best_xp = x_palm.copy()
+        palm_inits = [
+            x_palm,
+            np.array([14.0, -3.0, 2.0, 0.04, -0.05, 6.0]),
+            np.array([-14.0, 3.0, -2.0, -0.05, 0.05, 8.0]),
+            np.array([0.0, -6.0, 4.0, 0.0, 0.0, 12.0]),
+            np.concatenate([x_palm[:5], [10.0]]),
+        ]
+        for x0 in palm_inits:
+            res = minimize(
+                _palm_closure_loss,
+                np.asarray(x0, dtype=float),
+                method="Nelder-Mead",
+                options={"maxiter": 450, "adaptive": True, "fatol": 50.0},
+            )
+            if float(res.fun) < best_pl:
+                best_pl = float(res.fun)
+                best_xp = res.x
+        m_pc, c_pc = _m_oih_from_shift(
+            float(best_xp[0]),
+            float(best_xp[1]),
+            float(best_xp[2]),
+            float(best_xp[3]),
+            float(best_xp[4]),
+        ), dict(curls)
+        if abs(float(best_xp[5])) > 1e-6:
+            c_pc["pinky-finger-phalanx-proximal"] = round(
+                c_pc.get("pinky-finger-phalanx-proximal", 0.0) + float(best_xp[5]), 2
+            )
+        sdf_pc, vw_pc, vp_pc, pt_pc, palm_pc = _metrics_from_state(m_pc, c_pc)
+        if _phys_ok(sdf_pc, vw_pc, vp_pc, pt_pc):
+            reg_pc = _region_count(sdf_pc)
+            pen_pc = max(0.0, -float(sdf_pc.min())) * 1000.0
+            if reg_pc >= best_regions and reg_pc >= 11 and palm_pc + 1e-6 < best_palm:
+                m_oih_new, curls = m_pc, c_pc
+                best_regions, best_palm, best_pen = reg_pc, palm_pc, pen_pc
+                oih_shift_mm = (float(best_xp[0]), float(best_xp[1]), float(best_xp[2]))
+                oih_drx, oih_drz = float(best_xp[3]), float(best_xp[4])
+
+        palm_squeeze_joints = (
+            "pinky-finger-phalanx-proximal",
+            "pinky-finger-phalanx-intermediate",
+            "ring-finger-phalanx-proximal",
+            "middle-finger-phalanx-proximal",
+            "index-finger-phalanx-proximal",
+        )
+        for _ in range(24):
+            if best_palm <= palm_shell_m + 1e-6:
+                break
+            stepped = False
+            for joint in palm_squeeze_joints:
+                for extra in (1.5, 2.5, 4.0):
+                    tc = dict(curls)
+                    tc[joint] = round(tc.get(joint, 0.0) + extra, 2)
+                    sdf_g, vw_g, vp_g, pt_g, palm_g = _metrics_from_state(m_oih_new, tc)
+                    if not _phys_ok(sdf_g, vw_g, vp_g, pt_g):
+                        continue
+                    reg_g = _region_count(sdf_g)
+                    pen_g = max(0.0, -float(sdf_g.min())) * 1000.0
+                    if reg_g >= 11 and reg_g >= best_regions - 1 and palm_g + 1e-6 < best_palm:
+                        curls = tc
+                        best_regions, best_palm, best_pen = max(best_regions, reg_g), palm_g, pen_g
+                        stepped = True
+                        break
+                if stepped:
+                    break
+            if not stepped:
+                break
 
     s_final, Vw, Vp_final, pose_out, _ = _metrics_from_state(m_oih_new, curls)
     zf_mm, rf_mm = _hand_extents_mm(hand, pose_out)

@@ -125,7 +125,9 @@ def test_engine_power_grip_fit_respects_penetration_cap() -> None:
         grip=CylinderGripTarget(diameter_mm=d, y_range_m=(-0.056, 0.036), table_y_m=-0.056),
     )
     assert float(met["all_hand_max_penetration_mm"]) <= CONTACT_SHELL_MM + 1e-6
-    assert evaluate_power_grip_quality(met)
+    quality = evaluate_power_grip_quality(met)
+    assert any("regions within" in r for r in quality), f"expected region quota RED: {quality}"
+    assert any("palm" in r for r in quality), f"expected palm contact RED: {quality}"
 
 
 def test_agent_c_targets_not_weakened() -> None:
