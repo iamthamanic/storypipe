@@ -597,7 +597,11 @@ def sample_skinned_clip(
             hand_world = _mat_lerp_rigid(hand_from, hand_at_place, local)
             prop_world = _mat_mul(hand_world, t_oih)
         else:  # release
-            from .spatial_geometry import release_finger_open_u, release_wrist_table_lift_m
+            from .spatial_geometry import (
+                release_finger_open_u,
+                release_hand_world_ty,
+                release_wrist_table_lift_m,
+            )
 
             open_u = release_finger_open_u(local)
             wrist_u = max(0.0, (local - 0.55) / 0.45) if local > 0.55 else 0.0
@@ -613,12 +617,17 @@ def sample_skinned_clip(
                 pz = float(hand_at_place[14] - prop_place[14])
                 pn = math.hypot(px, pz) or 1.0
                 hand_release[12] = hand_at_place[12] + 0.075 * (px / pn)
-                hand_release[13] = hand_at_place[13] + 0.015 + lift_open
+                hand_release[13] = hand_at_place[13] + 0.015
                 hand_release[14] = hand_at_place[14] + 0.075 * (pz / pn)
             else:
                 hand_release[14] = hand_at_place[14] + 0.05
-                hand_release[13] = hand_at_place[13] + lift_open
             hand_world = _mat_lerp_rigid(hand_at_place, hand_release, wrist_u)
+            hand_world[13] = release_hand_world_ty(
+                place_ty=float(hand_at_place[13]),
+                withdraw_ty=float(hand_release[13]),
+                table_lift_m=lift_open,
+                wrist_withdraw_u=wrist_u,
+            )
             prop_world = prop_place
             linked = False
             bones = blend_bones_staggered_release(pose, open_progress=open_u)

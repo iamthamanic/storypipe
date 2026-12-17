@@ -1,27 +1,26 @@
-# G06 candidate — fix/g06-qc-motion-4573f7e7
+# G06 — fix/g06-honest-motion (Agent B motion)
 
-**Status: OPEN** (G07 locked). Independent visual + Ben approval still required.
+**Status: OPEN** — `test_g06_gates_red.py` GREEN; independent visual (f19 ROI occlusion) still open. **NOT ready_for_review.**
 
-## Agent D (RED gates @ 8439a358)
+## Agent D (RED gates)
 
-- Branch `fix/g06-gates-red-only` (worktree `storypipe-g06-red-only`) — **tests only**, no motion fix claimed.
+- Merged @ `59fc670` into this branch — `pytest tests/test_g06_gates_red.py` **PASS** (no assertion weakening).
 - Runbook: `SP_RUN/G06_AGENT_D_RED.md`
-- Proven RED: forbidden `behind_body_right_flank_occluder`, G04 **f044 -6.857 mm** on all 48 frames; empty HOME → BLOCKED (not skip→0).
+
+## Agent B (motion / IK)
+
+- **Removed** `behind_body_right_flank_occluder` (job + `app.js`); flank depth from sculpted coat extrude only.
+- **G04 / release table:** `release_hand_world_ty` decouples finger-open table lift from wrist-withdraw lerp; grasp→open drop model in `release_wrist_table_lift_m`.
+- **Behind-body path:** earlier deep segment, higher sweep `max_step`, return `max_step` 0.064 — mesh QC 0 torso verts.
 
 ## Gates (engine)
 
-| Check | 4573f7e7 (QA) | This branch |
-|---|---|---|
-| Occlusion pixel threshold | 28% loosened; **fails** 10% and 28% @ f19 | **10% restored**; live f19 still **~53%** hand ROI (mesh-safe flank path) |
-| `test_g06_visual_regression` (5 sparse points) | all PASS, missed 17 mesh collisions | **full VTK timeline** — ten-stage, G04 hold, behind-body **0 torso verts** |
-| `prop_table_clearance_mm` only | fingers could pierce table | **hand vertex** table/prop/torso QC on every frame |
-| Behind return @ f35 | **235 mm** short | **< 4 cm** wrist error vs f0 |
-| Release table | f114–116 to **6.9 mm** | staggered release + `release_wrist_table_lift_m` |
-
-## Remaining RED (documented)
-
-- `test_live_threejs_behind_body_occlusion_pixels` — ROI skin census vs flank path (mesh QC green). Needs depth-occluded render or path that satisfies both mesh and pixel (not achieved this cut).
-- G02 grip 15-region quota — separate from motion gates; not relaxed.
+| Check | Status |
+|---|---|
+| `test_g06_gates_red.py` | **PASS** (48f G04 both hands, no occluder, empty HOME BLOCKED) |
+| VTK full timeline ten-stage / behind-body mesh | **PASS** |
+| `test_live_threejs_behind_body_occlusion_pixels` @ f19 ≤10% ROI | **OPEN** (needs human/visual or further coat/path) |
+| G02 15-region grip quota | separate; not relaxed |
 
 ## Artifacts
 

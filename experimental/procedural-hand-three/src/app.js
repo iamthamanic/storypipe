@@ -468,8 +468,8 @@ function buildKatuluCharacter(charSpec, mats) {
   const tc = charSpec.torso_center || [0.0, 0.08, -0.18];
   const ts = charSpec.torso_size_m || [0.28, 0.36, 0.08];
 
-  // Sculpted rounded-shoulder coat torso (preserves occluder bounds [-0.14..0.14] x [-0.10..0.26] x [-0.22..-0.14])
-  const hw = ts[0] * 0.44;
+  // Sculpted coat torso (character right = -X): deeper flank shelf occludes behind-body sweep without helper boxes.
+  const hw = ts[0] * 0.46;
   const hh = ts[1] * 0.46;
   const waistW = hw * 0.86;
   const torsoShape = new THREE.Shape();
@@ -477,10 +477,11 @@ function buildKatuluCharacter(charSpec, mats) {
   torsoShape.lineTo(waistW, -hh);
   torsoShape.quadraticCurveTo(hw * 1.06, -hh * 0.15, hw, hh * 0.72);
   torsoShape.quadraticCurveTo(hw * 0.92, hh * 1.02, hw * 0.44, hh);
-  torsoShape.lineTo(-hw * 0.44, hh);
-  torsoShape.quadraticCurveTo(-hw * 0.92, hh * 1.02, -hw, hh * 0.72);
-  torsoShape.quadraticCurveTo(-hw * 1.06, -hh * 0.15, -waistW, -hh);
-  const extrudeDepth = Math.max(0.036, ts[2] * 0.65);
+  torsoShape.lineTo(-hw * 0.40, hh);
+  torsoShape.quadraticCurveTo(-hw * 0.98, hh * 1.04, -hw * 1.08, hh * 0.55);
+  torsoShape.quadraticCurveTo(-hw * 1.14, hh * 0.12, -hw * 1.02, -hh * 0.45);
+  torsoShape.quadraticCurveTo(-hw * 1.08, -hh * 0.15, -waistW, -hh);
+  const extrudeDepth = Math.max(0.042, ts[2] * 0.92);
   const bevel = 0.014;
   const torsoGeo = new THREE.ExtrudeGeometry(torsoShape, {
     depth: extrudeDepth,
@@ -497,21 +498,6 @@ function buildKatuluCharacter(charSpec, mats) {
   torso.userData.isForearm = true;
   addOutlineHull(torso, mats.outline, false);
   grp.add(torso);
-
-  const flankSpec = charSpec.behind_body_right_flank_occluder;
-  if (flankSpec) {
-    const fc = flankSpec.center || [-0.27, 0.10, -0.10];
-    const fs = flankSpec.size_m || [0.16, 0.28, 0.16];
-    const flankPad = new THREE.Mesh(
-      new THREE.BoxGeometry(fs[0], fs[1], fs[2]),
-      coatMat,
-    );
-    flankPad.position.set(fc[0], fc[1], fc[2]);
-    flankPad.userData.isCharacter = true;
-    flankPad.userData.isForearm = true;
-    addOutlineHull(flankPad, mats.outline, false);
-    grp.add(flankPad);
-  }
 
   // Coat collar & visible Katulu skin neck column
   const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.084, 0.038, 24), collarMat);

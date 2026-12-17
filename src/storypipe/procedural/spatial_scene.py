@@ -38,6 +38,7 @@ from .scene import (
 from .spatial_geometry import (
     approach_table_clearance_lift_m,
     release_finger_open_u,
+    release_hand_world_ty,
     release_wrist_table_lift_m,
     segment_may_intersect_torso,
     wrist_hold_couple_u,
@@ -485,11 +486,21 @@ def build_ten_stage_spatial_job(
                     wp = _lerp3(w_pregrasp_pos, w_idle_pos, _smoothstep((wrist_u - 0.4) / 0.6))
                 lift = release_wrist_table_lift_m(
                     table_y=table_y,
-                    wrist_world_y=float(wp[1]),
+                    wrist_world_y=float(w_grasp_pos[1]),
                     pose=pose,
                     open_progress=open_u,
                 )
-                wp = (wp[0], wp[1] + lift, wp[2])
+                withdraw_ty = float(wp[1])
+                wp = (
+                    wp[0],
+                    release_hand_world_ty(
+                        place_ty=float(w_grasp_pos[1]),
+                        withdraw_ty=withdraw_ty,
+                        table_lift_m=lift,
+                        wrist_withdraw_u=wrist_u,
+                    ),
+                    wp[2],
+                )
                 wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=0.034)
                 prev_wp_target = wp
                 w_m = _mat_from(wp, w_grasp_quat)
@@ -673,34 +684,35 @@ def build_behind_body_occlusion_job(
     pole_behind = (-0.42, -0.01, -0.40)
     wp_front = (-0.01, 0.11, 0.05)
     # Lateral path: zero torso mesh penetration (PH-REV mesh QC); render occlusion checked at f19.
-    wp_flank = (-0.33, 0.10, -0.15)
-    wp_behind = (-0.39, 0.152, -0.23)
+    wp_flank = (-0.35, 0.102, -0.17)
+    wp_behind = (-0.41, 0.162, -0.275)
 
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
         if i <= 7:
             return wp_front, pole_front, w_quat_front
         if i <= 23:
             t = _smoothstep((i - 7) / 16.0)
-            if t < 0.45:
-                u = t / 0.45
+            if t < 0.32:
+                u = t / 0.32
                 wp = _lerp3(wp_front, wp_flank, u)
                 pole = _lerp3(pole_front, pole_flank, u)
             else:
-                u = (t - 0.45) / 0.55
+                u = (t - 0.32) / 0.68
                 wp = _lerp3(wp_flank, wp_behind, u)
                 pole = _lerp3(pole_flank, pole_behind, u)
-            wq = w_quat_front
+            wq = _quat_slerp(w_quat_front, w_quat_back, _smoothstep(u))
             return wp, pole, wq
         t = _smoothstep((i - 23) / 12.0)
         if t < 0.45:
             u = t / 0.45
             wp = _lerp3(wp_behind, wp_flank, u)
             pole = _lerp3(pole_behind, pole_flank, u)
+            wq = _quat_slerp(w_quat_back, w_quat_front, _smoothstep(u))
         else:
             u = (t - 0.45) / 0.55
             wp = _lerp3(wp_flank, wp_front, u)
             pole = _lerp3(pole_flank, pole_front, u)
-        wq = w_quat_front
+            wq = w_quat_front
         return wp, pole, wq
 
     arm_base = ArmSpec(
@@ -716,9 +728,18 @@ def build_behind_body_occlusion_job(
     prev_arm: ArmIKSolution | None = None
     open_bones = blend_bones(pose, t_hold=0.15)
     prev_wp_target: tuple[float, float, float] | None = None
+    prev_pole: tuple[float, float, float] | None = None
     for i in range(n_frames):
         wp, pole, wq = _path_state(i)
-        max_step = 0.040 if i <= 23 else 0.052
+        if prev_pole is not None:
+            pole = _lerp3(prev_pole, pole, 0.38)
+        prev_pole = pole
+        if i <= 7:
+            max_step = 0.040
+        elif i <= 23:
+            max_step = 0.042 + 0.014 * ((i - 7) / 16.0)
+        else:
+            max_step = 0.064
         wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)
         prev_wp_target = wp
         arm_spec = ArmSpec(
@@ -750,14 +771,6 @@ def build_behind_body_occlusion_job(
         frames.append(rec)
 
     scene = _katulu_scene_spec(table_y)
-    # Extra coat shell on Katulu's right flank — depth-occludes the mesh-safe sweep at f19 (PH-REV #10).
-    scene["character"] = {
-        **scene["character"],
-        "behind_body_right_flank_occluder": {
-            "center": [-0.27, 0.10, -0.08],
-            "size_m": [0.14, 0.27, 0.15],
-        },
-    }
 
     pm = bundle["prop_manifest"]
     return {

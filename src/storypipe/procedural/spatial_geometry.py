@@ -18,20 +18,41 @@ TORSO_Z_BACK = -0.22
 _DEFAULT_OPEN_HAND_DROP_M = 0.052
 
 
-def open_hand_drop_below_wrist_m(pose: dict | None) -> float:
-    """Estimate how far the open hand extends below the wrist in hand-local Y (negative)."""
-    if not pose:
-        return _DEFAULT_OPEN_HAND_DROP_M
+def _finger_min_y_m(bones: list[dict]) -> float | None:
     mins: list[float] = []
-    for b in pose.get("bones") or []:
+    for b in bones:
         name = str(b.get("name") or "")
         if "tip" in name or "distal" in name or "metacarpal" in name:
             pos = b.get("restPosition") or b.get("position")
             if pos and len(pos) >= 2:
                 mins.append(float(pos[1]))
-    if not mins:
+    return min(mins) if mins else None
+
+
+def open_hand_drop_below_wrist_m(pose: dict | None) -> float:
+    """Estimate how far the open hand extends below the wrist in hand-local Y (negative)."""
+    if not pose:
         return _DEFAULT_OPEN_HAND_DROP_M
-    return max(_DEFAULT_OPEN_HAND_DROP_M, -min(mins))
+    mins_y = _finger_min_y_m(pose.get("bones") or [])
+    if mins_y is None:
+        return _DEFAULT_OPEN_HAND_DROP_M
+    return max(_DEFAULT_OPEN_HAND_DROP_M, -mins_y)
+
+
+def grasp_hand_drop_below_wrist_m(pose: dict | None) -> float:
+    """Hold-pose extent below wrist (curled grasp — usually less than open-hand drop)."""
+    if not pose:
+        return _DEFAULT_OPEN_HAND_DROP_M * 0.55
+    mins: list[float] = []
+    for b in pose.get("bones") or []:
+        name = str(b.get("name") or "")
+        if "tip" in name or "distal" in name or "metacarpal" in name:
+            pos = b.get("position")
+            if pos and len(pos) >= 2:
+                mins.append(float(pos[1]))
+    if not mins:
+        return _DEFAULT_OPEN_HAND_DROP_M * 0.55
+    return max(_DEFAULT_OPEN_HAND_DROP_M * 0.35, -min(mins))
 
 
 def approach_table_clearance_lift_m(
@@ -109,10 +130,24 @@ def release_wrist_table_lift_m(
     margin_mm: float = 0.1,
 ) -> float:
     """Lift wrist while digits open so deformed mesh stays above the table."""
-    drop = open_hand_drop_below_wrist_m(pose)
     u = max(0.0, min(1.0, float(open_progress)))
-    effective_drop = drop * (1.0 - 0.15 * u)
+    grasp_drop = grasp_hand_drop_below_wrist_m(pose)
+    open_drop = open_hand_drop_below_wrist_m(pose)
+    effective_drop = grasp_drop + (open_drop - grasp_drop) * u
     margin_m = margin_mm / 1000.0
     bottom_y = wrist_world_y - effective_drop
     need = (table_y + margin_m) - bottom_y
     return max(0.0, float(need))
+
+
+def release_hand_world_ty(
+    *,
+    place_ty: float,
+    withdraw_ty: float,
+    table_lift_m: float,
+    wrist_withdraw_u: float,
+) -> float:
+    """Compose release wrist height: table clearance tracks finger open; withdraw lags."""
+    u = max(0.0, min(1.0, float(wrist_withdraw_u)))
+    extra_withdraw = (float(withdraw_ty) - float(place_ty)) * u
+    return float(place_ty) + float(table_lift_m) + extra_withdraw
