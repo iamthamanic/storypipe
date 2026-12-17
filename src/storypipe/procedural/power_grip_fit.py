@@ -7,6 +7,7 @@ Fits a validated Cup retarget pose to any compatible cylindrical grip zone
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -592,11 +593,27 @@ def fit_power_grip_cylinder(
             return True
         return False
 
-    def _polish_curls_for_oih(m_try: np.ndarray, start_c: dict[str, float]) -> tuple[dict[str, float], int, float, float] | None:
-        test_c = dict(start_c)
+    def _joints_missing_shell(sdf: np.ndarray) -> list[str]:
+        joint_to_bone = {j: j for j in coverage_joints}
+        out: list[str] = []
         for joint in coverage_joints:
+            bone = joint_to_bone[joint]
+            mask = dom_name == bone
+            if np.any(mask) and float(np.abs(sdf[mask]).min()) > 0.002:
+                out.append(joint)
+        return out
+
+    def _polish_curls_for_oih(
+        m_try: np.ndarray,
+        start_c: dict[str, float],
+        *,
+        joints: list[str] | None = None,
+    ) -> tuple[dict[str, float], int, float, float] | None:
+        test_c = dict(start_c)
+        todo = joints or coverage_joints
+        for joint in todo:
             lo, hi, pick = 0.0, 28.0, 0.0
-            for _ in range(9):
+            for _ in range(8):
                 mid = 0.5 * (lo + hi)
                 tc = dict(test_c)
                 tc[joint] = round(tc.get(joint, 0.0) + mid, 2)
@@ -615,21 +632,48 @@ def fit_power_grip_cylinder(
         pen = max(0.0, -float(sdf.min())) * 1000.0
         return test_c, regions, palm_gap_m, pen
 
-    for tx_mm in (-15.0, -9.0, -3.0, 0.0, 3.0, 9.0, 15.0):
-        for ty_mm in (-9.0, -3.0, 3.0, 9.0):
-            for tz_mm in (-4.0, 0.0, 4.0):
-                for drx, drz in ((0.0, 0.0), (-0.08, 0.0), (0.08, 0.0), (0.0, -0.08), (0.0, 0.08)):
-                    m_try = _m_oih_from_shift(tx_mm, ty_mm, tz_mm, drx, drz)
-                    polished = _polish_curls_for_oih(m_try, curls)
-                    if polished is None:
-                        continue
-                    test_c, regions, palm_gap_m, pen = polished
-                    if _better(regions, palm_gap_m, pen):
-                        m_oih_new = m_try
-                        curls = test_c
-                        best_regions, best_palm, best_pen = regions, palm_gap_m, pen
-                        oih_shift_mm = (tx_mm, ty_mm, tz_mm)
-                        oih_drx, oih_drz = drx, drz
+    # Fast path: polish missing regions at current OIH, then small OIH sweep.
+    sdf0, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
+    miss = _joints_missing_shell(sdf0)
+    polished0 = _polish_curls_for_oih(m_oih_new, curls, joints=miss or coverage_joints)
+    if polished0 is not None:
+        test_c, regions, palm_gap_m, pen = polished0
+        if _better(regions, palm_gap_m, pen):
+            curls = test_c
+            best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+
+    for tx_mm in (-9.0, 0.0, 9.0):
+        for ty_mm in (-4.0, 4.0):
+            m_try = _m_oih_from_shift(tx_mm, ty_mm, 0.0)
+            sdf_t, _, _, _, _ = _metrics_from_state(m_try, curls)
+            miss_t = _joints_missing_shell(sdf_t)
+            polished = _polish_curls_for_oih(m_try, curls, joints=miss_t or None)
+            if polished is None:
+                continue
+            test_c, regions, palm_gap_m, pen = polished
+            if _better(regions, palm_gap_m, pen):
+                m_oih_new = m_try
+                curls = test_c
+                best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+                oih_shift_mm = (tx_mm, ty_mm, 0.0)
+
+    if os.environ.get("STORYPIPE_GRIP_DEEP_COVERAGE") == "1":
+        for tx_mm in (-12.0, -6.0, 6.0, 12.0):
+            for ty_mm in (-6.0, 0.0, 6.0):
+                for tz_mm in (-3.0, 3.0):
+                    for drx, drz in ((0.0, 0.0), (-0.07, 0.07)):
+                        m_try = _m_oih_from_shift(tx_mm, ty_mm, tz_mm, drx, drz)
+                        sdf_t, _, _, _, _ = _metrics_from_state(m_try, curls)
+                        polished = _polish_curls_for_oih(m_try, curls, joints=_joints_missing_shell(sdf_t) or None)
+                        if polished is None:
+                            continue
+                        test_c, regions, palm_gap_m, pen = polished
+                        if _better(regions, palm_gap_m, pen):
+                            m_oih_new = m_try
+                            curls = test_c
+                            best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+                            oih_shift_mm = (tx_mm, ty_mm, tz_mm)
+                            oih_drx, oih_drz = drx, drz
 
     s_final, Vw, Vp_final, pose_out, _ = _metrics_from_state(m_oih_new, curls)
     zf_mm, rf_mm = _hand_extents_mm(hand, pose_out)
