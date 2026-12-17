@@ -7,12 +7,14 @@ from __future__ import annotations
 import math
 from typing import Iterable
 
-# Katulu torso AABB in shared scene metres (matches spatial_scene occlusion tag).
-TORSO_X_MIN = -0.14
-TORSO_X_MAX = 0.14
+# Katulu torso AABB in shared scene metres — bounds from ``.qa/fixtures/g06/torso_vertices.json``.
+# IK overlap guard uses this closed box (not the half-space behind ``TORSO_Z_BACK``).
+TORSO_X_MIN = -0.139
+TORSO_X_MAX = 0.139
 TORSO_Y_MIN = -0.10
 TORSO_Y_MAX = 0.26
 TORSO_Z_BACK = -0.22
+TORSO_Z_FRONT = -0.14
 
 # Conservative default open-hand drop below wrist origin (rest pose), metres.
 _DEFAULT_OPEN_HAND_DROP_M = 0.052
@@ -74,7 +76,7 @@ def point_in_torso_aabb(x: float, y: float, z: float) -> bool:
     return (
         TORSO_X_MIN <= x <= TORSO_X_MAX
         and TORSO_Y_MIN <= y <= TORSO_Y_MAX
-        and z < TORSO_Z_BACK
+        and TORSO_Z_BACK <= z <= TORSO_Z_FRONT
     )
 
 
