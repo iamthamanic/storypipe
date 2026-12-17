@@ -644,6 +644,17 @@ def fit_power_grip_cylinder(
     if _state_ok(sdf_o, vw_o, vp_o, pt_o):
         reg_o = _region_count(sdf_o)
         pen_o = max(0.0, -float(sdf_o.min())) * 1000.0
+    def _better(regions: int, palm_gap: float, pen: float) -> bool:
+        if regions > best_regions:
+            return True
+        if regions < best_regions:
+            return False
+        if palm_gap + 1e-6 < best_palm:
+            return True
+        if abs(palm_gap - best_palm) < 1e-6 and pen + 1e-6 < best_pen:
+            return True
+        return False
+
         if _better(reg_o, palm_o, pen_o):
             m_oih_new = m_opt
             curls = c_opt
@@ -663,17 +674,6 @@ def fit_power_grip_cylinder(
             if regions > best_regions or (regions == best_regions and palm_gap + 1e-6 < best_palm):
                 curls = test_c
                 best_regions, best_palm, best_pen = regions, palm_gap, max(0.0, -float(sdf.min())) * 1000.0
-
-    def _better(regions: int, palm_gap: float, pen: float) -> bool:
-        if regions > best_regions:
-            return True
-        if regions < best_regions:
-            return False
-        if palm_gap + 1e-6 < best_palm:
-            return True
-        if abs(palm_gap - best_palm) < 1e-6 and pen + 1e-6 < best_pen:
-            return True
-        return False
 
     def _joints_missing_shell(sdf: np.ndarray) -> list[str]:
         joint_to_bone = {j: j for j in coverage_joints}

@@ -35,6 +35,7 @@ from g02b_retarget_cup import (  # noqa: E402
     SkinnedHand,
     compute_wrist_oih,
     measure_grip,
+    sha256_file,
     write_render_job,
 )
 from storypipe.procedural.handhold_grip import validate_prop_grip_compatibility  # noqa: E402
@@ -287,7 +288,7 @@ def build_g02cd_bundle(
 
         summary_sides[side] = {
             "pose_file": str(pose_path.name),
-            "pose_sha256": _sha256_file(pose_path),
+            "pose_sha256": sha256_file(pose_path),
             "uncurled_inscribed_diameter_mm": pre_by_side[side]["m_pre"]["inscribed_diameter_mm"],
             "post_curl_inscribed_diameter_mm": m_post["inscribed_diameter_mm"],
             "distal_5_digits_pass": contact_metrics["distal_5_digits_pass"],
@@ -327,7 +328,7 @@ def build_g02cd_bundle(
     sums: list[str] = []
     for p in sorted(out.rglob("*")):
         if p.is_file() and p.name != "SHA256SUMS.txt":
-            sums.append(f"{_sha256_file(p)}  {p.relative_to(out)}")
+            sums.append(f"{sha256_file(p)}  {p.relative_to(out)}")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
     return summary
 
