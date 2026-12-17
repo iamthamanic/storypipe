@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 from ..errors import StoryPipeError
@@ -37,6 +38,7 @@ from .scene import (
 )
 from .spatial_geometry import (
     approach_table_clearance_lift_m,
+    elbow_pixel_jump,
     release_finger_open_u,
     release_hand_world_ty,
     release_wrist_table_lift_m,
@@ -72,6 +74,40 @@ def _lerp3(a: tuple[float, float, float], b: tuple[float, float, float], t: floa
         a[1] + (b[1] - a[1]) * t,
         a[2] + (b[2] - a[2]) * t,
     )
+
+
+def _behind_body_pole_prev_blend(frame_i: int) -> float:
+    if frame_i == 18:
+        return 0.93
+    return 0.85
+
+
+def _solve_behind_body_frame_with_subbeat(
+    *,
+    frame_i: int,
+    arm_spec: ArmSpec,
+    prev_rec: dict | None,
+    prev_arm: ArmIKSolution | None,
+    solve_kwargs: dict,
+) -> tuple[dict, ArmIKSolution]:
+    scheduled = float(arm_spec.pole_prev_blend)
+
+    def _solve(blend: float) -> tuple[dict, ArmIKSolution]:
+        spec = replace(arm_spec, pole_prev_blend=blend)
+        rec, sol = _solve_frame_record(arm_spec=spec, prev_arm=prev_arm, **solve_kwargs)
+        rec["pole_prev_blend_applied"] = blend
+        return rec, sol
+
+    rec, sol = _solve(scheduled)
+    if prev_rec is not None and elbow_pixel_jump(prev_rec, rec) >= 55.0:
+        for blend in (0.95, 0.94, 0.92):
+            if blend <= scheduled:
+                continue
+            trial, trial_sol = _solve(blend)
+            if elbow_pixel_jump(prev_rec, trial) < 55.0:
+                return trial, trial_sol
+
+    return rec, sol
 
 
 def _eval_waypoint_chain(
@@ -750,6 +786,7 @@ def build_behind_body_occlusion_job(
     open_bones = blend_bones(pose, t_hold=0.15)
     prev_wp_target: tuple[float, float, float] | None = None
     prev_pole: tuple[float, float, float] | None = None
+    prev_rec: dict | None = None
     for i in range(n_frames):
         wp, pole, wq = _path_state(i)
         if prev_pole is not None:
@@ -780,24 +817,35 @@ def build_behind_body_occlusion_job(
             pole_hint_world=pole,
             neutral_arm_dir=arm_base.neutral_arm_dir,
             limits=arm_base.limits,
+            pole_prev_blend=_behind_body_pole_prev_blend(i),
         )
         phase = "front_visible" if (i <= 7 or i >= 29) else ("behind_torso_occluded" if 15 <= i <= 23 else "flank_sweep")
-        rec, prev_arm = _solve_frame_record(
-            i=i,
-            phase=phase,
-            stage_num=1 if phase == "front_visible" else (2 if phase == "flank_sweep" else 3),
-            fps=fps,
-            n_frames=n_frames,
-            arm_spec=arm_spec,
-            wrist_mat4_target=_mat_from_trs(wp, wq, (1.0, 1.0, 1.0)),
-            prop_world_mat4=t_prop_static,
-            bones=open_bones,
-            linked=False,
-            grip_zone=grip_zone,
-            cam=cam,
-            prev_arm=prev_arm,
-            camera_cut="front",
-        )
+        solve_kwargs = {
+            "i": i,
+            "phase": phase,
+            "stage_num": 1 if phase == "front_visible" else (2 if phase == "flank_sweep" else 3),
+            "fps": fps,
+            "n_frames": n_frames,
+            "wrist_mat4_target": _mat_from_trs(wp, wq, (1.0, 1.0, 1.0)),
+            "prop_world_mat4": t_prop_static,
+            "bones": open_bones,
+            "linked": False,
+            "grip_zone": grip_zone,
+            "cam": cam,
+            "camera_cut": "front",
+        }
+        if 19 <= i <= 24:
+            rec, prev_arm = _solve_behind_body_frame_with_subbeat(
+                frame_i=i,
+                arm_spec=arm_spec,
+                prev_rec=prev_rec,
+                prev_arm=prev_arm,
+                solve_kwargs=solve_kwargs,
+            )
+        else:
+            rec, prev_arm = _solve_frame_record(arm_spec=arm_spec, prev_arm=prev_arm, **solve_kwargs)
+            rec["pole_prev_blend_applied"] = float(arm_spec.pole_prev_blend)
+        prev_rec = rec
         frames.append(rec)
 
     scene = _katulu_scene_spec(table_y)
