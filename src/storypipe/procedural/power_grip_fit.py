@@ -1054,6 +1054,8 @@ def fit_power_grip_cylinder(
 
     if best_regions == 10 and side == "left":
         for joint, extra_hi in (
+            ("thumb-metacarpal", 32.0),
+            ("thumb-phalanx-proximal", 16.0),
             ("middle-finger-phalanx-intermediate", 18.0),
             ("index-finger-phalanx-distal", 22.0),
             ("middle-finger-phalanx-proximal", 10.0),
@@ -1082,6 +1084,42 @@ def fit_power_grip_cylinder(
                         break
             if best_regions >= 11:
                 break
+
+    if best_regions == 10 and side == "left":
+        sdf_tm, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
+        mc_m = dom_name == "thumb-metacarpal"
+        if np.any(mc_m) and float(np.abs(sdf_tm[mc_m]).min()) * 1000.0 > 2.0:
+            for sign in (1.0, -1.0):
+                for drz_try in (oih_drz, oih_drz + 0.09, oih_drz - 0.09):
+                    for mc_extra in (4.0, 8.0, 12.0, 16.0, 20.0, 24.0):
+                        tc = dict(curls)
+                        tc["thumb-metacarpal"] = round(
+                            tc.get("thumb-metacarpal", 0.0) + sign * mc_extra, 2
+                        )
+                        m_try = _m_oih_from_shift(
+                            float(oih_shift_mm[0]),
+                            float(oih_shift_mm[1]),
+                            float(oih_shift_mm[2]),
+                            oih_drx,
+                            drz_try,
+                        )
+                        sdf_t, vw_t, vp_t, pt_t, palm_t = _metrics_from_state(m_try, tc)
+                        if not _phys_ok(sdf_t, vw_t, vp_t, pt_t):
+                            continue
+                        reg_t = _region_count(sdf_t)
+                        if reg_t < best_regions:
+                            continue
+                        pen_t = max(0.0, -float(sdf_t.min())) * 1000.0
+                        if _better(reg_t, palm_t, pen_t) or reg_t >= 11:
+                            m_oih_new, curls = m_try, tc
+                            oih_drz = drz_try
+                            best_regions, best_palm, best_pen = reg_t, palm_t, pen_t
+                            if reg_t >= 11:
+                                break
+                    if best_regions >= 11:
+                        break
+                if best_regions >= 11:
+                    break
 
     if best_palm > 0.002 and best_pen > 1.4:
         sdf_w, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
