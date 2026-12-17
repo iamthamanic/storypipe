@@ -847,7 +847,9 @@ def build_behind_body_occlusion_job(
         u_pole = _smoothstep((i - 23) / 25.0)
         wp = _eval_waypoint_chain(wps_out, path_u_out, u)
         pole = _eval_waypoint_chain(poles_out, path_u_pole_out, u_pole)
-        wq = _quat_slerp(w_quat_back, w_quat_front, u) if u < 0.72 else w_quat_front
+        # Homing wrist quat to front faster than wrist path so return flank passes flex cap.
+        u_wq = _smoothstep(min(1.0, u / 0.38))
+        wq = _quat_slerp(w_quat_back, w_quat_front, u_wq)
         return wp, pole, wq
 
     arm_base = ArmSpec(
