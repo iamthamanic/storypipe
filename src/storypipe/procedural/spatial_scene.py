@@ -757,10 +757,15 @@ def build_behind_body_occlusion_job(
             max_step = 0.042 + 0.014 * ((i - 7) / 16.0)
         elif i <= 22:
             max_step = 0.055 + 0.0146 * _smoothstep((i - 16) / 6.0)
+            # Tuck frames: micro-ease wrist clamp (keeps f19 pixel ROI; shaves elbow jump).
+            if i in (18, 19):
+                max_step *= 0.998
         elif i <= 23:
             max_step = 0.060
+        elif i <= 28:
+            max_step = 0.086
         else:
-            max_step = 0.064
+            max_step = 0.094
         wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)
         prev_wp_target = wp
         arm_spec = ArmSpec(

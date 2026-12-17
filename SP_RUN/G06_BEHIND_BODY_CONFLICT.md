@@ -1,6 +1,6 @@
 # G06 behind-body — honest occlusion vs VTK torso mesh
 
-**Status:** VTK + pixel gates **PASS** on `fix/g06-honest-motion`; elbow tuck transition **~0.7 px** over cap at f18→f19. **NOT `ready_for_review`.**
+**Status:** VTK + pixel + return-reach **PASS**; elbow tuck **~0.6 px** over cap (55.6 vs 55); analytic overlap **9 frames**. **NOT `ready_for_review`.**
 
 ## Motion fix (Agent B)
 
@@ -15,7 +15,8 @@
 | `test_g06_gates_red.py` (all mandatory) | **PASS** |
 | `test_red_behind_body_full_timeline_real_torso_mesh_no_penetration` | **PASS** (0 torso verts all frames) |
 | `test_live_threejs_behind_body_occlusion_pixels` @ f19 | **PASS** (≤10% hand-skin ROI vs f02) |
-| `test_g06_behind_body_elbow_continuity` | **OPEN** — **55.7 px** f18→f19 (cap 55); f13→f14 now under cap |
+| `test_g06_behind_body_elbow_continuity` | **OPEN** — **55.6 px** f18→f19 (cap 55); tuck `max_step*=0.998` |
+| `arm_torso_overlap` (analytic) | **OPEN** — 9 frames; need lateral elbow through medial tuck without breaking f19 ROI |
 
 ## Remaining
 

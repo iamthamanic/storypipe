@@ -87,6 +87,10 @@ def segment_may_intersect_torso(
     """Coarse test: sample upper-arm + forearm segment against torso AABB."""
     a = tuple(float(v) for v in p0)
     b = tuple(float(v) for v in p1)
+    if a[0] <= TORSO_X_MIN and b[0] <= TORSO_X_MIN:
+        return False
+    if a[0] >= TORSO_X_MAX and b[0] >= TORSO_X_MAX:
+        return False
     for k in range(samples + 1):
         t = k / max(1, samples)
         x = a[0] + (b[0] - a[0]) * t
