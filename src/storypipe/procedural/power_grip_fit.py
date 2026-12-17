@@ -7,6 +7,7 @@ Fits a validated Cup retarget pose to any compatible cylindrical grip zone
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -499,8 +500,11 @@ def fit_power_grip_cylinder(
         palm_gap_m = float(np.min(sdf[palm_mask][sdf[palm_mask] > 0])) if np.any(sdf[palm_mask] > 0) else 0.0
         return sdf, vw, vp, p, palm_gap_m
 
-    # Distal curls stay fixed after phase 2 — only add closure on proximal/intermediate + thumb.
+    curl_after_close = dict(curls)
+
+    # Distal curls trimmed in coupled phase; proximal/intermediate + wrist + thumb metacarpal.
     coverage_joints = [
+        "wrist",
         "thumb-metacarpal",
         "thumb-phalanx-proximal",
         "index-finger-phalanx-proximal",
@@ -557,7 +561,7 @@ def fit_power_grip_cylinder(
             return False
         for db in dist_bones:
             dm = dom_name == db
-            if np.any(dm) and float(np.abs(sdf[dm]).min()) > 0.0025:
+            if np.any(dm) and float(np.abs(sdf[dm]).min()) > 0.0020:
                 return False
         return True
 
@@ -567,6 +571,96 @@ def fit_power_grip_cylinder(
         return _region_count(sdf), palm_gap, pen
 
     best_regions, best_palm, best_pen = _snapshot(m_oih_new, curls)
+
+    # Phase 3: joint-aware coupled OIH rigid shift + wrist FK + proximal/intermediate + distal trim.
+    n_cov = len(coverage_joints)
+    n_dist = len(dist_bones)
+    curl_anchor = dict(curl_after_close)
+
+    def _coupled_from_x(x: np.ndarray) -> tuple[np.ndarray, dict[str, float]]:
+        tx_mm, ty_mm, tz_mm, drx, drz = (float(v) for v in x[:5])
+        m_try = _m_oih_from_shift(tx_mm, ty_mm, tz_mm, drx, drz)
+        test_c = dict(curl_anchor)
+        off = 5
+        for i, jn in enumerate(coverage_joints):
+            delta = float(x[off + i])
+            if jn == "wrist":
+                delta = max(-18.0, min(18.0, delta))
+            else:
+                delta = max(0.0, min(26.0, delta))
+            if abs(delta) > 1e-6:
+                test_c[jn] = round(test_c.get(jn, 0.0) + delta, 2)
+        off2 = off + n_cov
+        for i, jn in enumerate(dist_bones):
+            delta = max(-12.0, min(8.0, float(x[off2 + i])))
+            if abs(delta) > 1e-6:
+                test_c[jn] = round(test_c.get(jn, 0.0) + delta, 2)
+        return m_try, test_c
+
+    def _coupled_loss(x: np.ndarray) -> float:
+        if np.any(np.abs(x[:3]) > 22.0) or np.any(np.abs(x[3:5]) > 0.16):
+            return 1e9
+        m_try, test_c = _coupled_from_x(x)
+        sdf, vw, vp, pt, palm_gap_m = _metrics_from_state(m_try, test_c)
+        pen_mm = max(0.0, -float(sdf.min())) * 1000.0
+        palm_mm = palm_gap_m * 1000.0
+        if not _state_ok(sdf, vw, vp, pt):
+            return 1e7 + pen_mm * 3e5 + palm_mm * 1e5
+        regions = _region_count(sdf)
+        lv = -float(regions) * 3e6 + palm_mm * 1.2e5 + pen_mm * 5e3
+        for bone in REGION_BONES_15:
+            bm = dom_name == bone
+            if not np.any(bm):
+                continue
+            g_mm = float(np.abs(sdf[bm]).min()) * 1000.0
+            if g_mm > 2.0:
+                wt = 6e5 if ("proximal" in bone or "metacarpal" in bone) else 3e5
+                lv += ((g_mm - 2.0) * wt) ** 2
+        return lv
+
+    dim = 5 + n_cov + n_dist
+    x_coupled = np.zeros(dim, dtype=float)
+    best_lv = _coupled_loss(x_coupled)
+    best_x = x_coupled.copy()
+    inits = [x_coupled]
+    inits.append(np.concatenate([[8.0, -5.0, 1.0, 0.06, -0.05], np.zeros(n_cov + n_dist)]))
+    w0 = np.zeros(dim, dtype=float)
+    w0[5] = -10.0
+    inits.append(w0)  # wrist pronation/supination only
+    inits.append(np.concatenate([[0.0, 0.0, 0.0, 0.0, 0.0], np.full(n_cov, 6.0), np.full(n_dist, -3.0)]))
+    inits.append(np.concatenate([[-10.0, 6.0, 0.0, -0.07, 0.06], np.full(n_cov, 10.0), np.zeros(n_dist)]))
+    for x0 in inits:
+        res = minimize(
+            _coupled_loss,
+            np.asarray(x0, dtype=float),
+            method="Nelder-Mead",
+            options={"maxiter": 520, "xatol": 0.2, "fatol": 4e3, "adaptive": True},
+        )
+        if float(res.fun) < best_lv:
+            best_lv = float(res.fun)
+            best_x = res.x
+    m_opt, c_opt = _coupled_from_x(best_x)
+    sdf_o, vw_o, vp_o, pt_o, palm_o = _metrics_from_state(m_opt, c_opt)
+    if _state_ok(sdf_o, vw_o, vp_o, pt_o):
+        reg_o = _region_count(sdf_o)
+        pen_o = max(0.0, -float(sdf_o.min())) * 1000.0
+    def _better(regions: int, palm_gap: float, pen: float) -> bool:
+        if regions > best_regions:
+            return True
+        if regions < best_regions:
+            return False
+        if palm_gap + 1e-6 < best_palm:
+            return True
+        if abs(palm_gap - best_palm) < 1e-6 and pen + 1e-6 < best_pen:
+            return True
+        return False
+
+        if _better(reg_o, palm_o, pen_o):
+            m_oih_new = m_opt
+            curls = c_opt
+            best_regions, best_palm, best_pen = reg_o, palm_o, pen_o
+            oih_shift_mm = (float(best_x[0]), float(best_x[1]), float(best_x[2]))
+            oih_drx, oih_drz = float(best_x[3]), float(best_x[4])
 
     for joint in coverage_joints:
         for extra in (2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0):
@@ -581,22 +675,27 @@ def fit_power_grip_cylinder(
                 curls = test_c
                 best_regions, best_palm, best_pen = regions, palm_gap, max(0.0, -float(sdf.min())) * 1000.0
 
-    def _better(regions: int, palm_gap: float, pen: float) -> bool:
-        if regions > best_regions:
-            return True
-        if regions < best_regions:
-            return False
-        if palm_gap + 1e-6 < best_palm:
-            return True
-        if abs(palm_gap - best_palm) < 1e-6 and pen + 1e-6 < best_pen:
-            return True
-        return False
-
-    def _polish_curls_for_oih(m_try: np.ndarray, start_c: dict[str, float]) -> tuple[dict[str, float], int, float, float] | None:
-        test_c = dict(start_c)
+    def _joints_missing_shell(sdf: np.ndarray) -> list[str]:
+        joint_to_bone = {j: j for j in coverage_joints}
+        out: list[str] = []
         for joint in coverage_joints:
+            bone = joint_to_bone[joint]
+            mask = dom_name == bone
+            if np.any(mask) and float(np.abs(sdf[mask]).min()) > 0.002:
+                out.append(joint)
+        return out
+
+    def _polish_curls_for_oih(
+        m_try: np.ndarray,
+        start_c: dict[str, float],
+        *,
+        joints: list[str] | None = None,
+    ) -> tuple[dict[str, float], int, float, float] | None:
+        test_c = dict(start_c)
+        todo = joints or coverage_joints
+        for joint in todo:
             lo, hi, pick = 0.0, 28.0, 0.0
-            for _ in range(9):
+            for _ in range(8):
                 mid = 0.5 * (lo + hi)
                 tc = dict(test_c)
                 tc[joint] = round(tc.get(joint, 0.0) + mid, 2)
@@ -615,21 +714,118 @@ def fit_power_grip_cylinder(
         pen = max(0.0, -float(sdf.min())) * 1000.0
         return test_c, regions, palm_gap_m, pen
 
-    for tx_mm in (-15.0, -9.0, -3.0, 0.0, 3.0, 9.0, 15.0):
-        for ty_mm in (-9.0, -3.0, 3.0, 9.0):
-            for tz_mm in (-4.0, 0.0, 4.0):
-                for drx, drz in ((0.0, 0.0), (-0.08, 0.0), (0.08, 0.0), (0.0, -0.08), (0.0, 0.08)):
-                    m_try = _m_oih_from_shift(tx_mm, ty_mm, tz_mm, drx, drz)
-                    polished = _polish_curls_for_oih(m_try, curls)
-                    if polished is None:
-                        continue
-                    test_c, regions, palm_gap_m, pen = polished
-                    if _better(regions, palm_gap_m, pen):
-                        m_oih_new = m_try
-                        curls = test_c
-                        best_regions, best_palm, best_pen = regions, palm_gap_m, pen
-                        oih_shift_mm = (tx_mm, ty_mm, tz_mm)
-                        oih_drx, oih_drz = drx, drz
+    # Palm-first radial OIH sweep (mesh-backed), then re-run coupled polish at best palm.
+    for tx_mm in np.linspace(-18.0, 18.0, 25):
+        for ty_mm in (-6.0, 0.0, 6.0):
+            m_try = _m_oih_from_shift(float(tx_mm), ty_mm, 0.0)
+            sdf_p, vw_p, vp_p, pt_p, palm_p = _metrics_from_state(m_try, curls)
+            if not _state_ok(sdf_p, vw_p, vp_p, pt_p):
+                continue
+            reg_p = _region_count(sdf_p)
+            pen_p = max(0.0, -float(sdf_p.min())) * 1000.0
+            if _better(reg_p, palm_p, pen_p) or (
+                reg_p >= best_regions and palm_p + 1e-6 < best_palm and pen_p <= 2.0
+            ):
+                m_oih_new = m_try
+                best_regions, best_palm, best_pen = reg_p, palm_p, pen_p
+                oih_shift_mm = (float(tx_mm), ty_mm, 0.0)
+
+    dim = 5 + n_cov + n_dist
+    curl_anchor = dict(curls)
+    x_re = np.zeros(dim, dtype=float)
+    x_re[0], x_re[1], x_re[2] = oih_shift_mm
+    x_re[3], x_re[4] = oih_drx, oih_drz
+    best_lv2 = _coupled_loss(x_re)
+    best_x2 = x_re.copy()
+    for x0 in (x_re, np.concatenate([x_re[:5], np.full(n_cov, 5.0), np.full(n_dist, -2.0)])):
+        res = minimize(_coupled_loss, x0, method="Nelder-Mead", options={"maxiter": 380, "adaptive": True})
+        if float(res.fun) < best_lv2:
+            best_lv2 = float(res.fun)
+            best_x2 = res.x
+    m2, c2 = _coupled_from_x(best_x2)
+    sdf2, vw2, vp2, pt2, palm2 = _metrics_from_state(m2, c2)
+    if _state_ok(sdf2, vw2, vp2, pt2):
+        reg2 = _region_count(sdf2)
+        pen2 = max(0.0, -float(sdf2.min())) * 1000.0
+        if _better(reg2, palm2, pen2):
+            m_oih_new, curls = m2, c2
+            best_regions, best_palm, best_pen = reg2, palm2, pen2
+            oih_shift_mm = (float(best_x2[0]), float(best_x2[1]), float(best_x2[2]))
+            oih_drx, oih_drz = float(best_x2[3]), float(best_x2[4])
+
+    # Fast path: polish missing regions at current OIH, then small OIH sweep.
+    sdf0, _, _, _, _ = _metrics_from_state(m_oih_new, curls)
+    miss = _joints_missing_shell(sdf0)
+    polished0 = _polish_curls_for_oih(m_oih_new, curls, joints=miss or coverage_joints)
+    if polished0 is not None:
+        test_c, regions, palm_gap_m, pen = polished0
+        if _better(regions, palm_gap_m, pen):
+            curls = test_c
+            best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+
+    for tx_mm in (-9.0, 0.0, 9.0):
+        for ty_mm in (-4.0, 4.0):
+            m_try = _m_oih_from_shift(tx_mm, ty_mm, 0.0)
+            sdf_t, _, _, _, _ = _metrics_from_state(m_try, curls)
+            miss_t = _joints_missing_shell(sdf_t)
+            polished = _polish_curls_for_oih(m_try, curls, joints=miss_t or None)
+            if polished is None:
+                continue
+            test_c, regions, palm_gap_m, pen = polished
+            if _better(regions, palm_gap_m, pen):
+                m_oih_new = m_try
+                curls = test_c
+                best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+                oih_shift_mm = (tx_mm, ty_mm, 0.0)
+
+    if os.environ.get("STORYPIPE_GRIP_DEEP_COVERAGE") == "1":
+        for tx_mm in (-12.0, -6.0, 6.0, 12.0):
+            for ty_mm in (-6.0, 0.0, 6.0):
+                for tz_mm in (-3.0, 3.0):
+                    for drx, drz in ((0.0, 0.0), (-0.07, 0.07)):
+                        m_try = _m_oih_from_shift(tx_mm, ty_mm, tz_mm, drx, drz)
+                        sdf_t, _, _, _, _ = _metrics_from_state(m_try, curls)
+                        polished = _polish_curls_for_oih(m_try, curls, joints=_joints_missing_shell(sdf_t) or None)
+                        if polished is None:
+                            continue
+                        test_c, regions, palm_gap_m, pen = polished
+                        if _better(regions, palm_gap_m, pen):
+                            m_oih_new = m_try
+                            curls = test_c
+                            best_regions, best_palm, best_pen = regions, palm_gap_m, pen
+                            oih_shift_mm = (tx_mm, ty_mm, tz_mm)
+                            oih_drx, oih_drz = drx, drz
+
+    def _nudge_oih(m_cur: np.ndarray, dx_mm: float, dy_mm: float, dz_mm: float) -> np.ndarray:
+        t_n = np.eye(4, dtype=float)
+        t_n[:3, 3] = np.array([dx_mm, dy_mm, dz_mm], dtype=float) / 1000.0
+        return m_cur @ np.linalg.inv(t_n)
+
+    # Final palm closure: incremental OIH nudge from current best (after all polish).
+    for dx in np.linspace(-8.0, 8.0, 17):
+        for dy in (-6.0, -3.0, 0.0, 3.0, 6.0):
+            for dz in (-4.0, 0.0, 4.0):
+                m_try = _nudge_oih(m_oih_new, float(dx), dy, dz)
+                sdf_f, vw_f, vp_f, pt_f, palm_f = _metrics_from_state(m_try, curls)
+                if not _state_ok(sdf_f, vw_f, vp_f, pt_f):
+                    continue
+                reg_f = _region_count(sdf_f)
+                pen_f = max(0.0, -float(sdf_f.min())) * 1000.0
+                if reg_f < best_regions - 1:
+                    continue
+                if _better(reg_f, palm_f, pen_f) or (reg_f >= best_regions - 1 and palm_f + 1e-6 < best_palm):
+                    m_oih_new = m_try
+                    best_regions, best_palm, best_pen = reg_f, palm_f, pen_f
+
+    if best_regions < 11:
+        miss_fin = _joints_missing_shell(_metrics_from_state(m_oih_new, curls)[0])
+        fin = _polish_curls_for_oih(m_oih_new, curls, joints=miss_fin or coverage_joints)
+        if fin is not None:
+            test_c, regions, palm_gap_m, pen = fin
+            sdf_f, vw_f, vp_f, pt_f, _ = _metrics_from_state(m_oih_new, test_c)
+            if _state_ok(sdf_f, vw_f, vp_f, pt_f) and _better(regions, palm_gap_m, pen):
+                curls = test_c
+                best_regions, best_palm, best_pen = regions, palm_gap_m, pen
 
     s_final, Vw, Vp_final, pose_out, _ = _metrics_from_state(m_oih_new, curls)
     zf_mm, rf_mm = _hand_extents_mm(hand, pose_out)

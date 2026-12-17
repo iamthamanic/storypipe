@@ -1,30 +1,35 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
-**Branch:** `fix/g06-honest-motion` (post `449fcef` merge)  
-**Status: OPEN — NOT READY_FOR_REVIEW** (grip quota + G05 stale pin; see `SP_RUN/G06_INTEGRATION_AGENT_F.md`).
+**Branch:** `fix/g06-honest-motion` (integration in progress)  
+**Status: OPEN — NOT READY_FOR_REVIEW**
 
-## Motion fix (F-WRIST-NUDGE / F-AABB-vs-MESH)
+## Bugfixes (ChatGPT-confirmed)
 
-- **Torso IK guard** aligns with `.qa/fixtures/g06/torso_vertices.json` closed AABB (`TORSO_Z_BACK`…`TORSO_Z_FRONT`), not the `z < back` half-space that falsely flagged behind-back reach.
-- **Behind-body path** restored to mesh-validated 3-waypoint sweep; **front wrist orientation only** (no back-quaternion slerp — fixes `wrist_flex` 86–142° violations).
-- **Removed lateral wrist nudge**; tuck uses pole sub-beat only (f17–24), preferring `within_limits` + mesh-consistent overlap clearance.
+- **`g02cd_freeze.py`:** `sha256_file` from `g02b_retarget_cup` (was undefined `_sha256_file`).
+- **`power_grip_fit.py`:** `_better()` defined before first use (grip-quality @ `086316c1` `UnboundLocalError`).
 
-## Gates (measured @ local `g02cd_work`, `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`)
+## Spatial reproduction (Three.js @ 640×480, pinned `g02cd_work` assets)
 
-| Gate | Result |
-|------|--------|
-| `test_g06_gates_red.py` (mandatory) | **PASS 7/7** |
-| `test_g06_visual_regression.py` (incl. behind-body VTK + wrist return) | **PASS** |
-| `test_ten_stage_and_occlusion_geometry_invariants` | **PASS** |
-| `test_live_threejs_behind_body_occlusion_pixels` @ f19 | **PASS** |
-| `test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap` | **PASS** |
-| Grip frozen 15-region | **6/15** (re-freeze in flight) |
+| Check | ChatGPT / disputed | Local after hybrid tuck path |
+|--------|-------------------|------------------------------|
+| f19 `hand_skin_pixels_in_roi` vs 10% of f2 | **3017** vs cap **568** | **~337** vs cap **570** (`test_live_threejs_behind_body_occlusion_pixels` **PASS**) |
+| Ten-stage R wrist f41→f42 | **105.69 mm** (disputed) | **14.96 mm** (same job builder @ `1bdfe6d`) |
+
+Behind-body motion: VTK-validated deep tuck inbound (waypoint chain + back wrist quat) + 48f return homing; **no** wrist lateral nudge, **no** test occluders.
+
+## Residual blockers
+
+- **`test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap`:** analytic torso AABB overlap on tuck **f19–f20** (deep tuck vs shallow `1bdfe6d` tradeoff).
+- **Grip:** frozen `g02cd_work` still **6/15** regions; palm **~17–20 mm**; re-freeze required after engine grip merge.
+- **G00–G05 / 9 videos / review ZIP:** not on an evidenced review candidate commit yet.
 
 ## Verify
 
 ```bash
 cd ~/Desktop/arsvivai/2-DEV-PROJEKTE/storypipe
 export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib
+uv run pytest tests/test_g06_engine_regressions.py -q
 uv run pytest tests/test_g06_gates_red.py tests/test_g06_visual_regression.py -q
-uv run pytest tests/test_spatial_hand_arm.py::test_ten_stage_and_occlusion_geometry_invariants -q
+uv run pytest tests/test_spatial_hand_arm.py::test_ten_stage_and_occlusion_geometry_invariants \
+  tests/test_spatial_hand_arm.py::test_live_threejs_behind_body_occlusion_pixels -q
 ```

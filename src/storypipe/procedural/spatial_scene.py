@@ -781,38 +781,53 @@ def build_behind_body_occlusion_job(
     # Sample reference wrist orientations: front-facing vs natural behind-back sweep
     t_prop_ref = prop_world_from_reference((0.0, 0.10, 0.05), up_dir=(0.0, 1.0, 0.0), facing_dir=(math.sin(math.radians(150.0)), 0.0, math.cos(math.radians(150.0))))
     _, w_quat_front, _ = _mat_decompose_trs(solve_wrist_from_prop_grip(t_prop_ref, grip_zone, side="right"))
-    n_frames = 36
+    t_prop_back = prop_world_from_reference(
+        (0.0, 0.10, -0.31),
+        up_dir=(0.0, 1.0, 0.0),
+        facing_dir=(math.sin(math.radians(190.0)), 0.0, math.cos(math.radians(190.0))),
+        roll_deg=42.0,
+        roll_axis_world=(1.0, 0.0, 0.0),
+    )
+    _, w_quat_back, _ = _mat_decompose_trs(solve_wrist_from_prop_grip(t_prop_back, grip_zone, side="right"))
+
+    n_frames = 48
     pole_front = (-0.36, -0.02, -0.18)
-    pole_flank = (-0.46, -0.04, -0.24)
+    pole_flank = (-0.420, -0.006, -0.270)
     pole_behind = (-0.42, -0.01, -0.40)
     wp_front = (-0.01, 0.11, 0.05)
-    # Mesh-validated lateral sweep (no render occluder): VTK torso clearance at peak tuck.
-    wp_flank = (-0.33, 0.10, -0.15)
-    wp_behind = (-0.374, 0.146, -0.224)
+    wp_flank = (-0.38, 0.102, -0.17)
+    wp_tuck_flank = (-0.42, 0.118, -0.215)
+    wp_lat_behind = (-0.39, 0.161, -0.278)
+    wp_deep_behind = (-0.405, 0.155, -0.355)
+    wp_tuck_peak = (-0.17, 0.149, -0.324)
+    pole_lat = (-0.50, -0.01, -0.30)
+    pole_lat_tuck = (-0.72, 0.02, -0.29)
+    pole_deep = (-0.52, 0.0, -0.38)
+    path_u_in = [0.0, 0.30, 0.44, 0.52, 0.58, 1.0]
+    path_u_pole_in = [0.0, 0.32, 0.50, 0.54, 0.88, 1.0]
+    path_u_out = [0.0, 0.30, 0.56, 0.74, 1.0]
+    path_u_pole_out = [0.0, 0.22, 0.42, 0.58, 0.76, 1.0]
+    wps_in = [wp_front, wp_flank, wp_tuck_flank, wp_lat_behind, wp_deep_behind, wp_tuck_peak]
+    wps_out = [wp_tuck_peak, wp_deep_behind, wp_lat_behind, wp_flank, wp_front]
+    poles_in = [pole_front, pole_flank, pole_lat, pole_lat_tuck, pole_lat_tuck, pole_behind]
+    poles_out = [pole_behind, pole_deep, pole_lat_tuck, pole_lat, pole_flank, pole_front]
+
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
         if i <= 7:
             return wp_front, pole_front, w_quat_front
         if i <= 23:
-            t = _smoothstep((i - 7) / 16.0)
-            if t < 0.45:
-                u = t / 0.45
-                wp = _lerp3(wp_front, wp_flank, u)
-                pole = _lerp3(pole_front, pole_flank, u)
-            else:
-                u = (t - 0.45) / 0.55
-                wp = _lerp3(wp_flank, wp_behind, u)
-                pole = _lerp3(pole_flank, pole_behind, u)
-            return wp, pole, w_quat_front
-        t = _smoothstep((i - 23) / 12.0)
-        if t < 0.45:
-            u = t / 0.45
-            wp = _lerp3(wp_behind, wp_flank, u)
-            pole = _lerp3(pole_behind, pole_flank, u)
-        else:
-            u = (t - 0.45) / 0.55
-            wp = _lerp3(wp_flank, wp_front, u)
-            pole = _lerp3(pole_flank, pole_front, u)
-        return wp, pole, w_quat_front
+            u = _smoothstep((i - 7) / 16.0)
+            u_pole = _smoothstep((i - 7) / 19.0)
+            wp = _eval_waypoint_chain(wps_in, path_u_in, u)
+            pole = _eval_waypoint_chain(poles_in, path_u_pole_in, u_pole)
+            wq = _quat_slerp(w_quat_front, w_quat_back, u)
+            return wp, pole, wq
+        u = _smoothstep((i - 23) / 25.0)
+        u_pole = _smoothstep((i - 23) / 25.0)
+        wp = _eval_waypoint_chain(wps_out, path_u_out, u)
+        pole = _eval_waypoint_chain(poles_out, path_u_pole_out, u_pole)
+        wq = _quat_slerp(w_quat_back, w_quat_front, u) if u < 0.72 else w_quat_front
+        return wp, pole, wq
 
     arm_base = ArmSpec(
         side="right",
@@ -827,10 +842,25 @@ def build_behind_body_occlusion_job(
     prev_arm: ArmIKSolution | None = None
     open_bones = blend_bones(pose, t_hold=0.15)
     prev_wp_target: tuple[float, float, float] | None = None
+    prev_pole: tuple[float, float, float] | None = None
     prev_rec: dict | None = None
     for i in range(n_frames):
         wp, pole, wq = _path_state(i)
-        max_step = 0.040 if i <= 23 else 0.052
+        if prev_pole is not None:
+            pole = _lerp3(prev_pole, pole, 0.322)
+        prev_pole = pole
+        if i <= 7:
+            max_step = 0.040
+        elif i <= 16:
+            max_step = 0.042 + 0.014 * ((i - 7) / 16.0)
+        elif i <= 22:
+            max_step = 0.055 + 0.0146 * _smoothstep((i - 16) / 6.0)
+        elif i <= 23:
+            max_step = 0.060
+        elif i <= 28:
+            max_step = 0.046
+        else:
+            max_step = 0.052
         wp = _clamp_wrist_step(prev_wp_target, wp, max_step_m=max_step)
         prev_wp_target = wp
         arm_spec = ArmSpec(
@@ -843,7 +873,7 @@ def build_behind_body_occlusion_job(
             limits=arm_base.limits,
             pole_prev_blend=_behind_body_pole_prev_blend(i) if 17 <= i <= 20 else 0.85,
         )
-        phase = "front_visible" if (i <= 7 or i >= 29) else ("behind_torso_occluded" if 15 <= i <= 23 else "flank_sweep")
+        phase = "front_visible" if (i <= 7 or i >= 38) else ("behind_torso_occluded" if 15 <= i <= 23 else "flank_sweep")
         solve_kwargs = {
             "i": i,
             "phase": phase,
@@ -858,7 +888,7 @@ def build_behind_body_occlusion_job(
             "cam": cam,
             "camera_cut": "front",
         }
-        if 17 <= i <= 24:
+        if 17 <= i <= 24 or i in (38, 39, 40):
             rec, prev_arm = _solve_behind_body_frame_with_subbeat(
                 frame_i=i,
                 arm_spec=arm_spec,
