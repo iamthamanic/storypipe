@@ -218,9 +218,11 @@ def build_g02cd_bundle(
                 f"quality={'PASS' if not q_errs else '; '.join(q_errs)}"
             )
         both_quality = all(not evaluate_power_grip_quality(fits[s][2]) for s in fits)
+        distal_pass_both = all(bool(fits[s][2].get("distal_5_digits_pass")) for s in fits)
         score = (
-            int(both_quality),
+            int(distal_pass_both),
             int(ok_both),
+            int(both_quality),
             min_regions,
             -max_palm_mm,
             min_hits,
@@ -230,8 +232,11 @@ def build_g02cd_bundle(
         _freeze_log(f"diameter d={d_cand:.1f} score={score}")
         if best_choice is None or score > best_choice[0]:
             best_choice = (score, d_cand, fits)
-        if both_quality and ok_both and min_regions >= 11:
-            _freeze_log(f"early exit: d={d_cand:.2f} satisfies Agent C both hands")
+        if both_quality and min_regions >= 11:
+            _freeze_log(
+                f"early exit: d={d_cand:.2f} satisfies Agent C region/palm quota both hands "
+                f"(distal_5digit={distal_pass_both}, legacy_ok={ok_both})"
+            )
             break
 
     if best_choice is None:
@@ -277,6 +282,11 @@ def build_g02cd_bundle(
         quality_errs = evaluate_power_grip_quality(contact_metrics)
         if quality_errs:
             raise RuntimeError(f"{side} power-grip quality FAIL: {'; '.join(quality_errs)}")
+        if not contact_metrics.get("distal_5_digits_pass"):
+            gaps = contact_metrics.get("distal_gaps_mm") or {}
+            raise RuntimeError(
+                f"{side} distal_5_digits_pass FAIL (live measure-contact needs 2+ finger shells): gaps={gaps}"
+            )
 
         grip_doc = dict(m_post)
         grip_doc["uncurled_inscribed_diameter_mm"] = pre_by_side[side]["m_pre"].get("inscribed_diameter_mm")
