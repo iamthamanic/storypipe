@@ -12,7 +12,7 @@ Base: `8439a358` + Agent D RED suite `59fc670`.
 
 ## Open (NOT ready_for_review)
 
-- `test_g06_behind_body_elbow_continuity` — **55.7 px** f18→f19 (need &lt;55).
+- `test_g06_behind_body_elbow_continuity` — **55.6 px** f18→f19 (need &lt;55); decoupled pole schedule landed.
 - Agent C grip quota; G00–G05; nine videos; human review.
 
 ## Verify

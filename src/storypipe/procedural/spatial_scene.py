@@ -709,12 +709,15 @@ def build_behind_body_occlusion_job(
     wp_deep_behind = (-0.405, 0.155, -0.355)
     wp_behind = (-0.148, 0.149, -0.329)
     pole_lat = (-0.50, -0.01, -0.30)
+    pole_lat_tuck = (-0.63, 0.03, -0.31)
     pole_deep = (-0.52, 0.0, -0.38)
     path_u_in = [0.0, 0.32, 0.50, 0.56, 1.0]
+    # Pole IK schedule decoupled from wrist medial tuck (lateral elbow through f19 beat).
+    path_u_pole_in = [0.0, 0.32, 0.50, 0.58, 0.93, 1.0]
     path_u_out = [0.0, 0.30, 0.56, 0.74, 1.0]
     wps_in = [wp_front, wp_flank, wp_lat_behind, wp_deep_behind, wp_behind]
     wps_out = [wp_behind, wp_deep_behind, wp_lat_behind, wp_flank, wp_front]
-    poles_in = [pole_front, pole_flank, pole_lat, pole_deep, pole_behind]
+    poles_in = [pole_front, pole_flank, pole_lat, pole_lat_tuck, pole_lat_tuck, pole_behind]
     poles_out = [pole_behind, pole_deep, pole_lat, pole_flank, pole_front]
 
     def _path_state(i: int) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple]:
@@ -722,8 +725,9 @@ def build_behind_body_occlusion_job(
             return wp_front, pole_front, w_quat_front
         if i <= 23:
             u = _smoothstep((i - 7) / 16.0)
+            u_pole = _smoothstep((i - 7) / 19.0)
             wp = _eval_waypoint_chain(wps_in, path_u_in, u)
-            pole = _eval_waypoint_chain(poles_in, path_u_in, u)
+            pole = _eval_waypoint_chain(poles_in, path_u_pole_in, u_pole)
             wq = _quat_slerp(w_quat_front, w_quat_back, u)
             return wp, pole, wq
         u = _smoothstep((i - 23) / 12.0)

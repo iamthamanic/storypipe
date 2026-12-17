@@ -8,10 +8,12 @@
 
 ## Agent B (motion / IK)
 
+- **Decoupled pole schedule** (`path_u_pole_in` + `pole_lat_tuck` hold) vs wrist medial tuck on independent timelines.
+- **`ArmSpec.pole_prev_blend`** (default 0.85) for tunable pole vs continuity in `arm_ik.py`.
 - **5-waypoint** behind-body arc (`wp_deep_behind` + `_eval_waypoint_chain`); no flank→tuck chord through VTK torso.
 - **Removed** `behind_body_right_flank_occluder` (job + `app.js`).
 - **Coat sculpt** (`app.js`) for f19 ROI without cheat geometry.
-- **Tuck wrist clamp** f18/f19 `max_step *= 0.998` (elbow **55.7 → 55.6 px**; f19 pixel gate still **PASS**).
+- **Tuck wrist clamp** f18/f19 `max_step *= 0.998` (elbow **55.6 px**; f19 pixel gate **PASS**).
 - **Return sweep** higher `max_step` f28+ so last frame reaches front wrist (`test_g06_behind_body_full_timeline` reach check **PASS**).
 
 ## Gates (engine)
@@ -23,7 +25,7 @@
 | `test_live_threejs_behind_body_occlusion_pixels` @ f19 | **PASS** |
 | `test_g06_behind_body_full_timeline_no_torso_or_table_penetration` (reach) | **PASS** |
 | `test_g06_behind_body_elbow_continuity` | **OPEN** (55.6 px f18→f19) |
-| `arm_torso_overlap` analytic cap | **OPEN** (9 frames; flank-exterior segment rule added, medial tuck upper-arm still flags) |
+| `arm_torso_overlap` analytic cap | **OPEN** (9 frames; pole decoupled; need lateral elbow + continuity) |
 | G02 15-region grip quota | separate; Agent C |
 
 ## Artifacts

@@ -35,6 +35,7 @@ class ArmSpec:
     pole_hint_world: tuple[float, float, float]
     neutral_arm_dir: tuple[float, float, float] = (0.0, -1.0, 0.15)
     limits: ArmJointLimits = field(default_factory=ArmJointLimits)
+    pole_prev_blend: float = 0.85
 
 
 @dataclass(frozen=True)
@@ -186,7 +187,8 @@ def solve_arm_ik_3d(
         prev_bend = prev_elbow - float(np.dot(prev_elbow, dir_sw)) * dir_sw
         pn = float(np.linalg.norm(prev_bend))
         if pn > 1e-5:
-            pole_vec = 0.15 * pole_vec + 0.85 * prev_bend
+            w_prev = max(0.0, min(1.0, float(spec.pole_prev_blend)))
+            pole_vec = (1.0 - w_prev) * pole_vec + w_prev * prev_bend
     bend_proj = pole_vec - float(np.dot(pole_vec, dir_sw)) * dir_sw
     if float(np.linalg.norm(bend_proj)) < 1e-6:
         if prev_solution is not None:
