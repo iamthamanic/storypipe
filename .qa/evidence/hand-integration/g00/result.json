@@ -3,12 +3,13 @@
   "status": "PASS",
   "reasons": [
     "asset pins verified",
-    "RED archive written (baseline_red.json)",
-    "pose_position_defect=True",
-    "prop_mesh_defect=True"
+    "RED archive written (baseline_red_live.json)",
+    "pose_position_defect=False",
+    "prop_mesh_defect=False",
+    "WARNING: working HEAD 69a412e842b7 != frozen baseline 1c27e7580811 (expected after fixes; G00 pin still verified against files)"
   ],
   "evidence": {
-    "git_head": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+    "git_head": "69a412e842b7bbd7a3c578b9cd2d0f6d3f4c285f",
     "baseline_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
     "phr03": {
       "ok": true,
@@ -18,101 +19,22 @@
       "side": "right",
       "source_bones_with_position": 14,
       "blended_bones": 14,
-      "missing_position_count": 14,
-      "missing_position_bones": [
-        "thumb-metacarpal",
-        "thumb-phalanx-proximal",
-        "thumb-phalanx-distal",
-        "index-finger-phalanx-intermediate",
-        "index-finger-phalanx-distal",
-        "middle-finger-phalanx-proximal",
-        "middle-finger-phalanx-intermediate",
-        "middle-finger-phalanx-distal",
-        "ring-finger-phalanx-proximal",
-        "ring-finger-phalanx-intermediate",
-        "ring-finger-phalanx-distal",
-        "pinky-finger-phalanx-proximal",
-        "pinky-finger-phalanx-intermediate",
-        "pinky-finger-phalanx-distal"
-      ],
-      "samples": [
-        {
-          "name": "thumb-metacarpal",
-          "source_position": [
-            0.019398,
-            0.019874,
-            -0.018318
-          ],
-          "blended_keys": [
-            "name",
-            "quaternion",
-            "restQuaternion"
-          ]
-        },
-        {
-          "name": "thumb-phalanx-proximal",
-          "source_position": [
-            0.002898,
-            -0.003334,
-            -0.03401
-          ],
-          "blended_keys": [
-            "name",
-            "quaternion",
-            "restQuaternion"
-          ]
-        },
-        {
-          "name": "thumb-phalanx-distal",
-          "source_position": [
-            -0.011784,
-            -0.027726,
-            -0.05208
-          ],
-          "blended_keys": [
-            "name",
-            "quaternion",
-            "restQuaternion"
-          ]
-        },
-        {
-          "name": "index-finger-phalanx-intermediate",
-          "source_position": [
-            -0.01434,
-            -0.038821,
-            -0.018995
-          ],
-          "blended_keys": [
-            "name",
-            "quaternion",
-            "restQuaternion"
-          ]
-        },
-        {
-          "name": "index-finger-phalanx-distal",
-          "source_position": [
-            -0.038117,
-            -0.03978,
-            -0.02093
-          ],
-          "blended_keys": [
-            "name",
-            "quaternion",
-            "restQuaternion"
-          ]
-        }
-      ],
-      "defect": true
+      "missing_position_count": 0,
+      "missing_position_bones": [],
+      "samples": [],
+      "defect": false
     },
     "red_prop_mesh": {
       "glb_height_m": 0.096,
-      "export_prop_height_m": 0.07,
-      "height_delta_m": 0.025999999999999995,
+      "export_prop_height_m": 0.096,
+      "height_delta_m": 0.0,
       "app_uses_buildBottleFromSpec": true,
-      "app_loads_prop_glb_mesh": false,
-      "defect": true
+      "app_loads_prop_glb_mesh": true,
+      "allow_parametric": false,
+      "defect": false
     },
-    "red_archive": ".qa/evidence/hand-integration/g00/baseline_red.json"
+    "red_archive": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g00/baseline_red_live.json",
+    "pre_fix_archive": ".qa/evidence/hand-integration/g00/baseline_red_pre_fix.json"
   },
   "exit_code": 0,
   "schema": "storypipe.hand_integration.gate_result/1.0"

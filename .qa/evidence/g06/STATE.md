@@ -1,38 +1,55 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
-**Branch:** `fix/g06-honest-motion` (integration in progress)  
-**Status: OPEN — NOT READY_FOR_REVIEW**
+**Branch:** `fix/g06-honest-motion`  
+**Engine pin for review:** `69a412e` (`fix(g06): improve power-grip fit and freeze diameter sweep`)  
+**Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
 
-## Bugfixes (ChatGPT-confirmed)
+## Freeze outcome @ `69a412e` (2026-12-17)
 
-- **`g02cd_freeze.py`:** `sha256_file` from `g02b_retarget_cup` (was undefined `_sha256_file`).
-- **`power_grip_fit.py`:** `_better()` defined before first use (grip-quality @ `086316c1` `UnboundLocalError`).
+| Item | Value |
+|------|--------|
+| **Result** | **FAILED** — `RuntimeError` right palm gap @ write (`49.1` mm shared Ø) |
+| **Exit** | `1` @ `2026-12-17T16:40:20+01:00` |
+| **Primary log** | `/tmp/g02cd_freeze_69a412e_20261217T160440.log` |
+| **Sweep** | R **12/15** palm **3.73–3.82 mm**; L **6–7/15** palm **4.27–4.29 mm** (d=48.6–49.6); `50.1` excluded (L tol upper **50.08** mm) |
+| **Dec 15 bundle** | `g02cd_work/summary.json` unchanged until freeze PASS |
 
-## Spatial reproduction (Three.js @ 640×480, pinned `g02cd_work` assets)
+Prior @ `1846883`: **FAILED** 7/15 regions, palm ~4.3 mm (R @ 48.5 mm mesh).
 
-| Check | ChatGPT / disputed | Local after hybrid tuck path |
-|--------|-------------------|------------------------------|
-| f19 `hand_skin_pixels_in_roi` vs 10% of f2 | **3017** vs cap **568** | **~337** vs cap **570** (`test_live_threejs_behind_body_occlusion_pixels` **PASS**) |
-| Ten-stage R wrist f41→f42 | **105.69 mm** (disputed) | **14.96 mm** (same job builder @ `1bdfe6d`) |
+## Grip metrics (engine `fit_power_grip_cylinder` on watertight bottle mesh)
 
-Behind-body motion: VTK-validated deep tuck inbound (waypoint chain + back wrist quat) + 48f return homing; **no** wrist lateral nudge, **no** test occluders.
+| Config | R regions / palm gap | L regions / palm gap | `evaluate_power_grip_quality` |
+|--------|------------------------|------------------------|--------------------------------|
+| d=48.5 mm (pre-`69a412e`) | 7 / 4.33 mm | 7 / 4.96 mm | FAIL both |
+| d=49.1 mm @ `69a412e` | **12** / 3.85 mm | 7 / 4.27 mm | FAIL (R palm; L quota) |
+| d=50.0 mm @ `69a412e` | **11** / **2.64** mm | 7 / 3.89 mm | FAIL (R palm; L quota) |
 
-## Residual blockers
+**Residual blocker:** shared L/R prop Ø + fitter reaches **≥11/15 on right** at d≈49–50 mm, but **left stalls at 7/15** (thumb-metacarpal ~16 mm, ring/pinky distal ~10 mm). Palm gap ~2.6–3.9 mm on best runs (need ≤2.0 mm both hands). No threshold loosening.
 
-- **Grip:** frozen `g02cd_work` still **6/15** regions; palm **~17–20 mm**; **`g02cd_freeze.py` in flight** (PID watch; prior `/tmp/g02cd_freeze_1bdfe6d_*` and nohup @ 11:19 aborted empty).
-- **G00–G05 / 9 videos / review ZIP:** blocked on freeze + evidenced commit **`967a144`** (AABB+nudge; not review-candidate until grip ≥11/15).
+**Fit improvements in `69a412e`:** `_phys_ok` vs contact shell; thumb-metacarpal opposition; palm-only OIH minimize; diameter candidates in ∩[inscribed±2 mm]; coupled OIH `_better` apply fix; freeze `_freeze_log` + quality in sweep score.
 
-## Fixed @ `967a144` (after `eeff478`)
+## Gates @ `69a412e`
 
-- **`test_g06_behind_body_elbow_continuity_and_analytic_overlap_cap`:** **PASS** — tuck peak `wp_tuck_peak` @ **-0.17** + authored **`wrist_lateral_nudge_m`** (e.g. **-18 mm** on f19) clears sternum AABB; f19 pixels still **PASS**.
+| Gate | Status |
+|------|--------|
+| G00–G04 | **PASS** (`--allow-dirty` @ prior HEAD; re-run after freeze) |
+| G05 | **BLOCKED** — review ZIP pin stale; no portable package @ `69a412e` |
+| G06 human | **BLOCKED** — freeze + left-hand contact quota + nine-video pack |
+| G07 | **LOCKED** |
+
+## Automated tests
+
+```bash
+uv run pytest tests/test_spatial_hand_arm.py tests/test_g06_engine_regressions.py \
+  tests/test_g06_grip_quality_agent_c.py tests/test_g06_gates_red.py -m g06_mandatory -q
+# Fast grip regressions green @ 69a412e; full engine VTK fit test still RED region/palm on mesh
+```
 
 ## Verify
 
 ```bash
-cd ~/Desktop/arsvivai/2-DEV-PROJEKTE/storypipe
-export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib
-uv run pytest tests/test_g06_engine_regressions.py -q
-uv run pytest tests/test_g06_gates_red.py tests/test_g06_visual_regression.py -q
-uv run pytest tests/test_spatial_hand_arm.py::test_ten_stage_and_occlusion_geometry_invariants \
-  tests/test_spatial_hand_arm.py::test_live_threejs_behind_body_occlusion_pixels -q
+export STORYPIPE_GRIP_DEEP_COVERAGE=1
+uv run python -u experimental/procedural-hand-three/src/g02cd_freeze.py 2>&1 | tee /tmp/g02cd_freeze_$(git rev-parse --short HEAD)_$(date +%Y%m%dT%H%M%S).log
 ```
+
+**ZIP paths:** none @ `69a412e` — stale `~/Downloads/storypipe/GROKBOT_REVIEW_8439a358.zip` only.

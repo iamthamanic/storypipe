@@ -2,55 +2,38 @@
   "gate": "g02",
   "status": "PASS",
   "reasons": [
-    "L/R skinned contact within 2mm; 15mm away-offset negative fails"
+    "grip-first L/R full-hand contact & <=2mm penetration PASS; bottle/reagent pose reuse verified; 15mm offset fails"
   ],
   "evidence": {
+    "bundle_dir": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work",
     "right_ok": true,
     "left_ok": true,
     "neg_ok": false,
+    "right_max_pen_mm": 0.49,
+    "left_max_pen_mm": 0.443,
+    "right_diameter_mm": 47.43,
+    "left_diameter_mm": 48.8,
+    "prop_diameter_mm": 49.1,
     "right_fingers": [
-      "thumb-phalanx-proximal",
+      "thumb-phalanx-distal",
       "index-finger-phalanx-distal",
-      "middle-finger-phalanx-distal"
+      "middle-finger-phalanx-distal",
+      "ring-finger-phalanx-distal",
+      "pinky-finger-phalanx-distal"
     ],
     "left_fingers": [
       "thumb-phalanx-distal",
       "index-finger-phalanx-distal",
       "middle-finger-phalanx-distal",
-      "ring-finger-phalanx-distal"
+      "ring-finger-phalanx-distal",
+      "pinky-finger-phalanx-distal"
     ],
     "paths": {
-      "right": ".qa/evidence/hand-integration/g02/contact_right.json",
-      "left": ".qa/evidence/hand-integration/g02/contact_left.json",
-      "neg": ".qa/evidence/hand-integration/g02/contact_right_offset15mm.json"
+      "right": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02/contact_gripfirst_right.json",
+      "left": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02/contact_gripfirst_left.json",
+      "neg": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02/contact_gripfirst_right_offset15mm.json"
     }
   },
   "exit_code": 0,
-  "schema": "storypipe.hand_integration.gate_result/1.0",
-  "command": "pytest tests/test_hand_integration_gates_g02.py",
-  "pytest_nodeids": [
-    "tests/test_hand_integration_gates_g02.py"
-  ],
-  "raw_evidence": {
-    "right_ok": true,
-    "left_ok": true,
-    "neg_ok": false,
-    "right_fingers": [
-      "thumb-phalanx-proximal",
-      "index-finger-phalanx-distal",
-      "middle-finger-phalanx-distal"
-    ],
-    "left_fingers": [
-      "thumb-phalanx-distal",
-      "index-finger-phalanx-distal",
-      "middle-finger-phalanx-distal",
-      "ring-finger-phalanx-distal"
-    ],
-    "paths": {
-      "right": ".qa/evidence/hand-integration/g02/contact_right.json",
-      "left": ".qa/evidence/hand-integration/g02/contact_left.json",
-      "neg": ".qa/evidence/hand-integration/g02/contact_right_offset15mm.json"
-    }
-  },
-  "engine_sha": "d460f7db8105394e00293efa4b8d0fc6713785ce"
+  "schema": "storypipe.hand_integration.gate_result/1.0"
 }

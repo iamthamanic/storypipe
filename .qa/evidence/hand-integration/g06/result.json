@@ -1,0 +1,18 @@
+{
+  "gate": "g06",
+  "status": "BLOCKED",
+  "reasons": [
+    "engine_sha=1bdfe6d7cc5adbb4df98f09c72b8ab54998f60b0",
+    "spatial automated gates GREEN (g06_gates_red, visual_regression, ten_stage invariants, f19, elbow)",
+    "grip frozen g02cd_work: 6/15 per side; palm_outside 20.265mm (R) / 16.833mm (L); max_pen 0.446mm — below 11/15 and 2mm palm target",
+    "g02cd_freeze.py re-run aborted (~36 min, empty log; task 391673) — g02cd_work unchanged Dec 15; metrics still 6/15 — grip rebuild BLOCKED until full freeze completes",
+    "G05 review pack stale @ 8439a358 — no nine-video re-render or ChatGPT ZIP @ 1bdfe6d",
+    "WAITING_HUMAN / independent GrokBot VISUAL PASS required (issue #10); no self-approval"
+  ],
+  "evidence": {
+    "state_md": ".qa/evidence/g06/STATE.md",
+    "agent_f_audit": "SP_RUN/G06_INTEGRATION_AGENT_F.md"
+  },
+  "exit_code": 2,
+  "schema": "storypipe.hand_integration.gate_result/1.0"
+}

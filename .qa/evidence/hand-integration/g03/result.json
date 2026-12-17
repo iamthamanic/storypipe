@@ -2,7 +2,7 @@
   "gate": "g03",
   "status": "PASS",
   "reasons": [
-    "Katulu palette + outline + 0.096m bottle"
+    "Katulu palette + outline + label + forearm + grip-first prop verified"
   ],
   "evidence": {
     "materials": {
@@ -13,30 +13,14 @@
       "bottle_body": "#c98e4d",
       "bottle_cap": "#ede5d7",
       "bottle_label": "#f3eddf",
-      "bottle_cross": "#ab4545"
+      "bottle_cross": "#ab4545",
+      "sleeve": "#556e76",
+      "forearm": true
     },
-    "prop_height": 0.096,
-    "phr03_ok": true
+    "prop_diameter_mm": 49.1,
+    "phr03_ok": true,
+    "bundle_dir": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work"
   },
   "exit_code": 0,
-  "schema": "storypipe.hand_integration.gate_result/1.0",
-  "command": "pytest tests/test_hand_integration_gates_g03.py",
-  "pytest_nodeids": [
-    "tests/test_hand_integration_gates_g03.py"
-  ],
-  "raw_evidence": {
-    "materials": {
-      "profile": "katulu_flat_toon",
-      "fill": "#aab494",
-      "stroke": "#302c32",
-      "stroke_width_px": 2.5,
-      "bottle_body": "#c98e4d",
-      "bottle_cap": "#ede5d7",
-      "bottle_label": "#f3eddf",
-      "bottle_cross": "#ab4545"
-    },
-    "prop_height": 0.096,
-    "phr03_ok": true
-  },
-  "engine_sha": "d460f7db8105394e00293efa4b8d0fc6713785ce"
+  "schema": "storypipe.hand_integration.gate_result/1.0"
 }

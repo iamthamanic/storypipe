@@ -2,23 +2,15 @@
   "gate": "g04",
   "status": "PASS",
   "reasons": [
-    "approach moves; place rigid; lift visible"
+    "grip-first approach moves; place rigid; lift>=10mm; 0-slip hold"
   ],
   "evidence": {
+    "bundle_dir": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work",
     "approach_frames": 7,
     "place_frames": 6,
-    "lift_delta_m": 0.05463772810711583
+    "lift_delta_m": 0.05463772810711587,
+    "max_slip_mm": 0.0
   },
   "exit_code": 0,
-  "schema": "storypipe.hand_integration.gate_result/1.0",
-  "command": "pytest tests/test_hand_integration_gates_g04.py",
-  "pytest_nodeids": [
-    "tests/test_hand_integration_gates_g04.py"
-  ],
-  "raw_evidence": {
-    "approach_frames": 7,
-    "place_frames": 6,
-    "lift_delta_m": 0.05463772810711583
-  },
-  "engine_sha": "d460f7db8105394e00293efa4b8d0fc6713785ce"
+  "schema": "storypipe.hand_integration.gate_result/1.0"
 }

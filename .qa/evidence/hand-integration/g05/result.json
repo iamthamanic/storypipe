@@ -1,0 +1,13 @@
+{
+  "gate": "g05",
+  "status": "BLOCKED",
+  "reasons": [
+    "stale G05 record: engine_sha=8439a358b5ea != current HEAD=1846883746fc"
+  ],
+  "evidence": {
+    "record_sha": "8439a358b5ea3de8e1b2206a2cfdd55871fcdf9f",
+    "head": "1846883746fc43b38dd542f22bfcb8c5a7391c7d"
+  },
+  "exit_code": 2,
+  "schema": "storypipe.hand_integration.gate_result/1.0"
+}
