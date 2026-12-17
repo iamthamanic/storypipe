@@ -673,10 +673,23 @@ def check_g05() -> GateResult:
     )
 
 
+def check_g06_mesh_environment() -> GateResult:
+    """Technical preflight for mandatory VTK mesh QC (manifest empty HOME must BLOCK, not skip)."""
+    from .spatial_mesh_qc import preflight_mesh_qc_environment
+
+    errs = preflight_mesh_qc_environment()
+    if errs:
+        return _blocked("g06", *errs, evidence={"check": "mesh_environment"})
+    return _pass("g06", evidence={"check": "mesh_environment"}, reasons=["mesh QC environment runnable"])
+
+
 def check_g06() -> GateResult:
     rec = _load_gate_record("g06")
     if rec:
         return rec
+    env = check_g06_mesh_environment()
+    if env.status == "BLOCKED":
+        return env
     return _blocked(
         "g06",
         "WAITING_HUMAN / independent GrokBot VISUAL PASS required (issue #10); no self-approval",

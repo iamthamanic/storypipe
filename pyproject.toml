@@ -56,3 +56,6 @@ include = ["src/storypipe", "tests", "README.md", "LICENSE", "CHANGELOG.md", "AG
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "g06_mandatory: mandatory G06 mesh gates (fail-closed, never skip→0 on empty HOME)",
+]
