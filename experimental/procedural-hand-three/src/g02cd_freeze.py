@@ -63,6 +63,8 @@ from storypipe.procedural.power_grip_fit import (
 )
 
 SHARED_GRIP_Y_RANGE = (-0.056, 0.036)
+# Search pruning only — co-gates use 2.0 mm exactly (_vtk_hold_ok / measure-contact).
+_SEARCH_PEN_CAP_MM = 2.0 + 1e-6
 
 
 def _live_measure_ok(c_doc: dict) -> bool:
@@ -205,7 +207,7 @@ def _seek_oih_joint_live_vtk(
                     continue
                 if int(met.get("regions_within_2mm", 0)) < 11:
                     continue
-                if float(met["all_hand_max_penetration_mm"]) > 2.05:
+                if float(met["all_hand_max_penetration_mm"]) > _SEARCH_PEN_CAP_MM:
                     continue
                 ps = _partial_score(met)
                 if ps <= best_partial and not _vtk_hold_ok(met):
@@ -404,7 +406,7 @@ def _refine_hold_for_live_contact(
                     sd["hand"], pose_t, m_oih, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
                 )
                 if _vtk_hold_ok(met_try) or (
-                    float(met_try["all_hand_max_penetration_mm"]) <= 2.05
+                    float(met_try["all_hand_max_penetration_mm"]) <= _SEARCH_PEN_CAP_MM
                     and met_try.get("hand_length_within_3pct")
                     and not evaluate_power_grip_quality(met_try)
                 ):
@@ -443,7 +445,7 @@ def _refine_hold_for_live_contact(
                 )
                 if int(met_try.get("regions_within_2mm", 0)) < 11:
                     continue
-                if float(met_try["all_hand_max_penetration_mm"]) > 2.05:
+                if float(met_try["all_hand_max_penetration_mm"]) > _SEARCH_PEN_CAP_MM:
                     continue
                 if evaluate_power_grip_quality(met_try):
                     continue
@@ -526,6 +528,8 @@ def _fit_diameter_candidate(
         _freeze_log(
             f"  side={side} d={d_key:.2f} ok={ok_both} regions_2mm={met_f.get('regions_within_2mm')} "
             f"palm_gap_mm={met_f.get('palm_max_outside_gap_mm')} pen_mm={met_f['all_hand_max_penetration_mm']} "
+            f"distal_5={met_f.get('distal_5_digits_pass')} len_pct={met_f.get('hand_length_delta_pct')} "
+            f"rad_pct={met_f.get('hand_radius_delta_pct')} "
             f"quality={'PASS' if not q_errs else '; '.join(q_errs)}"
         )
     return fits, ok_both, min_hits, min_regions, max_palm_mm, worst_pen

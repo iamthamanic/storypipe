@@ -15,8 +15,15 @@ from typing import Any, Callable
 import numpy as np
 from scipy.optimize import minimize
 
-from storypipe.procedural.grip_contact_metrics import REGION_BONES_15, evaluate_power_grip_quality
+from storypipe.procedural.grip_contact_metrics import (
+    REGION_BONES_15,
+    TARGET_REGIONS_WITHIN_SHELL,
+    evaluate_power_grip_quality,
+)
 from storypipe.procedural.retarget_godot_webxr import _mat_to_q, refine_grip_contact_curl
+
+# Search pruning only — VTK/live gates stay at 2.0 mm (never 2.05).
+_SEARCH_PEN_CAP_MM = 2.0 + 1e-6
 
 
 @dataclass(frozen=True)
@@ -27,7 +34,7 @@ class CylinderGripTarget:
     y_range_m: tuple[float, float]
     table_y_m: float = 0.0
     max_penetration_m: float = 0.00045
-    length_slack_pct: float = 0.029
+    length_slack_pct: float = 0.03
     prop_glb: Path | None = None
 
 
@@ -611,7 +618,10 @@ def fit_power_grip_cylinder(
         zt, rt = _hand_extents_mm(hand, pt)
         if _measure_all_finger_self_intersections(vp, hand.idx, dom_name)["total"] != 0:
             return False
-        if zt < len_floor * z0_mm or rt < len_floor * r0_mm:
+        len_slack = float(grip.length_slack_pct)
+        z_lo, z_hi = (1.0 - len_slack) * z0_mm, (1.0 + len_slack) * z0_mm
+        r_lo, r_hi = (1.0 - len_slack) * r0_mm, (1.0 + len_slack) * r0_mm
+        if zt < z_lo or zt > z_hi or rt < r_lo or rt > r_hi:
             return False
         if float(-sdf.min()) * 1000.0 > 2.0:
             return False
@@ -1272,7 +1282,7 @@ def fit_power_grip_cylinder(
                         continue
                     pen_pf = max(0.0, -float(sdf_pf.min())) * 1000.0
                     if _better(reg_pf, palm_pf, pen_pf) or (
-                        reg_pf >= best_regions and palm_pf + 1e-6 < best_palm and pen_pf <= 2.05
+                        reg_pf >= best_regions and palm_pf + 1e-6 < best_palm and pen_pf <= _SEARCH_PEN_CAP_MM
                     ):
                         m_oih_new = m_try
                         best_regions, best_palm, best_pen = reg_pf, palm_pf, pen_pf
@@ -1317,7 +1327,14 @@ def fit_power_grip_cylinder(
         gaps = _distal_gaps_mm(sdf_d)
         hits = _finger_shell_hits(sdf_d)
         thumb_g = float(np.abs(sdf_d[thumb_mask]).min()) * 1000.0
-        if thumb_g <= 2.0 + 1e-6 and hits >= 3:
+        _, _, _, pose_chk, _ = _metrics_from_state(m_oih_new, curls)
+        zt, rt = _hand_extents_mm(hand, pose_chk)
+        len_ok = (
+            abs((zt - z0_mm) / z0_mm * 100.0) <= 3.0 + 1e-6
+            and abs((rt - r0_mm) / r0_mm * 100.0) <= 3.0 + 1e-6
+        )
+        pen_ok = float(-sdf_d.min()) * 1000.0 <= 2.0 + 1e-6
+        if thumb_g <= 2.0 + 1e-6 and hits >= 3 and len_ok and pen_ok:
             break
         improved = False
         for chain in digit_chains:
@@ -1337,13 +1354,20 @@ def fit_power_grip_cylinder(
                     g_mm = float(np.abs(sdf_t[dom_name == distal]).min()) * 1000.0
                     hits_t = _finger_shell_hits(sdf_t)
                     thumb_t = float(np.abs(sdf_t[thumb_mask]).min()) * 1000.0
+                    zt, rt = _hand_extents_mm(hand, pt_t)
+                    curl_len_ok = (
+                        abs((zt - z0_mm) / z0_mm * 100.0) <= 3.0 + 1e-6
+                        and abs((rt - r0_mm) / r0_mm * 100.0) <= 3.0 + 1e-6
+                    )
+                    if not curl_len_ok:
+                        continue
                     if g_mm + 1e-6 < gaps.get(distal, 99.0) and thumb_t <= 2.1:
                         if hits_t >= hits or g_mm <= 2.0 + 0.05:
                             curls = tc
                             gaps = _distal_gaps_mm(sdf_t)
                             hits = hits_t
                             improved = True
-                            if g_mm <= 2.0 + 1e-6 and hits >= 3 and thumb_t <= 2.0:
+                            if g_mm <= 2.0 + 1e-6 and hits >= 3 and thumb_t <= 2.0 and curl_len_ok:
                                 break
                 if gaps.get(distal, 99.0) <= 2.0 + 1e-6:
                     break
@@ -1368,6 +1392,18 @@ def fit_power_grip_cylinder(
                     break
         if not improved:
             break
+
+    m_oih_new, curls, _ = finalize_power_grip_vtk_hold(
+        hand,
+        pose_base,
+        tgt_rig,
+        m_oih_new,
+        curls,
+        side=side,
+        grip=grip,
+        z0_mm=z0_mm,
+        r0_mm=r0_mm,
+    )
 
     s_final, Vw, Vp_final, pose_out, _ = _metrics_from_state(m_oih_new, curls)
     zf_mm, rf_mm = _hand_extents_mm(hand, pose_out)
@@ -1617,7 +1653,9 @@ def polish_distal_digit_shells(
                     )
                     if evaluate_power_grip_quality(met_t):
                         continue
-                    if float(met_t["all_hand_max_penetration_mm"]) > 2.05:
+                    if float(met_t["all_hand_max_penetration_mm"]) > _SEARCH_PEN_CAP_MM:
+                        continue
+                    if int(met_t.get("regions_within_2mm", 0)) < TARGET_REGIONS_WITHIN_SHELL:
                         continue
                     if not met_t.get("hand_length_within_3pct"):
                         continue
@@ -1694,7 +1732,7 @@ def nudge_oih_for_distal_vtk(
                     continue
                 if int(met.get("regions_within_2mm", 0)) < min_regions:
                     continue
-                if float(met["all_hand_max_penetration_mm"]) > 2.05:
+                if float(met["all_hand_max_penetration_mm"]) > _SEARCH_PEN_CAP_MM:
                     continue
                 if require_length_ok and not met.get("hand_length_within_3pct"):
                     continue
@@ -1704,4 +1742,147 @@ def nudge_oih_for_distal_vtk(
                     if met_best.get("distal_5_digits_pass"):
                         return pose_fx, m_best, curls_fx, met_best
     return pose_fx, m_best, curls_fx, met_best
+
+
+def _vtk_hold_coherent(met: dict) -> bool:
+    """VTK gates aligned with freeze live refine (_vtk_hold_ok)."""
+    return bool(
+        met.get("distal_5_digits_pass")
+        and float(met.get("all_hand_max_penetration_mm", 99.0)) <= 2.0
+        and met.get("hand_length_within_3pct")
+        and not evaluate_power_grip_quality(met)
+    )
+
+
+def finalize_power_grip_vtk_hold(
+    hand: Any,
+    pose_wb: dict,
+    tgt_rig: dict,
+    m_oih: np.ndarray,
+    curls: dict[str, float],
+    *,
+    side: str,
+    grip: CylinderGripTarget,
+    z0_mm: float,
+    r0_mm: float,
+) -> tuple[np.ndarray, dict[str, float], dict]:
+    """Close distal shells and ±3% length before Three.js measure-contact refine."""
+    curls = dict(curls)
+    m_cur = m_oih
+    pose_cur = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
+    _, m_cur, met = evaluate_grip_hold_metrics(
+        hand, pose_cur, m_cur, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+    )
+    if _vtk_hold_coherent(met):
+        return m_cur, curls, met
+
+    # Over-curl shrinks hand extent; relax before distal chase so polish does not steal Agent C quota.
+    for _ in range(28):
+        if met.get("hand_length_within_3pct"):
+            break
+        for jn in list(curls):
+            curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * 0.965), 2)
+        pose_cur = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
+        _, m_cur, met = evaluate_grip_hold_metrics(
+            hand, pose_cur, m_cur, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+        )
+        if int(met.get("regions_within_2mm", 0)) < 11:
+            break
+
+    if not met.get("distal_5_digits_pass"):
+        _, m_cur, curls, met = polish_distal_digit_shells(
+            hand,
+            pose_wb,
+            tgt_rig,
+            m_cur,
+            curls,
+            side=side,
+            grip=grip,
+            z0_mm=z0_mm,
+            r0_mm=r0_mm,
+            max_passes=14,
+        )
+
+    if not _vtk_hold_coherent(met):
+        _, m_cur, curls, met = nudge_oih_for_distal_vtk(
+            hand,
+            pose_wb,
+            tgt_rig,
+            m_cur,
+            curls,
+            side=side,
+            grip=grip,
+            z0_mm=z0_mm,
+            r0_mm=r0_mm,
+            min_regions=min(11, int(met.get("regions_within_2mm") or 11)),
+        )
+
+    if not met.get("distal_5_digits_pass"):
+        thumb_g = float(met.get("thumb_min_abs_mm") or 99.0)
+        if thumb_g > 2.0:
+            for jn in ("thumb-phalanx-distal", "thumb-phalanx-proximal", "thumb-metacarpal"):
+                for extra in (1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0):
+                    tc = dict(curls)
+                    tc[jn] = round(tc.get(jn, 0.0) + extra, 2)
+                    pose_t = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=tc)
+                    _, _, met_t = evaluate_grip_hold_metrics(
+                        hand, pose_t, m_cur, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+                    )
+                    if evaluate_power_grip_quality(met_t):
+                        continue
+                    if not met_t.get("hand_length_within_3pct"):
+                        continue
+                    if float(met_t["all_hand_max_penetration_mm"]) > _SEARCH_PEN_CAP_MM:
+                        continue
+                    if int(met_t.get("regions_within_2mm", 0)) < TARGET_REGIONS_WITHIN_SHELL:
+                        continue
+                    new_thumb = float(met_t.get("thumb_min_abs_mm") or 99.0)
+                    if new_thumb + 1e-6 < thumb_g or met_t.get("distal_5_digits_pass"):
+                        curls, met = tc, met_t
+                        thumb_g = new_thumb
+                    if met.get("distal_5_digits_pass"):
+                        break
+                if met.get("distal_5_digits_pass"):
+                    break
+
+    if not met.get("hand_length_within_3pct"):
+        for _ in range(20):
+            for jn in list(curls):
+                curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * 0.97), 2)
+            pose_cur = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
+            _, m_cur, met = evaluate_grip_hold_metrics(
+                hand, pose_cur, m_cur, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+            )
+            if met.get("hand_length_within_3pct") and int(met.get("regions_within_2mm", 0)) >= 11:
+                break
+
+    if not met.get("distal_5_digits_pass"):
+        _, m_cur, curls, met = polish_distal_digit_shells(
+            hand,
+            pose_wb,
+            tgt_rig,
+            m_cur,
+            curls,
+            side=side,
+            grip=grip,
+            z0_mm=z0_mm,
+            r0_mm=r0_mm,
+            max_passes=10,
+        )
+
+    if not _vtk_hold_coherent(met):
+        _, m_cur, curls, met = nudge_oih_for_distal_vtk(
+            hand,
+            pose_wb,
+            tgt_rig,
+            m_cur,
+            curls,
+            side=side,
+            grip=grip,
+            z0_mm=z0_mm,
+            r0_mm=r0_mm,
+            min_regions=min(TARGET_REGIONS_WITHIN_SHELL, int(met.get("regions_within_2mm") or TARGET_REGIONS_WITHIN_SHELL)),
+        )
+
+    return m_cur, curls, met
 
