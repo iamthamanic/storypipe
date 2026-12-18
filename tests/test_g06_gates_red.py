@@ -139,6 +139,7 @@ def test_red_empty_home_g06_red_pytest_suite_exits_nonzero():
     )
 
 
+@G06_MANDATORY
 def test_qa_zip_metrics_targets_documented(tmp_path: Path):
     """Anchor RED expectations to 01-GrokBuild.md / QA evidence peaks (informational + asserts)."""
     assert _QA_FAIL_PEAKS_MM["g04_right_f044_table"] == pytest.approx(6.86, abs=0.01)

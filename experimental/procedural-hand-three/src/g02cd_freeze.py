@@ -135,25 +135,64 @@ def _relax_curls_for_hand_length(
     grip: CylinderGripTarget,
     z0_mm: float,
     r0_mm: float,
+    bottle_job: Path | None = None,
+    props_dir: Path | None = None,
+    prop_name: str | None = None,
+    run_live_contact: bool = False,
 ) -> tuple[dict, np.ndarray, dict[str, float], dict]:
     """Scale curls down until Z/R hand-length deltas are within ±3% (honest, no threshold change)."""
-    pose_h = pose_wb
-    for step in range(32):
-        pose_h = refine_grip_contact_curl(
-            pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls
-        )
-        pose_h, m_oih, met = evaluate_grip_hold_metrics(
+    curls = dict(curls)
+    pose_h = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
+    _, m_oih, met = evaluate_grip_hold_metrics(
+        hand, pose_h, m_oih, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+    )
+    if met.get("hand_length_within_3pct"):
+        return pose_h, m_oih, curls, met
+
+    best = (pose_h, m_oih, dict(curls), met)
+    # Coarser VTK-only path when live gate is off; tiny steps when Three.js must stay valid.
+    scale = 0.985 if run_live_contact else 0.97
+    max_steps = 18 if run_live_contact else 32
+    for step in range(1, max_steps + 1):
+        for jn in list(curls):
+            curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * scale), 2)
+        pose_h = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
+        _, m_try, met_try = evaluate_grip_hold_metrics(
             hand, pose_h, m_oih, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
         )
+        if evaluate_power_grip_quality(met_try) or int(met_try.get("regions_within_2mm", 0)) < 11:
+            break
+        live_ok = True
+        if run_live_contact and bottle_job and props_dir and prop_name:
+            write_render_job(
+                bottle_job,
+                side=side,
+                pose=pose_h,
+                hand_name=f"webxr-{side}.glb",
+                prop_name=prop_name,
+                m_wrist_prop=m_oih,
+                table_y=grip.table_y_m,
+                pose_id="Cup",
+                bone_mode="hold",
+            )
+            c_out = props_dir.parent / "contact" / f"{side}_bottle_length_relax_{step}.json"
+            c_doc = _run_live_measure_contact(bottle_job, c_out, props_dir)
+            live_ok = _live_measure_ok(c_doc)
+        if not live_ok:
+            break
+        best = (pose_h, m_oih, dict(curls), met_try)
+        met = met_try
         if met.get("hand_length_within_3pct"):
-            if step:
-                _freeze_log(
-                    f"  hand-length relax {side} OK step={step} "
-                    f"len_pct={met.get('hand_length_delta_pct')} rad_pct={met.get('hand_radius_delta_pct')}"
-                )
+            _freeze_log(
+                f"  hand-length relax {side} OK step={step} "
+                f"len_pct={met.get('hand_length_delta_pct')} rad_pct={met.get('hand_radius_delta_pct')} "
+                f"live={run_live_contact}"
+            )
             return pose_h, m_oih, curls, met
-        for jn in list(curls):
-            curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * 0.94), 2)
+
+    pose_h, m_oih, curls, met = best
+    if met.get("hand_length_within_3pct"):
+        return pose_h, m_oih, curls, met
     raise RuntimeError(
         f"{side} hand-length relax exhausted; "
         f"len_pct={met.get('hand_length_delta_pct')} rad_pct={met.get('hand_radius_delta_pct')}"
@@ -753,39 +792,84 @@ def build_g02cd_bundle(
             )
 
         if not contact_metrics.get("hand_length_within_3pct"):
-            pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
-                hand=sd["hand"],
-                pose_wb=sd["pose_wb"],
-                tgt_rig=sd["tgt_rig"],
+            write_render_job(
+                bottle_job,
                 side=side,
-                m_oih=m_oih,
-                curls=curls,
-                grip=grip_tgt,
-                z0_mm=float(sd["z0_mm"]),
-                r0_mm=float(sd["r0_mm"]),
+                pose=pose_final,
+                hand_name=f"webxr-{side}.glb",
+                prop_name=bottle_path.name,
+                m_wrist_prop=m_oih,
+                table_y=bottle_spec["local_y_min_m"],
+                pose_id="Cup",
+                bone_mode="hold",
             )
             if run_live_contact:
-                write_render_job(
-                    bottle_job,
-                    side=side,
-                    pose=pose_final,
-                    hand_name=f"webxr-{side}.glb",
+                micro = _micro_relax_length_keep_live(
+                    sd=sd,
+                    curls=dict(curls),
+                    m_oih=m_oih,
+                    grip=grip_tgt,
+                    z0_mm=float(sd["z0_mm"]),
+                    r0_mm=float(sd["r0_mm"]),
+                    bottle_job=bottle_job,
+                    props_dir=out / "props",
                     prop_name=bottle_path.name,
-                    m_wrist_prop=m_oih,
-                    table_y=bottle_spec["local_y_min_m"],
-                    pose_id="Cup",
-                    bone_mode="hold",
+                    side=side,
+                    rnd=0,
                 )
-                c_doc = _run_live_measure_contact(
-                    bottle_job,
-                    out / "contact" / f"{side}_bottle_post_length_relax.json",
-                    out / "props",
-                )
-                if not _live_measure_ok(c_doc):
-                    raise RuntimeError(
-                        f"{side} hand-length relax broke live measure-contact: "
-                        f"ok={c_doc.get('ok')} contacts={c_doc.get('independent_finger_contacts')}"
+                if micro is not None:
+                    pose_final, m_oih, curls, contact_metrics = micro
+                else:
+                    joint = _seek_oih_joint_live_vtk(
+                        sd=sd,
+                        curls=dict(curls),
+                        m_oih=m_oih,
+                        grip=grip_tgt,
+                        z0_mm=float(sd["z0_mm"]),
+                        r0_mm=float(sd["r0_mm"]),
+                        bottle_job=bottle_job,
+                        props_dir=out / "props",
+                        prop_name=bottle_path.name,
+                        side=side,
+                        rnd=0,
                     )
+                    if joint is not None:
+                        pose_final, m_oih, curls, contact_metrics, _ = joint
+                if not contact_metrics.get("hand_length_within_3pct"):
+                    pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
+                        hand=sd["hand"],
+                        pose_wb=sd["pose_wb"],
+                        tgt_rig=sd["tgt_rig"],
+                        side=side,
+                        m_oih=m_oih,
+                        curls=curls,
+                        grip=grip_tgt,
+                        z0_mm=float(sd["z0_mm"]),
+                        r0_mm=float(sd["r0_mm"]),
+                        bottle_job=bottle_job,
+                        props_dir=out / "props",
+                        prop_name=bottle_path.name,
+                        run_live_contact=True,
+                    )
+                if not contact_metrics.get("hand_length_within_3pct"):
+                    raise RuntimeError(
+                        f"{side} hand-length outside ±3% with live co-gate: "
+                        f"len_pct={contact_metrics.get('hand_length_delta_pct')} "
+                        f"rad_pct={contact_metrics.get('hand_radius_delta_pct')} "
+                        "(micro/OIH/live-relax search exhausted)"
+                    )
+            else:
+                pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
+                    hand=sd["hand"],
+                    pose_wb=sd["pose_wb"],
+                    tgt_rig=sd["tgt_rig"],
+                    side=side,
+                    m_oih=m_oih,
+                    curls=curls,
+                    grip=grip_tgt,
+                    z0_mm=float(sd["z0_mm"]),
+                    r0_mm=float(sd["r0_mm"]),
+                )
 
         # Measure final grip AND verify real inscribed diameter matches prop!
         m_post = measure_grip(sd["hand"], pose_final, side)
