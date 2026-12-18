@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -48,3 +51,20 @@ def test_power_grip_fit_better_defined_before_first_use() -> None:
     def_match = re.search(r"\n    def _better\(", text)
     assert def_match is not None, "_better must be defined inside fit_power_grip_cylinder"
     assert def_match.start() < first_call, "_better definition must precede first call"
+
+
+def test_measure_contact_rejects_stale_json_after_crash(tmp_path: Path) -> None:
+    """Regression: crashed measure-contact must not read a pre-existing ok=true artifact."""
+    import sys
+
+    sys.path.insert(0, str(REPO / "experimental/procedural-hand-three/src"))
+    import g02cd_freeze as freeze  # noqa: WPS433
+
+    old = tmp_path / "contact.json"
+    old.write_text(json.dumps({"ok": True, "source": "synthetic_old_result"}))
+    job = tmp_path / "job.json"
+    job.write_text('{"frames": []}')
+    crash = subprocess.CompletedProcess(args=["mock"], returncode=1, stdout="", stderr="synthetic crash")
+    with patch.object(freeze.subprocess, "run", return_value=crash):
+        with pytest.raises(RuntimeError, match="measure-contact.mjs failed"):
+            freeze._run_live_measure_contact(job, old, tmp_path)

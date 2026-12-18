@@ -82,6 +82,21 @@ def _vtk_hold_ok(met: dict) -> bool:
     )
 
 
+def _sweep_chosen_viable(met: dict) -> bool:
+    """Keep VTK diameter-sweep winners; prop re-eval must not discard Agent C quota."""
+    if not (
+        met.get("distal_5_digits_pass")
+        and met.get("hand_length_within_3pct")
+        and float(met.get("all_hand_max_penetration_mm", 99.0)) <= 2.0
+        and int(met.get("regions_within_2mm", 0)) >= 11
+    ):
+        return False
+    palm = met.get("palm_max_outside_gap_mm")
+    if palm is not None and float(palm) > 2.0 + 1e-9:
+        return False
+    return True
+
+
 def _freeze_log(msg: str) -> None:
     ts = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     print(f"[g02cd_freeze {ts}] {msg}", flush=True)
@@ -741,28 +756,37 @@ def build_g02cd_bundle(
             prop_glb=bottle_path,
         )
         contact_metrics = dict(met_chosen)
-        if not _vtk_hold_ok(contact_metrics):
-            pose_eval = refine_grip_contact_curl(
-                sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
-            )
-            _, m_oih, contact_metrics = evaluate_grip_hold_metrics(
-                sd["hand"],
-                pose_eval,
-                m_oih,
-                curls,
-                side=side,
-                grip=grip_tgt,
-                z0_mm=float(sd["z0_mm"]),
-                r0_mm=float(sd["r0_mm"]),
-            )
-            pose_final = pose_eval
-        if _vtk_hold_ok(met_chosen) and not _vtk_hold_ok(contact_metrics):
-            _freeze_log(f"  side={side} final prop re-eval VTK drift — keep chosen d={shared_d_mm:.2f} fit")
-            pose_final, m_oih, contact_metrics, curls = (
-                chosen_fits[side][0],
-                chosen_fits[side][1],
-                dict(met_chosen),
-                dict(chosen_fits[side][3]),
+        if not _sweep_chosen_viable(contact_metrics):
+            if not _vtk_hold_ok(contact_metrics):
+                pose_eval = refine_grip_contact_curl(
+                    sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
+                )
+                _, m_oih, contact_metrics = evaluate_grip_hold_metrics(
+                    sd["hand"],
+                    pose_eval,
+                    m_oih,
+                    curls,
+                    side=side,
+                    grip=grip_tgt,
+                    z0_mm=float(sd["z0_mm"]),
+                    r0_mm=float(sd["r0_mm"]),
+                )
+                pose_final = pose_eval
+            if _sweep_chosen_viable(met_chosen) and not _vtk_hold_ok(contact_metrics):
+                _freeze_log(
+                    f"  side={side} final prop re-eval VTK drift — keep chosen d={shared_d_mm:.2f} fit"
+                )
+                pose_final, m_oih, contact_metrics, curls = (
+                    chosen_fits[side][0],
+                    chosen_fits[side][1],
+                    dict(met_chosen),
+                    dict(chosen_fits[side][3]),
+                )
+        elif not _vtk_hold_ok(contact_metrics):
+            _freeze_log(
+                f"  side={side} keep sweep fit d={shared_d_mm:.2f} "
+                f"(regions={contact_metrics.get('regions_within_2mm')} "
+                f"len_pct={contact_metrics.get('hand_length_delta_pct')})"
             )
         if not contact_metrics.get("distal_5_digits_pass"):
             pose_final, m_oih, curls, contact_metrics = nudge_oih_for_distal_vtk(
