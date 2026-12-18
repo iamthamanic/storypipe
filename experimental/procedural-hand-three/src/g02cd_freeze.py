@@ -58,6 +58,7 @@ from storypipe.procedural.power_grip_fit import (
     _hand_extents_mm,
     evaluate_grip_hold_metrics,
     fit_power_grip_cylinder,
+    nudge_oih_for_distal_vtk,
     polish_distal_digit_shells,
 )
 
@@ -223,11 +224,54 @@ def _refine_hold_for_live_contact(
                 f"pen_mm={met.get('all_hand_max_penetration_mm')} "
                 f"hand_len_pct={met.get('hand_length_delta_pct')} "
                 f"hand_rad_pct={met.get('hand_radius_delta_pct')} "
+                f"regions_2mm={met.get('regions_within_2mm')} "
                 f"quality={evaluate_power_grip_quality(met) or 'PASS'}"
             )
 
         moved = False
-        if not c_doc.get("thumb_opposition_contact"):
+        if live_ok:
+            pose_p, m_try, _, met_try = nudge_oih_for_distal_vtk(
+                sd["hand"],
+                sd["pose_wb"],
+                sd["tgt_rig"],
+                m_oih,
+                curls,
+                side=side,
+                grip=grip,
+                z0_mm=z0_mm,
+                r0_mm=r0_mm,
+                min_regions=int(met.get("regions_within_2mm") or 11),
+            )
+            if not np.allclose(m_try, m_oih) or _vtk_hold_ok(met_try):
+                write_render_job(
+                    bottle_job,
+                    side=side,
+                    pose=pose_p,
+                    hand_name=f"webxr-{side}.glb",
+                    prop_name=prop_name,
+                    m_wrist_prop=m_try,
+                    table_y=grip.table_y_m,
+                    pose_id="Cup",
+                    bone_mode="hold",
+                )
+                c_check = _run_live_measure_contact(
+                    bottle_job,
+                    bottle_job.parent.parent / "contact" / f"{side}_bottle_refine_{rnd}_oih.json",
+                    props_dir,
+                )
+                if _live_measure_ok(c_check) and _vtk_hold_ok(met_try):
+                    _freeze_log(
+                        f"  live contact refine {side} PASS (OIH-only) round={rnd} "
+                        f"contacts={c_check.get('independent_finger_contacts')}"
+                    )
+                    return pose_p, m_try, curls, met_try
+                if _live_measure_ok(c_check):
+                    m_oih, pose_m, met = m_try, pose_p, met_try
+                    moved = True
+            if moved:
+                continue
+
+        if not live_ok and not c_doc.get("thumb_opposition_contact"):
             for jn in ("thumb-phalanx-distal", "thumb-phalanx-proximal"):
                 tc = dict(curls)
                 tc[jn] = round(tc.get(jn, 0.0) + 1.5, 2)
@@ -244,20 +288,30 @@ def _refine_hold_for_live_contact(
                     moved = True
                     break
 
-        if not met.get("hand_length_within_3pct"):
-            for jn in curls:
-                if "phalanx" in jn and curls.get(jn, 0.0) > 0.0:
-                    tc = dict(curls)
-                    tc[jn] = round(max(0.0, tc[jn] - 1.0), 2)
-                    pose_t = refine_grip_contact_curl(sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=tc)
-                    _, m_try, met_try = evaluate_grip_hold_metrics(
-                        sd["hand"], pose_t, m_oih, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
-                    )
-                    if float(met_try["all_hand_max_penetration_mm"]) <= 2.05 and not evaluate_power_grip_quality(
-                        met_try
-                    ):
-                        curls, pose_m, m_oih, met = tc, pose_t, m_try, met_try
-                        moved = True
+        if not live_ok and not met.get("hand_length_within_3pct"):
+            pose_p, m_try, _, met_try = nudge_oih_for_distal_vtk(
+                sd["hand"],
+                sd["pose_wb"],
+                sd["tgt_rig"],
+                m_oih,
+                curls,
+                side=side,
+                grip=grip,
+                z0_mm=z0_mm,
+                r0_mm=r0_mm,
+            )
+            if met_try.get("hand_length_within_3pct") and not evaluate_power_grip_quality(met_try):
+                m_oih, pose_m, met = m_try, pose_p, met_try
+                moved = True
+
+        if live_ok:
+            if not moved:
+                dx, dy, dz = oih_step_vecs[step_i % len(oih_step_vecs)]
+                step_i += 1
+                tweak = np.eye(4)
+                tweak[:3, 3] = np.array([dx, dy, dz], dtype=float) / 1000.0
+                m_oih = m_oih @ tweak
+            continue
 
         for finger in c_doc.get("fingers") or []:
             if not finger.get("present") or finger.get("contact"):
@@ -546,6 +600,19 @@ def build_g02cd_bundle(
                 grip=grip_tgt,
                 z0_mm=float(sd["z0_mm"]),
                 r0_mm=float(sd["r0_mm"]),
+            )
+        if not contact_metrics.get("distal_5_digits_pass"):
+            pose_final, m_oih, curls, contact_metrics = nudge_oih_for_distal_vtk(
+                sd["hand"],
+                sd["pose_wb"],
+                sd["tgt_rig"],
+                m_oih,
+                curls,
+                side=side,
+                grip=grip_tgt,
+                z0_mm=float(sd["z0_mm"]),
+                r0_mm=float(sd["r0_mm"]),
+                min_regions=int(contact_metrics.get("regions_within_2mm") or 11),
             )
         if not contact_metrics.get("distal_5_digits_pass"):
             pose_final, m_oih, curls, contact_metrics = polish_distal_digit_shells(

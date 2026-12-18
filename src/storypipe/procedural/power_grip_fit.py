@@ -1634,3 +1634,63 @@ def polish_distal_digit_shells(
             break
     return pose_cur, m_cur, curls_cur, met
 
+
+def nudge_oih_for_distal_vtk(
+    hand: Any,
+    pose_wb: dict,
+    tgt_rig: dict,
+    m_oih: np.ndarray,
+    curls: dict[str, float],
+    *,
+    side: str,
+    grip: CylinderGripTarget,
+    z0_mm: float,
+    r0_mm: float,
+    min_regions: int = 11,
+) -> tuple[dict, np.ndarray, dict[str, float], dict]:
+    """Rigid OIH translation only — close VTK distal shells without curling (keeps Agent C quota)."""
+    curls_fx = dict(curls)
+    pose_fx = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls_fx)
+    _, _, met_best = evaluate_grip_hold_metrics(
+        hand, pose_fx, m_oih, curls_fx, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+    )
+    m_best = m_oih.copy()
+
+    def _score(m: dict) -> tuple[int, int, float, float]:
+        gaps = m.get("distal_gaps_mm") or {}
+        gap_sum = sum(float(v) for v in gaps.values())
+        return (
+            int(bool(m.get("distal_5_digits_pass"))),
+            int(m.get("distal_contact_count", 0)),
+            -gap_sum,
+            int(m.get("regions_within_2mm", 0)),
+        )
+
+    best_sc = _score(met_best)
+    if met_best.get("distal_5_digits_pass") and met_best.get("hand_length_within_3pct"):
+        return pose_fx, m_best, curls_fx, met_best
+
+    for tx in (-5.0, -3.5, -2.0, -1.0, 0.0, 1.0, 2.0, 3.5, 5.0):
+        for ty in (-2.5, 0.0, 2.5):
+            for tz in (-2.5, 0.0, 2.5):
+                tweak = np.eye(4)
+                tweak[:3, 3] = np.array([tx, ty, tz], dtype=float) / 1000.0
+                m_try = m_oih @ tweak
+                _, _, met = evaluate_grip_hold_metrics(
+                    hand, pose_fx, m_try, curls_fx, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+                )
+                if evaluate_power_grip_quality(met):
+                    continue
+                if int(met.get("regions_within_2mm", 0)) < min_regions:
+                    continue
+                if float(met["all_hand_max_penetration_mm"]) > 2.05:
+                    continue
+                if not met.get("hand_length_within_3pct"):
+                    continue
+                sc = _score(met)
+                if sc > best_sc:
+                    m_best, met_best, best_sc = m_try, met, sc
+                    if met_best.get("distal_5_digits_pass"):
+                        return pose_fx, m_best, curls_fx, met_best
+    return pose_fx, m_best, curls_fx, met_best
+
