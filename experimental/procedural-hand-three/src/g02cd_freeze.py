@@ -321,20 +321,20 @@ def _refine_hold_for_live_contact(
                 continue
             for jn in _CURL_FOR_BONE.get(bone, (bone,)):
                 tc = dict(curls)
-                tc[jn] = round(tc.get(jn, 0.0) + 1.0, 2)
+                tc[jn] = round(tc.get(jn, 0.0) + 0.5, 2)
                 pose_t = refine_grip_contact_curl(sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=tc)
                 _, m_try, met_try = evaluate_grip_hold_metrics(
                     sd["hand"], pose_t, m_oih, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
                 )
-                if float(met_try["all_hand_max_penetration_mm"]) > 2.05:
+                if int(met_try.get("regions_within_2mm", 0)) < 11:
                     continue
-                if not met_try.get("hand_length_within_3pct"):
+                if float(met_try["all_hand_max_penetration_mm"]) > 2.05:
                     continue
                 if evaluate_power_grip_quality(met_try):
                     continue
                 curls, pose_m, m_oih, met = tc, pose_t, m_try, met_try
                 moved = True
-        if not moved and rnd % 4 == 3:
+        if not live_ok and not moved and rnd % 4 == 3:
             pose_p, m_oih, curls, met = polish_distal_digit_shells(
                 sd["hand"],
                 sd["pose_wb"],
@@ -589,18 +589,6 @@ def build_g02cd_bundle(
             r0_mm=float(sd["r0_mm"]),
         )
         pose_final = pose_eval
-        if not contact_metrics.get("hand_length_within_3pct"):
-            pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
-                hand=sd["hand"],
-                pose_wb=sd["pose_wb"],
-                tgt_rig=sd["tgt_rig"],
-                side=side,
-                m_oih=m_oih,
-                curls=curls,
-                grip=grip_tgt,
-                z0_mm=float(sd["z0_mm"]),
-                r0_mm=float(sd["r0_mm"]),
-            )
         if not contact_metrics.get("distal_5_digits_pass"):
             pose_final, m_oih, curls, contact_metrics = nudge_oih_for_distal_vtk(
                 sd["hand"],
@@ -644,6 +632,41 @@ def build_g02cd_bundle(
             raise RuntimeError(
                 f"{side} distal_5_digits_pass FAIL (live measure-contact needs 2+ finger shells): gaps={gaps}"
             )
+
+        if not contact_metrics.get("hand_length_within_3pct"):
+            pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
+                hand=sd["hand"],
+                pose_wb=sd["pose_wb"],
+                tgt_rig=sd["tgt_rig"],
+                side=side,
+                m_oih=m_oih,
+                curls=curls,
+                grip=grip_tgt,
+                z0_mm=float(sd["z0_mm"]),
+                r0_mm=float(sd["r0_mm"]),
+            )
+            if run_live_contact:
+                write_render_job(
+                    bottle_job,
+                    side=side,
+                    pose=pose_final,
+                    hand_name=f"webxr-{side}.glb",
+                    prop_name=bottle_path.name,
+                    m_wrist_prop=m_oih,
+                    table_y=bottle_spec["local_y_min_m"],
+                    pose_id="Cup",
+                    bone_mode="hold",
+                )
+                c_doc = _run_live_measure_contact(
+                    bottle_job,
+                    out / "contact" / f"{side}_bottle_post_length_relax.json",
+                    out / "props",
+                )
+                if not _live_measure_ok(c_doc):
+                    raise RuntimeError(
+                        f"{side} hand-length relax broke live measure-contact: "
+                        f"ok={c_doc.get('ok')} contacts={c_doc.get('independent_finger_contacts')}"
+                    )
 
         # Measure final grip AND verify real inscribed diameter matches prop!
         m_post = measure_grip(sd["hand"], pose_final, side)
