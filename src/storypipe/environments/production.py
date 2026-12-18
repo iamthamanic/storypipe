@@ -54,13 +54,23 @@ def bake_background_plate(
     camera: str = "wide",
     lighting: str = "afternoon",
 ) -> dict:
+    import base64
+
     tpl = store.get_doc("templates", template_id)
     cache_out = store.cache_root / "plates" / f"{background_id}_{camera}_{lighting}.png"
     rendered = render_frame(store, tpl, camera=camera, lighting=lighting, out=cache_out)
     bg_dir = lib.root / "backgrounds" / background_id
     bg_dir.mkdir(parents=True, exist_ok=True)
-    dest = bg_dir / "establishing.png"
-    shutil.copy2(cache_out, dest)
+    dest_png = bg_dir / "establishing.png"
+    dest_svg = bg_dir / "establishing.svg"
+    shutil.copy2(cache_out, dest_png)
+    # library.build_index requires SVG layers — embed PNG so compose/preflight stay fail-closed without a second pipeline.
+    b64 = base64.b64encode(dest_png.read_bytes()).decode("ascii")
+    dest_svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">'
+        f'<image width="1080" height="1920" href="data:image/png;base64,{b64}"/></svg>\n',
+        encoding="utf-8",
+    )
     mpath = lib.root / "manifest.json"
     if mpath.is_file():
         from ..util import load_json
@@ -69,14 +79,18 @@ def bake_background_plate(
         bgs = m.setdefault("backgrounds", {})
         bgs[background_id] = {
             "description": f"Environment plate {background_id}",
+            "source": "storypipe.environments",
+            "status": "draft",  # human must promote to approved before final_ready
             "views": {
                 "establishing": {
-                    "back": f"backgrounds/{background_id}/establishing.png",
+                    "back": f"backgrounds/{background_id}/establishing.svg",
                 }
             },
         }
         save_json(mpath, m)
-    return {"background_id": background_id, "path": str(dest), **rendered}
+        lib.write_index()
+    return {"background_id": background_id, "path": str(dest_svg), "png": str(dest_png),
+            "library_status": "draft", **rendered}
 
 
 def batch_reference_renders(store: EnvironmentStore, templates: dict[str, str], ref_dir: Path) -> list[dict]:

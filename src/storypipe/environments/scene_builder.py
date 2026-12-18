@@ -140,6 +140,8 @@ def build_template(preset: str, *, asset_ids: list[str]) -> dict:
         "lighting_default": meta["lighting_default"],
         "body": body,
         "title": preset.replace("_", " ").title(),
-        "status": "approved",
+        # Technical build only — never auto-approve for production final_ready / visual sign-off.
+        "status": "HUMAN APPROVAL PENDING",
+        "technical_status": "TECHNICAL PASS",
         "built_utc": utc_now(),
     }

@@ -40,7 +40,18 @@ Blender headless conversion is optional; absence is `ENV_CONVERT_BLOCKED`, not a
 
 `TECHNICAL PASS` / `VISUAL PASS` / `PARTIAL` / `FAIL` / `BLOCKED` / `NOT REVIEWED` / `HUMAN APPROVAL PENDING`
 
+Lifecycle for env registry entries: **`imported` → rendered (`TECHNICAL PASS`) → `HUMAN APPROVAL PENDING` → library `approved` (human only)**. Imports and templates must never auto-set library/`final_ready` approval.
+
 Visual/creative approval is always human. G06 grip/hand work is **out of scope** for this library (`BLOCKED` if asked).
+
+Do not confuse run `environment.json` (engine identity snapshot) with `environments/registry.json` (scene library).
+
+## Architecture notes (post-review)
+
+- **Choke point:** baked plates admit through `library.backgrounds` (SVG-wrapped PNG or SVG modular backdrops). No second compose/produce pipeline.
+- **Not yet ported from 0.8/AQF:** `render3d.py` / `raster.py` compose hooks. Soft-raster + SVG bake is the current production plate path; textured GLB hybrid via `project.render3d.command` is follow-up (issue #27).
+- **Katulu binding:** series location ids map to existing `background.id` keys; SVG-only episodes remain valid with no location file.
+- **Semantics honesty:** walkable/seat/camera anchors from the rule builder are layout priors until GLB bounds come from validated mesh/render output — not production-truth contacts.
 
 ## Taxonomy
 

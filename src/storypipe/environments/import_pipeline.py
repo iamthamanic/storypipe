@@ -49,7 +49,8 @@ def import_polyhaven_models(store: EnvironmentStore, names: list[str], *, resolu
                 "blob_path": rel_blob,
                 "cas_sha256": cas["sha256"],
                 "license": fetched["license"],
-                "status": "TECHNICAL PASS",
+                "status": "imported",
+                "technical_status": "TECHNICAL PASS",
                 "fetched_utc": utc_now(),
             })
             imported.append(aid)
@@ -95,7 +96,8 @@ def import_manual_zip(
             "blob_path": glb.name,
             "cas_sha256": cas["sha256"],
             "license": {"license": license_id, "source": source_id},
-            "status": "TECHNICAL PASS",
+            "status": "imported",
+            "technical_status": "TECHNICAL PASS",
         })
         imported.append(aid)
     store._flush_registry()
