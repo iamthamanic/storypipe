@@ -1,9 +1,10 @@
-__pycache__/
-*.pyc
-.venv/
-dist/
-build/
 *.egg-info/
+*.pyc
 .pytest_cache/
-src/storypipe/_build_info.py
 .tmp-*
+.venv/
+__pycache__/
+build/
+dist/
+engines/environment-three/node_modules/
+src/storypipe/_build_info.py

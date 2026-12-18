@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>StoryPipe Studio — Environments</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color: #1a1a24; background: #f4f2ee; }
+    body { margin: 0; padding: 1.5rem; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    button { padding: 0.5rem 0.9rem; border-radius: 6px; border: 1px solid #888; background: #fff; cursor: pointer; }
+    button:hover { background: #e8e4dc; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
+    .card { background: #fff; border-radius: 8px; padding: 0.75rem; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    pre { font-size: 0.7rem; max-height: 200px; overflow: auto; background: #faf9f7; padding: 0.5rem; }
+    .status { font-size: 0.85rem; color: #444; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Environment Library</h1>
+    <div>
+      <button type="button" id="btn-validate">Validate registry</button>
+      <button type="button" id="btn-refresh">Refresh registry</button>
+    </div>
+  </header>
+  <p class="status" id="status">Studio API: run <code>storypipe environment serve --project &lt;series&gt;</code></p>
+  <div class="grid" id="grid"></div>
+  <h2>Registry summary</h2>
+  <pre id="dump">(loading)</pre>
+  <script>
+    const status = document.getElementById("status");
+    const dump = document.getElementById("dump");
+    const grid = document.getElementById("grid");
+    async function loadRegistry() {
+      const r = await fetch("/api/registry");
+      const j = await r.json();
+      dump.textContent = JSON.stringify(j.registry, null, 2);
+      const layers = ["templates", "locations", "assets"];
+      grid.innerHTML = "";
+      for (const layer of layers) {
+        const items = j.registry?.[layer] || {};
+        for (const id of Object.keys(items)) {
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML = `<strong>${layer}</strong><br/><code>${id}</code>`;
+          grid.appendChild(card);
+        }
+      }
+      status.textContent = `Loaded ${Object.keys(j.registry?.assets || {}).length} assets, ${Object.keys(j.registry?.templates || {}).length} templates.`;
+    }
+    document.getElementById("btn-refresh").onclick = () => loadRegistry().catch(e => status.textContent = String(e));
+    document.getElementById("btn-validate").onclick = async () => {
+      const r = await fetch("/api/validate");
+      const j = await r.json();
+      status.textContent = "Validation: " + j.status;
+      alert(JSON.stringify(j, null, 2));
+    };
+    loadRegistry().catch(() => { status.textContent = "Open via storypipe environment serve (not file://)"; });
+  </script>
+</body>
+</html>

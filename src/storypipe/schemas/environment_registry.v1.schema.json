@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StoryPipe environment registry",
+  "type": "object",
+  "required": ["schema_version", "kind", "sources", "assets", "templates", "locations"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "kind": { "const": "storypipe.environment_registry" },
+    "built_utc": { "type": "string" },
+    "sources": { "type": "object" },
+    "assets": { "type": "object" },
+    "templates": { "type": "object" },
+    "locations": { "type": "object" },
+    "instances": { "type": "object" },
+    "shots": { "type": "object" },
+    "stats": { "type": "object" }
+  }
+}

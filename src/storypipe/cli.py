@@ -391,6 +391,66 @@ def cmd_voice(args):
     raise StoryPipeError("USAGE", c)
 
 
+def cmd_environment(args):
+    from pathlib import Path
+
+    from .environments.production import production_sheet
+    from .environments.service import EnvironmentService, StudioHTTPServer
+    from .util import load_json
+
+    p = _project(args)
+    svc = EnvironmentService(p)
+    c = args.environment_cmd
+    if c == "search":
+        return emit(args, {"status": "ok", **svc.search(" ".join(args.query or []), layer=args.layer, category=args.category, limit=args.limit)})
+    if c == "inspect":
+        return emit(args, {"status": "ok", "document": svc.inspect(args.layer, args.id)})
+    if c == "import":
+        if args.provider == "polyhaven":
+            r = svc.import_polyhaven(args.names or [], resolution=args.resolution)
+        elif args.provider == "zip":
+            r = svc.import_zip(args.path, source_id=args.source_id, license_id=args.license or "CC0")
+        else:
+            raise StoryPipeError("USAGE", "import needs --provider polyhaven|zip")
+        return emit(args, {"status": "ok", **r})
+    if c == "build-template":
+        if not args.preset:
+            raise StoryPipeError("USAGE", "build-template needs --preset")
+        return emit(args, {"status": "ok", "template": svc.build_preset(args.preset)})
+    if c == "create-location":
+        return emit(args, {"status": "ok", "location": svc.create_location(args.template_id, args.location_id, args.title or args.location_id)})
+    if c == "create-instance":
+        iid = args.instance_id or f"{args.episode_id}_{args.scene_id}"
+        return emit(args, {"status": "ok", "instance": svc.create_instance(args.location_id, args.episode_id, args.scene_id, iid)})
+    if c == "render":
+        return emit(args, {"status": "ok", **svc.render(args.template_id, camera=args.camera, lighting=args.lighting, out=args.out)})
+    if c == "validate":
+        return emit(args, svc.validate_registry())
+    if c == "production-sheet":
+        return emit(args, {"status": "ok", **production_sheet(svc.store, load_json(Path(args.plan)))})
+    if c == "e2e-bootstrap":
+        return emit(args, {"status": "ok", **svc.e2e_bootstrap()})
+    if c == "serve":
+        httpd = StudioHTTPServer(p).run(args.host, args.port)
+        print(f"StoryPipe environment studio http://{args.host}:{args.port}/studio/environments.html")
+        httpd.serve_forever()
+    raise StoryPipeError("USAGE", f"unknown environment subcommand {c}")
+
+
+def cmd_environments(args):
+    from .environments.service import EnvironmentService
+
+    svc = EnvironmentService(_project(args))
+    c = args.env_cmd
+    if c == "sources":
+        return emit(args, {"status": "ok", **svc.sources_list()})
+    if c == "search":
+        return emit(args, {"status": "ok", **svc.sources_search(args.adapter, " ".join(args.query or []), args.limit)})
+    if c == "catalog":
+        return emit(args, {"status": "ok", **svc.catalog()})
+    raise StoryPipeError("USAGE", f"unknown environments subcommand {c}")
+
+
 def cmd_character(args):
     from .registry import Registry, character_check, character_gaps, character_samples, workorder
     from .util import save_json
@@ -575,6 +635,26 @@ def build_parser():
     x.add_argument("--by"); x.add_argument("--note")
     chs.add_parser("list", parents=[nested])
     ch.set_defaults(fn=cmd_character)
+    env = sub.add_parser("environment", parents=[common], help="environment library: import, templates, locations, render")
+    envsub = env.add_subparsers(dest="environment_cmd", required=True)
+    s = envsub.add_parser("search", parents=[nested]); s.add_argument("query", nargs="*"); s.add_argument("--layer", default="assets"); s.add_argument("--category"); s.add_argument("--limit", type=int, default=50)
+    s = envsub.add_parser("inspect", parents=[nested]); s.add_argument("--layer", required=True, choices=["sources", "assets", "templates", "locations", "instances"]); s.add_argument("id")
+    s = envsub.add_parser("import", parents=[nested]); s.add_argument("--provider", required=True, choices=["polyhaven", "zip"]); s.add_argument("--names", nargs="*"); s.add_argument("--path"); s.add_argument("--source-id"); s.add_argument("--license", default="CC0"); s.add_argument("--resolution", default="1k")
+    s = envsub.add_parser("build-template", parents=[nested]); s.add_argument("--preset", choices=["office_modern", "living_room", "downtown", "residential_street", "park_forest"])
+    s = envsub.add_parser("create-location", parents=[nested]); s.add_argument("template_id"); s.add_argument("location_id"); s.add_argument("--title")
+    s = envsub.add_parser("create-instance", parents=[nested]); s.add_argument("location_id"); s.add_argument("episode_id"); s.add_argument("scene_id"); s.add_argument("--instance-id")
+    s = envsub.add_parser("render", parents=[nested]); s.add_argument("template_id"); s.add_argument("--camera", default="wide"); s.add_argument("--lighting", default="afternoon"); s.add_argument("--out")
+    envsub.add_parser("validate", parents=[nested])
+    s = envsub.add_parser("production-sheet", parents=[nested]); s.add_argument("plan")
+    envsub.add_parser("e2e-bootstrap", parents=[nested], help="import 5 mandatory sets, bake backgrounds, 30+ renders, sample E2E plan")
+    s = envsub.add_parser("serve", parents=[nested], help="Studio UI + read-only API"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8765)
+    env.set_defaults(fn=cmd_environment)
+    envs = sub.add_parser("environments", parents=[common], help="environment library (agent-first alias)")
+    es = envs.add_subparsers(dest="env_cmd", required=True)
+    es.add_parser("sources", parents=[nested])
+    x = es.add_parser("search", parents=[nested]); x.add_argument("adapter"); x.add_argument("query", nargs="*"); x.add_argument("--limit", type=int, default=20)
+    x = es.add_parser("catalog", parents=[nested])
+    envs.set_defaults(fn=cmd_environments)
     s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
     s = sub.add_parser("log", parents=[common], help="execution log of a run"); s.add_argument("run")
     s.add_argument("--steps", action="store_true", help="include every step event"); s.add_argument("--stage")
