@@ -1,7 +1,7 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Tip:** `50faaef` (STATE/docs) · freeze **EXIT 0** @ `dc67d7c` (g02cd KANDIDAT_FREEZE)  
+**Tip:** `653770d` (wrist_twist canonical limits) · freeze **EXIT 0** @ `dc67d7c` (g02cd KANDIDAT_FREEZE) · docs @ `50faaef`  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **Overall: technical candidate — NOT READY_FOR_REVIEW** (G06 human OPEN; G07 locked; no self-approval)
 
