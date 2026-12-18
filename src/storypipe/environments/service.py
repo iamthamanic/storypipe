@@ -28,7 +28,7 @@ from .production import (
     batch_reference_renders,
     create_series_location,
     ensure_mandatory_sets,
-    katulu_test_episode_plan,
+    sample_three_scene_episode_plan,
 )
 from .registry import EnvRegistry
 from .render import render_frame
@@ -154,13 +154,12 @@ class EnvironmentService:
         return {"status": "ok" if not errors else "failed", "errors": errors, "stats": reg.get("stats")}
 
     def e2e_bootstrap(self) -> dict:
-        """Import 5 mandatory sets, bake backgrounds, ≥30 reference renders, Katulu 3-scene plan + HTML pack."""
+        """Import 5 mandatory sets, bake backgrounds, ≥30 reference renders, sample 3-scene plan + HTML pack."""
         presets = ensure_mandatory_sets(self.store)
         templates = {k: v["template_id"] for k, v in presets.items()}
-        # Series locations for Katulu
         loc_map = {}
         for preset, tid in templates.items():
-            lid = f"katulu_{preset}"
+            lid = f"envlib_{preset}"
             create_series_location(self.store, template_id=tid, location_id=lid, title=preset.replace("_", " "))
             loc_map[preset] = lid
         # Bake a few plates into library backgrounds (compose path)
@@ -198,12 +197,11 @@ class EnvironmentService:
                         break
 
         ok_renders = [r for r in renders if r.get("output") and Path(r["output"]).is_file()]
-        # Katulu plan
-        plan = katulu_test_episode_plan({
-            "investor_office": loc_map.get("office_modern", "katulu_office_modern"),
-            "downtown": loc_map.get("downtown", "katulu_downtown"),
+        plan = sample_three_scene_episode_plan({
+            "investor_office": loc_map.get("office_modern", "envlib_office_modern"),
+            "downtown": loc_map.get("downtown", "envlib_downtown"),
         })
-        plan_path = self.project.root / "episodes" / "ENVLIB_KATULU_TEST.plan.json"
+        plan_path = self.project.root / "episodes" / "ENVLIB_SAMPLE_E2E.plan.json"
         plan_path.parent.mkdir(parents=True, exist_ok=True)
         save_json(plan_path, plan)
 
@@ -242,7 +240,7 @@ class EnvironmentService:
             matrix=matrix,
             render_paths=[r["output"] for r in ok_renders],
             metrics=metrics,
-            katulu={"plan": str(plan_path), "episode_id": plan["episode_id"], "blocks": len(plan["blocks"])},
+            sample_episode={"plan": str(plan_path), "episode_id": plan["episode_id"], "blocks": len(plan["blocks"])},
         )
         return {
             "presets": list(presets.keys()),
@@ -252,7 +250,7 @@ class EnvironmentService:
             "reference_render_count": len(ok_renders),
             "reference_render_dir": str(ref_dir),
             "reference_renders": [r["output"] for r in ok_renders],
-            "katulu_plan": str(plan_path),
+            "sample_plan": str(plan_path),
             "review_package": review,
             "metrics": metrics,
             "status_matrix": matrix,
@@ -295,7 +293,7 @@ class EnvironmentService:
         return {"fetch": {k: v for k, v in result.items() if k != "files"}, "cas": cas, "source": source_doc,
                 "cache_stats": self.registry.cache.stats()}
 
-    def create_template(self, template_id: str, taxonomy: str, subtype: str, style_id: str = "katulu_toon") -> dict:
+    def create_template(self, template_id: str, taxonomy: str, subtype: str, style_id: str = "flat_toon") -> dict:
         built = build_backdrop_layers(template_id=template_id, taxonomy=taxonomy, subtype=subtype, style_id=style_id,
                                       title=template_id)
         written = write_template_svgs(built, self.registry.root / "templates" / template_id)
@@ -309,7 +307,7 @@ class EnvironmentService:
     def create_scene(self, scene_id: str, location_id: str, episode_id: str) -> dict:
         return {"scene": self.registry.instantiate_scene(scene_id, location_id=location_id, episode_id=episode_id)}
 
-    def create_shot(self, shot_id: str, scene_id: str, camera_preset: str, lighting_preset: str = "katulu_lab_flat") -> dict:
+    def create_shot(self, shot_id: str, scene_id: str, camera_preset: str, lighting_preset: str = "lab_flat") -> dict:
         if camera_preset not in CAMERA_PRESETS and camera_preset not in PRESETS:
             get_camera_preset(camera_preset)
         get_lighting_preset(lighting_preset) if lighting_preset in LIGHTING_PRESETS else None
@@ -324,7 +322,7 @@ class EnvironmentService:
         preview_dir = self.registry.root / "previews"
         preview_dir.mkdir(exist_ok=True)
         glb = self.registry.cache.get(cas)
-        light = get_lighting_preset("katulu_lab_flat")
+        light = get_lighting_preset("lab_flat")
         prev = render_glb_png(glb, preview_dir / f"{asset_id}.png",
                               fill_rgb=tuple(light["fill_rgb"]), stroke_rgb=tuple(light["stroke_rgb"]))
         doc = self.registry.register_asset(

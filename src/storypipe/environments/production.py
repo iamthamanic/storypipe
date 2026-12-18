@@ -1,4 +1,4 @@
-"""Production helpers: mandatory sets, reference renders, Katulu test plan."""
+"""Production helpers: mandatory sets, reference renders, sample E2E episode plan."""
 from __future__ import annotations
 
 import shutil
@@ -123,27 +123,27 @@ def batch_reference_renders(store: EnvironmentStore, templates: dict[str, str], 
     return renders
 
 
-def katulu_test_episode_plan(loc_ids: dict[str, str]) -> dict:
-    """Valid episode_plan v3.1 for fixture/Katulu hybrid E2E (3 scenes / locations)."""
-    inv = loc_ids.get("investor_office") or loc_ids.get("office_modern") or "katulu_office_modern"
-    down = loc_ids.get("downtown") or "katulu_downtown"
+def sample_three_scene_episode_plan(loc_ids: dict[str, str]) -> dict:
+    """Valid episode_plan v3.1 for environment-library E2E (3 scenes / locations)."""
+    inv = loc_ids.get("investor_office") or loc_ids.get("office_modern") or "envlib_office_modern"
+    down = loc_ids.get("downtown") or "envlib_downtown"
     return {
         "schema_version": "3.1",
         "kind": "storypipe.episode_plan",
-        "episode_id": "ENVLIB_KATULU_TEST",
-        "title": "Environment library Katulu integration (3 scenes)",
+        "episode_id": "ENVLIB_SAMPLE_E2E",
+        "title": "Environment library sample integration (3 scenes)",
         "language": "en",
         "cast": {
-            "KATULU": {"rig": "vlad", "species": "vampire", "voice_profile": "host.en", "character": "host"},
-            "INVESTOR": {"rig": "bob", "species": "human", "voice_profile": "guest.en", "character": "guest"},
+            "HOST": {"rig": "vlad", "species": "vampire", "voice_profile": "host.en", "character": "host"},
+            "GUEST": {"rig": "bob", "species": "human", "voice_profile": "guest.en", "character": "guest"},
         },
         "blocks": [
             {
                 "id": "S01_EXT",
                 "background": {"id": down, "view": "establishing"},
                 "environment": {"location_id": down, "lighting": "afternoon", "camera": "street_level"},
-                "actors": [{"id": "k", "role": "KATULU", "view": "front", "position": [0.5, 0.85], "scale": 1, "z": 10}],
-                "lines": [{"id": "L1", "speaker": "KATULU", "text": "Hello there.", "performance": "neutral"}],
+                "actors": [{"id": "k", "role": "HOST", "view": "front", "position": [0.5, 0.85], "scale": 1, "z": 10}],
+                "lines": [{"id": "L1", "speaker": "HOST", "text": "Hello there.", "performance": "neutral"}],
                 "shots": [{"id": "SH1", "line_id": "L1", "camera": "wide", "events": []}],
             },
             {
@@ -153,10 +153,10 @@ def katulu_test_episode_plan(loc_ids: dict[str, str]) -> dict:
                                 "scene_instance_id": "inst_office_ep1"},
                 "props": [{"id": "cup"}],
                 "actors": [
-                    {"id": "k", "role": "KATULU", "view": "front", "position": [0.35, 0.85], "scale": 1, "z": 10},
-                    {"id": "i", "role": "INVESTOR", "view": "front", "position": [0.7, 0.85], "scale": 1, "z": 11},
+                    {"id": "k", "role": "HOST", "view": "front", "position": [0.35, 0.85], "scale": 1, "z": 10},
+                    {"id": "i", "role": "GUEST", "view": "front", "position": [0.7, 0.85], "scale": 1, "z": 11},
                 ],
-                "lines": [{"id": "L2", "speaker": "KATULU", "text": "BOOM!", "performance": "happy"}],
+                "lines": [{"id": "L2", "speaker": "HOST", "text": "BOOM!", "performance": "happy"}],
                 "shots": [{"id": "SH2", "line_id": "L2", "camera": "two", "events": []}],
             },
             {
@@ -164,8 +164,8 @@ def katulu_test_episode_plan(loc_ids: dict[str, str]) -> dict:
                 "background": {"id": inv, "view": "establishing"},
                 "environment": {"location_id": inv, "lighting": "interior_evening", "camera": "close_up",
                                 "scene_instance_id": "inst_office_ep1_evening", "overrides": {"lighting": "interior_evening"}},
-                "actors": [{"id": "k", "role": "KATULU", "view": "front", "position": [0.5, 0.85], "scale": 1, "z": 10}],
-                "lines": [{"id": "L3", "speaker": "KATULU", "text": "Bye now.", "performance": "neutral"}],
+                "actors": [{"id": "k", "role": "HOST", "view": "front", "position": [0.5, 0.85], "scale": 1, "z": 10}],
+                "lines": [{"id": "L3", "speaker": "HOST", "text": "Bye now.", "performance": "neutral"}],
                 "shots": [{"id": "SH3", "line_id": "L3", "camera": "wide", "events": []}],
             },
         ],

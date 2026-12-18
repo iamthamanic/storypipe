@@ -134,7 +134,7 @@ class EnvRegistry:
             "schema": "storypipe.environment_template/1",
             "taxonomy": payload["taxonomy"],
             "subtype": payload.get("subtype"),
-            "style_id": payload.get("style_id", "katulu_toon"),
+            "style_id": payload.get("style_id", "flat_toon"),
             "slots": payload.get("slots") or [],
             "asset_ids": payload.get("asset_ids") or [],
             "builder": payload.get("builder"),
@@ -180,7 +180,7 @@ class EnvRegistry:
         return self._save("scenes", scene_id, doc)
 
     def instantiate_shot(self, shot_id: str, *, scene_id: str, camera_preset: str,
-                         lighting_preset: str = "katulu_lab_flat",
+                         lighting_preset: str = "lab_flat",
                          asset_versions: dict | None = None) -> dict:
         scene = self.get("scenes", scene_id)
         doc = {

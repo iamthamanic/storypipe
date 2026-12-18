@@ -646,7 +646,7 @@ def build_parser():
     s = envsub.add_parser("render", parents=[nested]); s.add_argument("template_id"); s.add_argument("--camera", default="wide"); s.add_argument("--lighting", default="afternoon"); s.add_argument("--out")
     envsub.add_parser("validate", parents=[nested])
     s = envsub.add_parser("production-sheet", parents=[nested]); s.add_argument("plan")
-    envsub.add_parser("e2e-bootstrap", parents=[nested], help="import 5 mandatory sets, bake backgrounds, 30+ renders, Katulu test plan")
+    envsub.add_parser("e2e-bootstrap", parents=[nested], help="import 5 mandatory sets, bake backgrounds, 30+ renders, sample E2E plan")
     s = envsub.add_parser("serve", parents=[nested], help="Studio UI + read-only API"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8765)
     env.set_defaults(fn=cmd_environment)
     envs = sub.add_parser("environments", parents=[common], help="environment library (agent-first alias)")

@@ -39,7 +39,7 @@ def materialize_location(
             template_id=tmpl["id"],
             taxonomy=tmpl["taxonomy"],
             subtype=tmpl.get("subtype") or "office",
-            style_id=tmpl.get("style_id") or "katulu_toon",
+            style_id=tmpl.get("style_id") or "flat_toon",
             title=location_id,
         )
         written = write_template_svgs(built, registry.root / "templates" / tmpl["id"])

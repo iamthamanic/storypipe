@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 LIGHTING_PRESETS = {
-    "katulu_lab_flat": {
-        "description": "Flat clinical key+fill matching Katulu pharma_lab SVG values",
+    "lab_flat": {
+        "description": "Flat clinical key+fill matching measured pharma_lab SVG values",
         "key": {"intensity": 1.0, "color": "#dbead7"},
         "fill": {"intensity": 0.55, "color": "#b7c5c1"},
         "ambient": {"intensity": 0.35, "color": "#8e9da0"},

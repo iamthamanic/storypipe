@@ -132,7 +132,7 @@ def build_template(preset: str, *, asset_ids: list[str]) -> dict:
         "category": meta["category"],
         "taxonomy": meta["taxonomy"],
         "subtype": meta["subtype"],
-        "style_id": "katulu_toon",
+        "style_id": "flat_toon",
         "shell": meta["shell"],
         "objects": objects,
         "asset_ids": list(asset_ids),

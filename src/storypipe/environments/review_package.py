@@ -16,7 +16,7 @@ def build_html_review_package(
     matrix: list[dict],
     render_paths: list[str],
     metrics: dict,
-    katulu: dict | None = None,
+    sample_episode: dict | None = None,
 ) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -39,8 +39,8 @@ def build_html_review_package(
     save_json(matrix_path, {"schema": "storypipe.env_status_matrix/1", "utc": utc_now(),
                             "vocabulary": STATUS_VOCABULARY, "rows": matrix})
     save_json(out_dir / "metrics.json", metrics)
-    if katulu:
-        save_json(out_dir / "katulu_episode.json", katulu)
+    if sample_episode:
+        save_json(out_dir / "sample_episode.json", sample_episode)
 
     rows_html = "".join(
         f"<tr><td>{html.escape(str(r.get('id','')))}</td>"

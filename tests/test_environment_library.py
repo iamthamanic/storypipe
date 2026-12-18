@@ -52,8 +52,8 @@ def test_environment_e2e_bootstrap(project, tmp_path):
     assert len(renders) >= 30
     for png in renders[:5]:
         assert png.stat().st_size > 5000
-    plan = json.loads(Path(res["katulu_plan"]).read_text(encoding="utf-8"))
-    assert plan["episode_id"] == "ENVLIB_KATULU_TEST"
+    plan = json.loads(Path(res["sample_plan"]).read_text(encoding="utf-8"))
+    assert plan["episode_id"] == "ENVLIB_SAMPLE_E2E"
     assert plan.get("schema_version", "").startswith("3.")
     assert len(plan["blocks"]) == 3
     assert all(isinstance(b.get("background"), dict) for b in plan["blocks"])

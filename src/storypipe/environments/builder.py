@@ -24,7 +24,7 @@ def build_backdrop_layers(
     template_id: str,
     taxonomy: str,
     subtype: str,
-    style_id: str = "katulu_toon",
+    style_id: str = "flat_toon",
     furniture: list[dict] | None = None,
     title: str | None = None,
 ) -> dict[str, Any]:

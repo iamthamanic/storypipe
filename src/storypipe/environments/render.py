@@ -57,7 +57,7 @@ def render_frame(
 ) -> dict:
     cam = PRESETS.get(camera) or PRESETS["wide"]
     lit = LIGHTING.get(lighting) or LIGHTING["afternoon"]
-    style = get_style(tpl.get("style_id", "katulu_toon"))
+    style = get_style(tpl.get("style_id", "flat_toon"))
     job = {
         "width": width or store.project.fmt["width"],
         "height": height or store.project.fmt["height"],
@@ -66,7 +66,7 @@ def render_frame(
         "lighting": lit,
         "shell": tpl.get("shell"),
         "objects": _resolve_objects(store, tpl),
-        "style": {"toon": {"enabled": True, "ref": style.get("id", "katulu_toon")}},
+        "style": {"toon": {"enabled": True, "ref": style.get("id", "flat_toon")}},
         "output": str(out.resolve()),
         "clear_color": 0x8eb4d4,
     }

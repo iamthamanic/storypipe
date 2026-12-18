@@ -15,7 +15,7 @@ storypipe environment import --provider polyhaven --names metal_office_desk Gree
 storypipe environment build-template --preset office_modern --json
 storypipe environment create-location <template_id> <location_id> --json
 storypipe environment render <template_id> --camera wide --lighting afternoon --out plate.png --json
-storypipe environment e2e-bootstrap --json   # 5 presets, ≥30 plates, Katulu 3-scene plan, HTML review pack
+storypipe environment e2e-bootstrap --json   # 5 presets, ≥30 plates, sample 3-scene plan, HTML review pack
 storypipe environments sources --json
 storypipe environments search polyhaven chair --json
 ```
@@ -50,7 +50,7 @@ Do not confuse run `environment.json` (engine identity snapshot) with `environme
 
 - **Choke point:** baked plates admit through `library.backgrounds` (SVG-wrapped PNG or SVG modular backdrops). No second compose/produce pipeline.
 - **Not yet ported from 0.8/AQF:** `render3d.py` / `raster.py` compose hooks. Soft-raster + SVG bake is the current production plate path; textured GLB hybrid via `project.render3d.command` is follow-up (issue #27).
-- **Katulu binding:** series location ids map to existing `background.id` keys; SVG-only episodes remain valid with no location file.
+- **Series binding:** location ids map to existing `background.id` keys; SVG-only episodes remain valid with no location file.
 - **Semantics honesty:** walkable/seat/camera anchors from the rule builder are layout priors until GLB bounds come from validated mesh/render output — not production-truth contacts.
 
 ## Taxonomy
