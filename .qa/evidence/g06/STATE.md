@@ -1,37 +1,32 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Tip:** `06efaa5` — fail-closed distal/live; OIH-only + joint OIH/micro-relax when live OK  
-**Reverted freigabe path:** `473c0a5` WARN-only `distal_5_digits_pass` — **not** acceptable  
+**Tip:** `61abf68` — pre-live `finalize_power_grip_vtk_hold`; live-aware length relax  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
 
-## VTK @ shared Ø **50.08 mm** (`--shared-diameter-mm 50.08`)
+## VTK @ shared Ø **50.08 mm** (`--shared-diameter-mm 50.08`) — `de9c6f2` freeze run
 
-| Side | Regions /15 @ 2 mm | Palm gap | Agent C | `distal_5_digits_pass` |
-|------|---------------------|----------|---------|-------------------------|
-| **R** | **12** | **0.0 mm** | PASS | **false** |
-| **L** | **13** | **1.39 mm** | PASS | **false** |
+| Side | Regions /15 @ 2 mm | Palm gap | Agent C | `distal_5_digits_pass` | len Δ% | rad Δ% |
+|------|---------------------|----------|---------|-------------------------|--------|--------|
+| **R** | **13** | **0.0 mm** | PASS | **true** | −2.95 | −2.28 |
+| **L** | **13** | **1.39 mm** | PASS | **true** | −2.38 | −2.61 |
 
-## Live `measure-contact` (right/bottle, freeze refine round 0 @ `06efaa5`)
+Pre-live `finalize_power_grip_vtk_hold` closes distal shells before live refine (was **false** on `06efaa5`).
 
-| Field | Value |
-|-------|--------|
-| `ok` | **true** |
-| `independent_finger_contacts` | **2** |
-| VTK co-gate @ same curls | `distal_5_digits_pass=false`, `hand_length_delta_pct=-4.31`, `hand_radius_delta_pct=-3.91`, regions **12/15** |
+## Freeze residual
 
-No OIH/micro-relax path found that keeps **live OK** and achieves **`_vtk_hold_ok`** (distal_5 + ±3% length + Agent C) within 56 refine rounds.
+| Run | Log | Exit |
+|-----|-----|------|
+| `de9c6f2` | `/tmp/g02cd_freeze_bbd9c1a_20261218T170018_d50.08.log` | **1** — right blind `hand-length relax` broke live (`ok=false`, contacts=0) |
+| follow-up | — | **in flight** after live-aware micro/OIH length path |
 
-## Latest freeze runs
+**`g02cd_work/summary.json`:** stale until freeze **EXIT 0**.
 
-| Run | Commit | Log | Exit |
-|-----|--------|-----|------|
-| 8 | `06efaa5` | `/tmp/g02cd_freeze_06efaa5_20261218T103039_d50.08.log` | **1** — right live refine exhausted |
-| 7 | `57e7fbd` | `/tmp/g02cd_freeze_57e7fbd_20261218T100815_d50.08.log` | **1** |
-| 6 | `a34070f` | `/tmp/g02cd_freeze_a34070f_20261218T094636_d50.08.log` | **1** |
+## CI (PR #24)
 
-**`g02cd_work/summary.json`:** still stale Dec 15 (`shared_diameter_mm=49.0`) until a freeze completes with **EXIT 0**.
+- Public runners: `pytest -m "not g06_mandatory"` (no private `g02cd_work`).
+- Removed stale `.qa/evidence/hand-integration/g05/result.json`.
 
 ## Gates
 
@@ -50,4 +45,4 @@ uv run python -u experimental/procedural-hand-three/src/g02cd_freeze.py \
   --shared-diameter-mm 50.08 2>&1 | tee /tmp/g02cd_freeze_$(git rev-parse --short HEAD)_$(date +%Y%m%dT%H%M%S)_d50.08.log
 ```
 
-**ZIP:** none — target after green freeze: `~/Downloads/storypipe/GROKBOT_REVIEW_<HEAD>.zip`
+**ZIP:** none until green freeze → `~/Downloads/storypipe/GROKBOT_REVIEW_<HEAD>.zip`
