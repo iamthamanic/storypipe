@@ -158,6 +158,128 @@ def _relax_curls_for_hand_length(
     )
 
 
+def _seek_oih_joint_live_vtk(
+    *,
+    sd: dict,
+    curls: dict[str, float],
+    m_oih: np.ndarray,
+    grip: CylinderGripTarget,
+    z0_mm: float,
+    r0_mm: float,
+    bottle_job: Path,
+    props_dir: Path,
+    prop_name: str,
+    side: str,
+    rnd: int,
+) -> tuple[dict, np.ndarray, dict[str, float], dict, dict] | None:
+    """Grid OIH translations; return first pose where live + VTK co-gates both pass."""
+    pose_fx = refine_grip_contact_curl(
+        sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
+    )
+    def _partial_score(m: dict) -> tuple[int, ...]:
+        return (
+            int(bool(m.get("distal_5_digits_pass"))),
+            int(bool(m.get("hand_length_within_3pct"))),
+            int(m.get("distal_contact_count", 0)),
+            -int(abs(float(m.get("hand_length_delta_pct") or 99)) * 100),
+        )
+
+    best_partial = _partial_score({"distal_5_digits_pass": False, "hand_length_within_3pct": False})
+    for tx in (-6.0, -4.0, -2.0, -1.0, 0.0, 1.0, 2.0, 4.0, 6.0):
+        for ty in (-2.0, 0.0, 2.0):
+            for tz in (-2.0, 0.0, 2.0):
+                tweak = np.eye(4)
+                tweak[:3, 3] = np.array([tx, ty, tz], dtype=float) / 1000.0
+                m_try = m_oih @ tweak
+                _, _, met = evaluate_grip_hold_metrics(
+                    sd["hand"],
+                    pose_fx,
+                    m_try,
+                    curls,
+                    side=side,
+                    grip=grip,
+                    z0_mm=z0_mm,
+                    r0_mm=r0_mm,
+                )
+                if evaluate_power_grip_quality(met):
+                    continue
+                if int(met.get("regions_within_2mm", 0)) < 11:
+                    continue
+                if float(met["all_hand_max_penetration_mm"]) > 2.05:
+                    continue
+                ps = _partial_score(met)
+                if ps <= best_partial and not _vtk_hold_ok(met):
+                    continue
+                best_partial = max(best_partial, ps)
+                write_render_job(
+                    bottle_job,
+                    side=side,
+                    pose=pose_fx,
+                    hand_name=f"webxr-{side}.glb",
+                    prop_name=prop_name,
+                    m_wrist_prop=m_try,
+                    table_y=grip.table_y_m,
+                    pose_id="Cup",
+                    bone_mode="hold",
+                )
+                c_out = bottle_job.parent.parent / "contact" / f"{side}_bottle_refine_{rnd}_joint_oih.json"
+                c_doc = _run_live_measure_contact(bottle_job, c_out, props_dir)
+                if _live_measure_ok(c_doc) and _vtk_hold_ok(met):
+                    return pose_fx, m_try, dict(curls), met, c_doc
+    return None
+
+
+def _micro_relax_length_keep_live(
+    *,
+    sd: dict,
+    curls: dict[str, float],
+    m_oih: np.ndarray,
+    grip: CylinderGripTarget,
+    z0_mm: float,
+    r0_mm: float,
+    bottle_job: Path,
+    props_dir: Path,
+    prop_name: str,
+    side: str,
+    rnd: int,
+) -> tuple[dict, np.ndarray, dict[str, float], dict] | None:
+    """Tiny curl scale-down steps while live measure-contact stays ok (VTK length only)."""
+    curls_w = dict(curls)
+    for step in range(14):
+        for jn in list(curls_w):
+            curls_w[jn] = round(float(curls_w.get(jn, 0.0)) * 0.985, 2)
+        pose_fx = refine_grip_contact_curl(
+            sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls_w
+        )
+        _, _, met = evaluate_grip_hold_metrics(
+            sd["hand"], pose_fx, m_oih, curls_w, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+        )
+        if evaluate_power_grip_quality(met) or int(met.get("regions_within_2mm", 0)) < 11:
+            break
+        write_render_job(
+            bottle_job,
+            side=side,
+            pose=pose_fx,
+            hand_name=f"webxr-{side}.glb",
+            prop_name=prop_name,
+            m_wrist_prop=m_oih,
+            table_y=grip.table_y_m,
+            pose_id="Cup",
+            bone_mode="hold",
+        )
+        c_doc = _run_live_measure_contact(
+            bottle_job,
+            bottle_job.parent.parent / "contact" / f"{side}_bottle_refine_{rnd}_micro_{step}.json",
+            props_dir,
+        )
+        if not _live_measure_ok(c_doc):
+            break
+        if _vtk_hold_ok(met):
+            _freeze_log(f"  live+VTK micro relax {side} step={step} len_pct={met.get('hand_length_delta_pct')}")
+            return pose_fx, m_oih, curls_w, met
+    return None
+
+
 def _refine_hold_for_live_contact(
     *,
     side: str,
@@ -229,48 +351,49 @@ def _refine_hold_for_live_contact(
             )
 
         moved = False
-        if live_ok:
-            pose_p, m_try, _, met_try = nudge_oih_for_distal_vtk(
-                sd["hand"],
-                sd["pose_wb"],
-                sd["tgt_rig"],
-                m_oih,
-                curls,
-                side=side,
+        if live_ok and not vtk_ok:
+            joint = _seek_oih_joint_live_vtk(
+                sd=sd,
+                curls=curls,
+                m_oih=m_oih,
                 grip=grip,
                 z0_mm=z0_mm,
                 r0_mm=r0_mm,
-                min_regions=int(met.get("regions_within_2mm") or 11),
-                require_length_ok=False,
+                bottle_job=bottle_job,
+                props_dir=props_dir,
+                prop_name=prop_name,
+                side=side,
+                rnd=rnd,
             )
-            if _vtk_hold_ok(met_try) or not np.allclose(m_try, m_oih, atol=1e-9):
-                write_render_job(
-                    bottle_job,
-                    side=side,
-                    pose=pose_p,
-                    hand_name=f"webxr-{side}.glb",
-                    prop_name=prop_name,
-                    m_wrist_prop=m_try,
-                    table_y=grip.table_y_m,
-                    pose_id="Cup",
-                    bone_mode="hold",
+            if joint is not None:
+                pose_p, m_try, curls, met, c_check = joint
+                _freeze_log(
+                    f"  live contact refine {side} PASS (joint OIH) round={rnd} "
+                    f"contacts={c_check.get('independent_finger_contacts')}"
                 )
-                c_check = _run_live_measure_contact(
-                    bottle_job,
-                    bottle_job.parent.parent / "contact" / f"{side}_bottle_refine_{rnd}_oih.json",
-                    props_dir,
-                )
-                if _live_measure_ok(c_check) and _vtk_hold_ok(met_try):
-                    _freeze_log(
-                        f"  live contact refine {side} PASS (OIH-only) round={rnd} "
-                        f"contacts={c_check.get('independent_finger_contacts')}"
-                    )
-                    return pose_p, m_try, curls, met_try
-                if _live_measure_ok(c_check):
-                    m_oih, pose_m, met = m_try, pose_p, met_try
-                    moved = True
-            if moved:
-                continue
+                return pose_p, m_try, curls, met
+            micro = _micro_relax_length_keep_live(
+                sd=sd,
+                curls=curls,
+                m_oih=m_oih,
+                grip=grip,
+                z0_mm=z0_mm,
+                r0_mm=r0_mm,
+                bottle_job=bottle_job,
+                props_dir=props_dir,
+                prop_name=prop_name,
+                side=side,
+                rnd=rnd,
+            )
+            if micro is not None:
+                pose_p, m_try, curls, met = micro
+                return pose_p, m_try, curls, met
+            dx, dy, dz = oih_step_vecs[step_i % len(oih_step_vecs)]
+            step_i += 1
+            tweak = np.eye(4)
+            tweak[:3, 3] = np.array([dx, dy, dz], dtype=float) / 1000.0
+            m_oih = m_oih @ tweak
+            continue
 
         if not live_ok and not c_doc.get("thumb_opposition_contact"):
             for jn in ("thumb-phalanx-distal", "thumb-phalanx-proximal"):
@@ -304,15 +427,6 @@ def _refine_hold_for_live_contact(
             if met_try.get("hand_length_within_3pct") and not evaluate_power_grip_quality(met_try):
                 m_oih, pose_m, met = m_try, pose_p, met_try
                 moved = True
-
-        if live_ok:
-            if not moved:
-                dx, dy, dz = oih_step_vecs[step_i % len(oih_step_vecs)]
-                step_i += 1
-                tweak = np.eye(4)
-                tweak[:3, 3] = np.array([dx, dy, dz], dtype=float) / 1000.0
-                m_oih = m_oih @ tweak
-            continue
 
         for finger in c_doc.get("fingers") or []:
             if not finger.get("present") or finger.get("contact"):
