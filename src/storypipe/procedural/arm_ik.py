@@ -130,6 +130,16 @@ def _unwrap_deg(angle_deg: float, prev_deg: float | None) -> float:
     return out
 
 
+def _canonical_deg(angle_deg: float) -> float:
+    """Map any angle to (-180, 180] for anatomical limit checks (not temporal unwrap)."""
+    a = float(angle_deg) % 360.0
+    if a > 180.0:
+        a -= 360.0
+    elif a <= -180.0:
+        a += 360.0
+    return a
+
+
 def solve_arm_ik_3d(
     spec: ArmSpec,
     wrist_target_xyz: tuple[float, float, float],
@@ -269,8 +279,9 @@ def solve_arm_ik_3d(
         violations.append(f"shoulder_angle:{shoulder_angle_deg:.1f}deg")
     if wrist_flex_deg > lim.wrist_flex_max_deg:
         violations.append(f"wrist_flex:{wrist_flex_deg:.1f}deg")
-    if wrist_twist_deg < lim.wrist_twist_min_deg or wrist_twist_deg > lim.wrist_twist_max_deg:
-        violations.append(f"wrist_twist:{wrist_twist_deg:.1f}deg")
+    twist_for_limit = _canonical_deg(raw_twist_deg)
+    if twist_for_limit < lim.wrist_twist_min_deg or twist_for_limit > lim.wrist_twist_max_deg:
+        violations.append(f"wrist_twist:{twist_for_limit:.1f}deg")
 
     upper_mat4 = _mat4_from_origin_y_and_ref_z(shoulder, u_dir, pole_normal)
     # Orient forearm Z smoothly toward hand up-vector orthogonalized against f_dir
