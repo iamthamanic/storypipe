@@ -1,9 +1,9 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Tip:** `61abf68` — pre-live `finalize_power_grip_vtk_hold`; live-aware length relax  
+**Tip:** `dc67d7c` — stale measure-contact guard; keep VTK sweep fit; freeze **EXIT 0** @ Ø50.08  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
-**Status: OPEN — NOT READY_FOR_REVIEW** (Ben / human G06; no self-approval; G07 locked)
+**Status: OPEN — candidate freeze green; G06 human still required** (no self-approval; G07 locked)
 
 ## VTK @ shared Ø **50.08 mm** (`--shared-diameter-mm 50.08`) — `de9c6f2` freeze run
 
@@ -14,15 +14,14 @@
 
 Pre-live `finalize_power_grip_vtk_hold` closes distal shells before live refine (was **false** on `06efaa5`).
 
-## Freeze residual
+## Freeze @ `dc67d7c` (2026-12-18)
 
 | Run | Log | Exit |
 |-----|-----|------|
-| `de9c6f2` | `/tmp/g02cd_freeze_bbd9c1a_20261218T170018_d50.08.log` | **1** — right blind `hand-length relax` broke live (`ok=false`, contacts=0) |
-| `6cc0fcf` | `/tmp/g02cd_freeze_6cc0fcf_20261218T192930_d50.08.log` | **143** — SIGTERM during left VTK fit (right fit OK: `distal_5=True`) |
-| restart | `/tmp/g02cd_freeze_6cc0fcf_*_restart.log` | **in flight** @ `6cc0fcf` |
+| PID 54857 restart @ `6cc0fcf` | `/tmp/g02cd_freeze_6cc0fcf_20261218T194412_d50.08_restart.log` | **1** — prop re-eval → `hand-length relax` exhausted (−4.37%) |
+| **`dc67d7c` refreeze** | `/tmp/g02cd_freeze_dc67d7c_manual.log` | **0** — `summary.json` **KANDIDAT_FREEZE**; live bottle+reagent **ok** both hands |
 
-**`g02cd_work/summary.json`:** stale until freeze **EXIT 0**.
+**Bundle:** `~/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work/summary.json` (2026-12-18 20:25).
 
 ## CI (PR #24)
 
@@ -33,9 +32,9 @@ Pre-live `finalize_power_grip_vtk_hold` closes distal shells before live refine 
 
 | Gate | Status |
 |------|--------|
-| G00–G04 | **Stale** — re-run @ tip after freeze **PASS** |
-| G05 | **BLOCKED** — no portable ZIP |
-| G06 human | **BLOCKED** |
+| G00–G04 | **PASS** @ `dc67d7c` (`hand-gates --private`) |
+| G05 | **pending** — `build_grokbot_review_package.py` in progress |
+| G06 human | **OPEN** (automated G06 suite green @ freeze) |
 | G07 | **LOCKED** |
 
 ## Verify
