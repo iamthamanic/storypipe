@@ -241,8 +241,9 @@ def _refine_hold_for_live_contact(
                 z0_mm=z0_mm,
                 r0_mm=r0_mm,
                 min_regions=int(met.get("regions_within_2mm") or 11),
+                require_length_ok=False,
             )
-            if not np.allclose(m_try, m_oih) or _vtk_hold_ok(met_try):
+            if _vtk_hold_ok(met_try) or not np.allclose(m_try, m_oih, atol=1e-9):
                 write_render_job(
                     bottle_job,
                     side=side,

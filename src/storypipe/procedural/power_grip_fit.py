@@ -1647,6 +1647,7 @@ def nudge_oih_for_distal_vtk(
     z0_mm: float,
     r0_mm: float,
     min_regions: int = 11,
+    require_length_ok: bool = True,
 ) -> tuple[dict, np.ndarray, dict[str, float], dict]:
     """Rigid OIH translation only — close VTK distal shells without curling (keeps Agent C quota)."""
     curls_fx = dict(curls)
@@ -1656,21 +1657,31 @@ def nudge_oih_for_distal_vtk(
     )
     m_best = m_oih.copy()
 
-    def _score(m: dict) -> tuple[int, int, float, float]:
+    def _score(m: dict) -> tuple[int, ...]:
         gaps = m.get("distal_gaps_mm") or {}
         gap_sum = sum(float(v) for v in gaps.values())
+        lz = abs(float(m.get("hand_length_delta_pct") or 99.0))
+        rz = abs(float(m.get("hand_radius_delta_pct") or 99.0))
         return (
             int(bool(m.get("distal_5_digits_pass"))),
+            int(bool(m.get("hand_length_within_3pct"))),
             int(m.get("distal_contact_count", 0)),
             -gap_sum,
             int(m.get("regions_within_2mm", 0)),
+            -lz,
+            -rz,
         )
 
     best_sc = _score(met_best)
     if met_best.get("distal_5_digits_pass") and met_best.get("hand_length_within_3pct"):
         return pose_fx, m_best, curls_fx, met_best
 
-    for tx in (-5.0, -3.5, -2.0, -1.0, 0.0, 1.0, 2.0, 3.5, 5.0):
+    tx_vals = (
+        (-8.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0)
+        if not require_length_ok
+        else (-5.0, -3.5, -2.0, -1.0, 0.0, 1.0, 2.0, 3.5, 5.0)
+    )
+    for tx in tx_vals:
         for ty in (-2.5, 0.0, 2.5):
             for tz in (-2.5, 0.0, 2.5):
                 tweak = np.eye(4)
@@ -1685,7 +1696,7 @@ def nudge_oih_for_distal_vtk(
                     continue
                 if float(met["all_hand_max_penetration_mm"]) > 2.05:
                     continue
-                if not met.get("hand_length_within_3pct"):
+                if require_length_ok and not met.get("hand_length_within_3pct"):
                     continue
                 sc = _score(met)
                 if sc > best_sc:
