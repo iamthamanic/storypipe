@@ -19,7 +19,8 @@ Pre-live `finalize_power_grip_vtk_hold` closes distal shells before live refine 
 | Run | Log | Exit |
 |-----|-----|------|
 | `de9c6f2` | `/tmp/g02cd_freeze_bbd9c1a_20261218T170018_d50.08.log` | **1** — right blind `hand-length relax` broke live (`ok=false`, contacts=0) |
-| follow-up | — | **in flight** after live-aware micro/OIH length path |
+| `6cc0fcf` | `/tmp/g02cd_freeze_6cc0fcf_20261218T192930_d50.08.log` | **143** — SIGTERM during left VTK fit (right fit OK: `distal_5=True`) |
+| restart | `/tmp/g02cd_freeze_6cc0fcf_*_restart.log` | **in flight** @ `6cc0fcf` |
 
 **`g02cd_work/summary.json`:** stale until freeze **EXIT 0**.
 
