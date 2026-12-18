@@ -58,9 +58,24 @@ from storypipe.procedural.power_grip_fit import (
     _hand_extents_mm,
     evaluate_grip_hold_metrics,
     fit_power_grip_cylinder,
+    polish_distal_digit_shells,
 )
 
 SHARED_GRIP_Y_RANGE = (-0.056, 0.036)
+
+
+def _live_measure_ok(c_doc: dict) -> bool:
+    """Match HandPoC.measureContact ``ok`` (thumb + ≥2 digits + full-hand pen ≤2 mm)."""
+    return bool(c_doc.get("ok"))
+
+
+def _vtk_hold_ok(met: dict) -> bool:
+    return bool(
+        met.get("distal_5_digits_pass")
+        and float(met.get("all_hand_max_penetration_mm", 99.0)) <= 2.0
+        and met.get("hand_length_within_3pct")
+        and not evaluate_power_grip_quality(met)
+    )
 
 
 def _freeze_log(msg: str) -> None:
@@ -104,6 +119,42 @@ def _run_live_measure_contact(job_path: Path, out_json: Path, extra_assets: Path
             return json.loads(out_json.read_text(encoding="utf-8"))
         raise RuntimeError(f"measure-contact.mjs failed ({res.returncode}): stdout={res.stdout[-400:]} stderr={res.stderr[-400:]}")
     return json.loads(out_json.read_text(encoding="utf-8"))
+
+
+def _relax_curls_for_hand_length(
+    *,
+    hand,
+    pose_wb: dict,
+    tgt_rig: dict,
+    side: str,
+    m_oih: np.ndarray,
+    curls: dict[str, float],
+    grip: CylinderGripTarget,
+    z0_mm: float,
+    r0_mm: float,
+) -> tuple[dict, np.ndarray, dict[str, float], dict]:
+    """Scale curls down until Z/R hand-length deltas are within ±3% (honest, no threshold change)."""
+    pose_h = pose_wb
+    for step in range(32):
+        pose_h = refine_grip_contact_curl(
+            pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls
+        )
+        pose_h, m_oih, met = evaluate_grip_hold_metrics(
+            hand, pose_h, m_oih, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+        )
+        if met.get("hand_length_within_3pct"):
+            if step:
+                _freeze_log(
+                    f"  hand-length relax {side} OK step={step} "
+                    f"len_pct={met.get('hand_length_delta_pct')} rad_pct={met.get('hand_radius_delta_pct')}"
+                )
+            return pose_h, m_oih, curls, met
+        for jn in list(curls):
+            curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * 0.94), 2)
+    raise RuntimeError(
+        f"{side} hand-length relax exhausted; "
+        f"len_pct={met.get('hand_length_delta_pct')} rad_pct={met.get('hand_radius_delta_pct')}"
+    )
 
 
 def _refine_hold_for_live_contact(
@@ -156,17 +207,8 @@ def _refine_hold_for_live_contact(
             z0_mm=z0_mm,
             r0_mm=r0_mm,
         )
-        live_ok = (
-            c_doc.get("ok")
-            and c_doc.get("full_hand_ok", True)
-            and c_doc.get("independent_finger_contacts", 0) >= 2
-        )
-        vtk_ok = (
-            met.get("distal_5_digits_pass")
-            and float(met.get("all_hand_max_penetration_mm", 99.0)) <= 2.0
-            and met.get("hand_length_within_3pct")
-            and not evaluate_power_grip_quality(met)
-        )
+        live_ok = _live_measure_ok(c_doc)
+        vtk_ok = _vtk_hold_ok(met)
         if live_ok and vtk_ok:
             _freeze_log(
                 f"  live contact refine {side} PASS round={rnd} "
@@ -185,11 +227,38 @@ def _refine_hold_for_live_contact(
             )
 
         moved = False
-        if live_ok and not met.get("hand_length_within_3pct"):
+        if not c_doc.get("thumb_opposition_contact"):
+            for jn in ("thumb-phalanx-distal", "thumb-phalanx-proximal"):
+                tc = dict(curls)
+                tc[jn] = round(tc.get(jn, 0.0) + 1.5, 2)
+                pose_t = refine_grip_contact_curl(sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=tc)
+                _, m_try, met_try = evaluate_grip_hold_metrics(
+                    sd["hand"], pose_t, m_oih, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+                )
+                if _vtk_hold_ok(met_try) or (
+                    float(met_try["all_hand_max_penetration_mm"]) <= 2.05
+                    and met_try.get("hand_length_within_3pct")
+                    and not evaluate_power_grip_quality(met_try)
+                ):
+                    curls, pose_m, m_oih, met = tc, pose_t, m_try, met_try
+                    moved = True
+                    break
+
+        if not met.get("hand_length_within_3pct"):
             for jn in curls:
                 if "phalanx" in jn and curls.get(jn, 0.0) > 0.0:
-                    curls[jn] = round(max(0.0, curls[jn] - 1.5), 2)
-                    moved = True
+                    tc = dict(curls)
+                    tc[jn] = round(max(0.0, tc[jn] - 1.0), 2)
+                    pose_t = refine_grip_contact_curl(sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=tc)
+                    _, m_try, met_try = evaluate_grip_hold_metrics(
+                        sd["hand"], pose_t, m_oih, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+                    )
+                    if float(met_try["all_hand_max_penetration_mm"]) <= 2.05 and not evaluate_power_grip_quality(
+                        met_try
+                    ):
+                        curls, pose_m, m_oih, met = tc, pose_t, m_try, met_try
+                        moved = True
+
         for finger in c_doc.get("fingers") or []:
             if not finger.get("present") or finger.get("contact"):
                 continue
@@ -197,8 +266,34 @@ def _refine_hold_for_live_contact(
             if bone.startswith("thumb"):
                 continue
             for jn in _CURL_FOR_BONE.get(bone, (bone,)):
-                curls[jn] = round(curls.get(jn, 0.0) + 2.25, 2)
+                tc = dict(curls)
+                tc[jn] = round(tc.get(jn, 0.0) + 1.0, 2)
+                pose_t = refine_grip_contact_curl(sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=tc)
+                _, m_try, met_try = evaluate_grip_hold_metrics(
+                    sd["hand"], pose_t, m_oih, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+                )
+                if float(met_try["all_hand_max_penetration_mm"]) > 2.05:
+                    continue
+                if not met_try.get("hand_length_within_3pct"):
+                    continue
+                if evaluate_power_grip_quality(met_try):
+                    continue
+                curls, pose_m, m_oih, met = tc, pose_t, m_try, met_try
                 moved = True
+        if not moved and rnd % 4 == 3:
+            pose_p, m_oih, curls, met = polish_distal_digit_shells(
+                sd["hand"],
+                sd["pose_wb"],
+                sd["tgt_rig"],
+                m_oih,
+                curls,
+                side=side,
+                grip=grip,
+                z0_mm=z0_mm,
+                r0_mm=r0_mm,
+            )
+            pose_m = pose_p
+            moved = bool(met.get("distal_5_digits_pass"))
         if not moved:
             dx, dy, dz = oih_step_vecs[step_i % len(oih_step_vecs)]
             step_i += 1
@@ -208,6 +303,65 @@ def _refine_hold_for_live_contact(
     raise RuntimeError(f"{side} live measure-contact refine exhausted (56 rounds)")
 
 
+def _fit_diameter_candidate(
+    *,
+    d_cand: float,
+    pre_by_side: dict[str, dict],
+    sweep_props: Path,
+    bottle_y_min: float,
+) -> tuple[dict, bool, int, int, float, float]:
+    """Fit L/R at one shared diameter; returns (fits, ok_both, min_hits, min_regions, max_palm_mm, worst_pen)."""
+    d_key = round(float(d_cand), 2)
+    prop_glb_cand = sweep_props / f"medicine_bottle_d{d_key:.2f}.glb"
+    build_watertight_medicine_bottle(
+        prop_glb_cand,
+        body_d_mm=d_key,
+        body_y_range=SHARED_GRIP_Y_RANGE,
+    )
+    fits = {}
+    ok_both = True
+    min_hits = 99
+    min_regions = 99
+    max_palm_mm = 0.0
+    worst_pen = 0.0
+    _freeze_log(f"diameter sweep: trying d={d_key:.2f} mm")
+    for side in ("right", "left"):
+        sd = pre_by_side[side]
+        _freeze_log(f"  fit_power_grip_cylinder side={side} d={d_key:.2f} (VTK/optim — may take minutes)")
+        pose_f, oih_f, met_f, curls_f = fit_power_grip_cylinder(
+            sd["hand"],
+            sd["pose_wb"],
+            sd["tgt_rig"],
+            sd["m_oih_seed"],
+            side=side,
+            grip=CylinderGripTarget(
+                diameter_mm=d_key,
+                y_range_m=SHARED_GRIP_Y_RANGE,
+                table_y_m=bottle_y_min,
+                prop_glb=prop_glb_cand,
+            ),
+        )
+        fits[side] = (pose_f, oih_f, met_f, curls_f)
+        if (
+            not met_f["distal_5_digits_pass"]
+            or met_f["all_hand_max_penetration_mm"] > 2.0
+            or not met_f["hand_length_within_3pct"]
+            or not met_f["table_ok"]
+        ):
+            ok_both = False
+        min_hits = min(min_hits, int(met_f["distal_contact_count"]))
+        min_regions = min(min_regions, int(met_f.get("regions_within_2mm", 0)))
+        max_palm_mm = max(max_palm_mm, float(met_f.get("palm_max_outside_gap_mm") or 99.0))
+        worst_pen = max(worst_pen, float(met_f["all_hand_max_penetration_mm"]))
+        q_errs = evaluate_power_grip_quality(met_f)
+        _freeze_log(
+            f"  side={side} d={d_key:.2f} ok={ok_both} regions_2mm={met_f.get('regions_within_2mm')} "
+            f"palm_gap_mm={met_f.get('palm_max_outside_gap_mm')} pen_mm={met_f['all_hand_max_penetration_mm']} "
+            f"quality={'PASS' if not q_errs else '; '.join(q_errs)}"
+        )
+    return fits, ok_both, min_hits, min_regions, max_palm_mm, worst_pen
+
+
 def build_g02cd_bundle(
     *,
     g02a: Path,
@@ -215,6 +369,7 @@ def build_g02cd_bundle(
     assets: Path,
     source_commit: str = "6c6189bdfcdf855052ef1aeb9f3e0ec4c7a7eb60",
     run_live_contact: bool = True,
+    shared_diameter_mm: float | None = None,
 ) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     for sub in ("poses", "grip", "props", "jobs", "contact", "renders"):
@@ -288,57 +443,21 @@ def build_g02cd_bundle(
     bottle_y_min = -0.056
     sweep_props = out / "props" / "_diameter_sweep"
     sweep_props.mkdir(parents=True, exist_ok=True)
-    for d_cand in candidates:
-        # Must stay within +-2.0mm of BOTH measured real inscribed diameters
+    diam_loop = [float(shared_diameter_mm)] if shared_diameter_mm is not None else candidates
+    if shared_diameter_mm is not None:
+        d_fix = float(shared_diameter_mm)
+        if d_fix < d_lo - 1e-6 or d_fix > d_hi + 1e-6:
+            raise RuntimeError(f"--shared-diameter-mm {d_fix} outside ∩±2mm band [{d_lo}, {d_hi}]")
+        _freeze_log(f"skip sweep: fixed shared_diameter_mm={d_fix}")
+    for d_cand in diam_loop:
         if d_cand < d_lo - 1e-6 or d_cand > d_hi + 1e-6:
             continue
-        prop_glb_cand = sweep_props / f"medicine_bottle_d{d_cand:.1f}.glb"
-        build_watertight_medicine_bottle(
-            prop_glb_cand,
-            body_d_mm=d_cand,
-            body_y_range=SHARED_GRIP_Y_RANGE,
+        fits, ok_both, min_hits, min_regions, max_palm_mm, worst_pen = _fit_diameter_candidate(
+            d_cand=d_cand,
+            pre_by_side=pre_by_side,
+            sweep_props=sweep_props,
+            bottle_y_min=bottle_y_min,
         )
-        fits = {}
-        ok_both = True
-        min_hits = 99
-        min_regions = 99
-        max_palm_mm = 0.0
-        worst_pen = 0.0
-        _freeze_log(f"diameter sweep: trying d={d_cand:.1f} mm")
-        for side in ("right", "left"):
-            sd = pre_by_side[side]
-            _freeze_log(f"  fit_power_grip_cylinder side={side} d={d_cand:.1f} (VTK/optim — may take minutes)")
-            pose_f, oih_f, met_f, curls_f = fit_power_grip_cylinder(
-                sd["hand"],
-                sd["pose_wb"],
-                sd["tgt_rig"],
-                sd["m_oih_seed"],
-                side=side,
-                grip=CylinderGripTarget(
-                    diameter_mm=d_cand,
-                    y_range_m=SHARED_GRIP_Y_RANGE,
-                    table_y_m=bottle_y_min,
-                    prop_glb=prop_glb_cand,
-                ),
-            )
-            fits[side] = (pose_f, oih_f, met_f, curls_f)
-            if (
-                not met_f["distal_5_digits_pass"]
-                or met_f["all_hand_max_penetration_mm"] > 2.0
-                or not met_f["hand_length_within_3pct"]
-                or not met_f["table_ok"]
-            ):
-                ok_both = False
-            min_hits = min(min_hits, int(met_f["distal_contact_count"]))
-            min_regions = min(min_regions, int(met_f.get("regions_within_2mm", 0)))
-            max_palm_mm = max(max_palm_mm, float(met_f.get("palm_max_outside_gap_mm") or 99.0))
-            worst_pen = max(worst_pen, float(met_f["all_hand_max_penetration_mm"]))
-            q_errs = evaluate_power_grip_quality(met_f)
-            _freeze_log(
-                f"  side={side} d={d_cand:.1f} ok={ok_both} regions_2mm={met_f.get('regions_within_2mm')} "
-                f"palm_gap_mm={met_f.get('palm_max_outside_gap_mm')} pen_mm={met_f['all_hand_max_penetration_mm']} "
-                f"quality={'PASS' if not q_errs else '; '.join(q_errs)}"
-            )
         both_quality = all(not evaluate_power_grip_quality(fits[s][2]) for s in fits)
         distal_pass_both = all(bool(fits[s][2].get("distal_5_digits_pass")) for s in fits)
         score = (
@@ -351,9 +470,11 @@ def build_g02cd_bundle(
             -worst_pen,
             -abs(d_cand - anchor),
         )
-        _freeze_log(f"diameter d={d_cand:.1f} score={score}")
+        _freeze_log(f"diameter d={round(float(d_cand), 2):.2f} score={score}")
         if best_choice is None or score > best_choice[0]:
             best_choice = (score, d_cand, fits)
+        if shared_diameter_mm is not None:
+            break
         if distal_pass_both and both_quality and min_regions >= 11:
             _freeze_log(
                 f"early exit: d={d_cand:.2f} distal_5 + Agent C both hands "
@@ -392,6 +513,7 @@ def build_g02cd_bundle(
     for side in ("right", "left"):
         sd = pre_by_side[side]
         pose_final, m_oih, contact_metrics, curls = chosen_fits[side]
+        curls = dict(curls)
         bottle_job = out / "jobs" / f"render_{side}_bottle.json"
         grip_tgt = CylinderGripTarget(
             diameter_mm=shared_d_mm,
@@ -399,6 +521,44 @@ def build_g02cd_bundle(
             table_y_m=bottle_spec["local_y_min_m"],
             prop_glb=bottle_path,
         )
+        pose_eval = refine_grip_contact_curl(
+            sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
+        )
+        _, m_oih, contact_metrics = evaluate_grip_hold_metrics(
+            sd["hand"],
+            pose_eval,
+            m_oih,
+            curls,
+            side=side,
+            grip=grip_tgt,
+            z0_mm=float(sd["z0_mm"]),
+            r0_mm=float(sd["r0_mm"]),
+        )
+        pose_final = pose_eval
+        if not contact_metrics.get("hand_length_within_3pct"):
+            pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
+                hand=sd["hand"],
+                pose_wb=sd["pose_wb"],
+                tgt_rig=sd["tgt_rig"],
+                side=side,
+                m_oih=m_oih,
+                curls=curls,
+                grip=grip_tgt,
+                z0_mm=float(sd["z0_mm"]),
+                r0_mm=float(sd["r0_mm"]),
+            )
+        if not contact_metrics.get("distal_5_digits_pass"):
+            pose_final, m_oih, curls, contact_metrics = polish_distal_digit_shells(
+                sd["hand"],
+                sd["pose_wb"],
+                sd["tgt_rig"],
+                m_oih,
+                dict(curls),
+                side=side,
+                grip=grip_tgt,
+                z0_mm=float(sd["z0_mm"]),
+                r0_mm=float(sd["r0_mm"]),
+            )
         if run_live_contact and not contact_metrics.get("distal_5_digits_pass"):
             pose_final, m_oih, curls, contact_metrics = _refine_hold_for_live_contact(
                 side=side,
@@ -484,11 +644,7 @@ def build_g02cd_bundle(
                 c_out = out / "contact" / f"{side}_{prop_key}_contact.json"
                 _freeze_log(f"live measure-contact side={side} prop={prop_key}")
                 c_doc = _run_live_measure_contact(jp, c_out, out / "props")
-                if (
-                    not c_doc.get("ok")
-                    or not c_doc.get("full_hand_ok", True)
-                    or int(c_doc.get("independent_finger_contacts", 0)) < 2
-                ):
+                if not _live_measure_ok(c_doc):
                     raise RuntimeError(
                         f"live measure-contact FAILED for {side}/{prop_key}: "
                         f"ok={c_doc.get('ok')} full_hand_ok={c_doc.get('full_hand_ok')} "
@@ -571,8 +727,23 @@ def main() -> None:
         type=Path,
         default=REPO / "experimental/procedural-hand-three/assets",
     )
+    ap.add_argument(
+        "--shared-diameter-mm",
+        type=float,
+        default=None,
+        help="Skip multi-candidate sweep; fit and freeze at this diameter (re-freeze after a green sweep).",
+    )
     args = ap.parse_args()
-    summary = build_g02cd_bundle(g02a=args.g02a, out=args.out, assets=args.assets)
+    try:
+        summary = build_g02cd_bundle(
+            g02a=args.g02a,
+            out=args.out,
+            assets=args.assets,
+            shared_diameter_mm=args.shared_diameter_mm,
+        )
+    except RuntimeError as e:
+        _freeze_log(f"FREEZE FAIL: {e}")
+        raise SystemExit(1) from e
     print(json.dumps(summary, indent=2))
 
 

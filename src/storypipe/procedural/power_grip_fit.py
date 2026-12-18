@@ -15,7 +15,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy.optimize import minimize
 
-from storypipe.procedural.grip_contact_metrics import REGION_BONES_15
+from storypipe.procedural.grip_contact_metrics import REGION_BONES_15, evaluate_power_grip_quality
 from storypipe.procedural.retarget_godot_webxr import _mat_to_q, refine_grip_contact_curl
 
 
@@ -1554,4 +1554,83 @@ def evaluate_grip_hold_metrics(
         "contact_curl_deg": dict(curls),
     }
     return pose_hold, m_oih, metrics
+
+
+def polish_distal_digit_shells(
+    hand: Any,
+    pose_wb: dict,
+    tgt_rig: dict,
+    m_oih: np.ndarray,
+    curls: dict[str, float],
+    *,
+    side: str,
+    grip: CylinderGripTarget,
+    z0_mm: float,
+    r0_mm: float,
+    max_passes: int = 8,
+) -> tuple[dict, np.ndarray, dict[str, float], dict]:
+    """VTK-only chase for index/middle/ring distals without re-running full OIH fit."""
+    digit_chains: tuple[tuple[str, ...], ...] = (
+        (
+            "middle-finger-phalanx-proximal",
+            "middle-finger-phalanx-intermediate",
+            "middle-finger-phalanx-distal",
+        ),
+        (
+            "index-finger-phalanx-proximal",
+            "index-finger-phalanx-intermediate",
+            "index-finger-phalanx-distal",
+        ),
+        (
+            "ring-finger-phalanx-proximal",
+            "ring-finger-phalanx-intermediate",
+            "ring-finger-phalanx-distal",
+        ),
+    )
+    curls_cur = dict(curls)
+    m_cur = m_oih
+    pose_cur = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls_cur)
+    _, _, met = evaluate_grip_hold_metrics(
+        hand, pose_cur, m_cur, curls_cur, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+    )
+
+    def _finger_hits(m: dict) -> int:
+        return int(m.get("distal_contact_count", 0))
+
+    for _ in range(max_passes):
+        if met.get("distal_5_digits_pass"):
+            break
+        gaps = met.get("distal_gaps_mm") or {}
+        hits = _finger_hits(met)
+        improved = False
+        for chain in digit_chains:
+            distal_key = chain[-1].split("-")[0]
+            if float(gaps.get(distal_key, 99.0)) <= 2.0 + 1e-6:
+                continue
+            for joint in chain:
+                for extra in (1.0, 2.0, 3.0, 5.0, 7.0, 9.0, 12.0):
+                    tc = dict(curls_cur)
+                    tc[joint] = round(tc.get(joint, 0.0) + extra, 2)
+                    pose_t = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=tc)
+                    _, _, met_t = evaluate_grip_hold_metrics(
+                        hand, pose_t, m_cur, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
+                    )
+                    if evaluate_power_grip_quality(met_t):
+                        continue
+                    if float(met_t["all_hand_max_penetration_mm"]) > 2.05:
+                        continue
+                    if not met_t.get("hand_length_within_3pct"):
+                        continue
+                    g_mm = float((met_t.get("distal_gaps_mm") or {}).get(distal_key, 99.0))
+                    if g_mm + 1e-6 >= float(gaps.get(distal_key, 99.0)):
+                        continue
+                    curls_cur, pose_cur, met = tc, pose_t, met_t
+                    gaps, hits, improved = met_t.get("distal_gaps_mm") or {}, _finger_hits(met_t), True
+                    if met_t.get("distal_5_digits_pass"):
+                        break
+                if met.get("distal_5_digits_pass") or float(gaps.get(distal_key, 99.0)) <= 2.0 + 1e-6:
+                    break
+        if not improved:
+            break
+    return pose_cur, m_cur, curls_cur, met
 
