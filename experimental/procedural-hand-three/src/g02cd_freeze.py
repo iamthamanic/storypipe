@@ -57,6 +57,7 @@ from storypipe.procedural.power_grip_fit import (
     CylinderGripTarget,
     _hand_extents_mm,
     evaluate_grip_hold_metrics,
+    finalize_power_grip_vtk_hold,
     fit_power_grip_cylinder,
     nudge_oih_for_distal_vtk,
     polish_distal_digit_shells,
@@ -103,6 +104,8 @@ def _run_live_measure_contact(job_path: Path, out_json: Path, extra_assets: Path
     if "E2E_CHANNEL" not in env and "PLAYWRIGHT_CHANNEL" not in env:
         if Path("/Applications/Google Chrome.app").exists():
             env["E2E_CHANNEL"] = "chrome"
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    stale_mtime = out_json.stat().st_mtime if out_json.is_file() else None
     res = subprocess.run(
         [
             "node", str(mc),
@@ -117,10 +120,14 @@ def _run_live_measure_contact(job_path: Path, out_json: Path, extra_assets: Path
         cwd=str(REPO / "experimental/procedural-hand-three"),
         timeout=60,
     )
-    if res.returncode != 0:
-        if out_json.is_file():
-            return json.loads(out_json.read_text(encoding="utf-8"))
-        raise RuntimeError(f"measure-contact.mjs failed ({res.returncode}): stdout={res.stdout[-400:]} stderr={res.stderr[-400:]}")
+    fresh = out_json.is_file() and (
+        stale_mtime is None or out_json.stat().st_mtime > stale_mtime + 1e-6
+    )
+    if res.returncode != 0 or not fresh:
+        raise RuntimeError(
+            f"measure-contact.mjs failed ({res.returncode}, fresh={fresh}): "
+            f"stdout={res.stdout[-400:]} stderr={res.stderr[-400:]}"
+        )
     return json.loads(out_json.read_text(encoding="utf-8"))
 
 
@@ -724,7 +731,7 @@ def build_g02cd_bundle(
     summary_sides = {}
     for side in ("right", "left"):
         sd = pre_by_side[side]
-        pose_final, m_oih, contact_metrics, curls = chosen_fits[side]
+        pose_final, m_oih, met_chosen, curls = chosen_fits[side]
         curls = dict(curls)
         bottle_job = out / "jobs" / f"render_{side}_bottle.json"
         grip_tgt = CylinderGripTarget(
@@ -733,20 +740,30 @@ def build_g02cd_bundle(
             table_y_m=bottle_spec["local_y_min_m"],
             prop_glb=bottle_path,
         )
-        pose_eval = refine_grip_contact_curl(
-            sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
-        )
-        _, m_oih, contact_metrics = evaluate_grip_hold_metrics(
-            sd["hand"],
-            pose_eval,
-            m_oih,
-            curls,
-            side=side,
-            grip=grip_tgt,
-            z0_mm=float(sd["z0_mm"]),
-            r0_mm=float(sd["r0_mm"]),
-        )
-        pose_final = pose_eval
+        contact_metrics = dict(met_chosen)
+        if not _vtk_hold_ok(contact_metrics):
+            pose_eval = refine_grip_contact_curl(
+                sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
+            )
+            _, m_oih, contact_metrics = evaluate_grip_hold_metrics(
+                sd["hand"],
+                pose_eval,
+                m_oih,
+                curls,
+                side=side,
+                grip=grip_tgt,
+                z0_mm=float(sd["z0_mm"]),
+                r0_mm=float(sd["r0_mm"]),
+            )
+            pose_final = pose_eval
+        if _vtk_hold_ok(met_chosen) and not _vtk_hold_ok(contact_metrics):
+            _freeze_log(f"  side={side} final prop re-eval VTK drift — keep chosen d={shared_d_mm:.2f} fit")
+            pose_final, m_oih, contact_metrics, curls = (
+                chosen_fits[side][0],
+                chosen_fits[side][1],
+                dict(met_chosen),
+                dict(chosen_fits[side][3]),
+            )
         if not contact_metrics.get("distal_5_digits_pass"):
             pose_final, m_oih, curls, contact_metrics = nudge_oih_for_distal_vtk(
                 sd["hand"],
@@ -836,6 +853,21 @@ def build_g02cd_bundle(
                     if joint is not None:
                         pose_final, m_oih, curls, contact_metrics, _ = joint
                 if not contact_metrics.get("hand_length_within_3pct"):
+                    m_oih, curls, contact_metrics = finalize_power_grip_vtk_hold(
+                        sd["hand"],
+                        sd["pose_wb"],
+                        sd["tgt_rig"],
+                        m_oih,
+                        dict(curls),
+                        side=side,
+                        grip=grip_tgt,
+                        z0_mm=float(sd["z0_mm"]),
+                        r0_mm=float(sd["r0_mm"]),
+                    )
+                    pose_final = refine_grip_contact_curl(
+                        sd["pose_wb"], sd["tgt_rig"], side=side, curl_deg_by_joint=curls
+                    )
+                if not contact_metrics.get("hand_length_within_3pct"):
                     pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
                         hand=sd["hand"],
                         pose_wb=sd["pose_wb"],
@@ -856,7 +888,7 @@ def build_g02cd_bundle(
                         f"{side} hand-length outside ±3% with live co-gate: "
                         f"len_pct={contact_metrics.get('hand_length_delta_pct')} "
                         f"rad_pct={contact_metrics.get('hand_radius_delta_pct')} "
-                        "(micro/OIH/live-relax search exhausted)"
+                        "(micro/OIH/finalize/live-relax exhausted)"
                     )
             else:
                 pose_final, m_oih, curls, contact_metrics = _relax_curls_for_hand_length(
