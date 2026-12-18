@@ -41,6 +41,8 @@ A run argument accepts a run directory, `<episode>/<run_id>` or `<episode>/lates
 | `trace annotate --run <run> \| --plan <plan> [--lang] --kind decision\|note\|change\|review\|issue -m ... [--rationale] [--actor]` | notes supplied by an agent, kept apart from engine events |
 | `voice list\|show\|register\|audition\|approve` | voice registry |
 | `character search\|gaps\|workorder\|define\|samples\|check\|register\|show\|list` | character registry and onboarding |
+| `environment import\|build-template\|create-location\|render\|e2e-bootstrap\|…` | Environment Library (CC0 sources → templates → locations → plates) |
+| `environments sources\|search\|catalog` | agent-first environment source adapters |
 | `registry migrate-voices` | move a 0.1 voices.json into registry/voices |
 | `review <run>`, `log <run>` | review packet; step log |
 
