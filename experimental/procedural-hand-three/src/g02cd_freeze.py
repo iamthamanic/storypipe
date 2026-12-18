@@ -156,19 +156,40 @@ def _refine_hold_for_live_contact(
             z0_mm=z0_mm,
             r0_mm=r0_mm,
         )
-        if (
+        live_ok = (
             c_doc.get("ok")
             and c_doc.get("full_hand_ok", True)
             and c_doc.get("independent_finger_contacts", 0) >= 2
-            and met.get("distal_5_digits_pass")
-        ):
+        )
+        vtk_ok = (
+            met.get("distal_5_digits_pass")
+            and float(met.get("all_hand_max_penetration_mm", 99.0)) <= 2.0
+            and met.get("hand_length_within_3pct")
+            and not evaluate_power_grip_quality(met)
+        )
+        if live_ok and vtk_ok:
             _freeze_log(
                 f"  live contact refine {side} PASS round={rnd} "
-                f"independent_finger_contacts={c_doc.get('independent_finger_contacts')}"
+                f"independent_finger_contacts={c_doc.get('independent_finger_contacts')} "
+                f"hand_length_delta_pct={met.get('hand_length_delta_pct')}"
             )
             return pose_m, m_oih, curls, met
+        if live_ok and not vtk_ok:
+            _freeze_log(
+                f"  live contact refine {side} round={rnd} live OK VTK gate hold: "
+                f"distal_5={met.get('distal_5_digits_pass')} "
+                f"pen_mm={met.get('all_hand_max_penetration_mm')} "
+                f"hand_len_pct={met.get('hand_length_delta_pct')} "
+                f"hand_rad_pct={met.get('hand_radius_delta_pct')} "
+                f"quality={evaluate_power_grip_quality(met) or 'PASS'}"
+            )
 
         moved = False
+        if live_ok and not met.get("hand_length_within_3pct"):
+            for jn in curls:
+                if "phalanx" in jn and curls.get(jn, 0.0) > 0.0:
+                    curls[jn] = round(max(0.0, curls[jn] - 1.5), 2)
+                    moved = True
         for finger in c_doc.get("fingers") or []:
             if not finger.get("present") or finger.get("contact"):
                 continue
@@ -333,10 +354,10 @@ def build_g02cd_bundle(
         _freeze_log(f"diameter d={d_cand:.1f} score={score}")
         if best_choice is None or score > best_choice[0]:
             best_choice = (score, d_cand, fits)
-        if both_quality and min_regions >= 11:
+        if distal_pass_both and both_quality and min_regions >= 11:
             _freeze_log(
-                f"early exit: d={d_cand:.2f} satisfies Agent C region/palm quota both hands "
-                f"(distal_5digit={distal_pass_both}, legacy_ok={ok_both})"
+                f"early exit: d={d_cand:.2f} distal_5 + Agent C both hands "
+                f"(legacy_ok={ok_both})"
             )
             break
 
@@ -412,9 +433,8 @@ def build_g02cd_bundle(
             raise RuntimeError(f"{side} power-grip quality FAIL: {'; '.join(quality_errs)}")
         if not contact_metrics.get("distal_5_digits_pass"):
             gaps = contact_metrics.get("distal_gaps_mm") or {}
-            _freeze_log(
-                f"WARN {side} distal_5_digits_pass false with Agent C PASS — "
-                f"index/middle distal shells open: gaps={gaps}"
+            raise RuntimeError(
+                f"{side} distal_5_digits_pass FAIL after fit/refine: gaps={gaps}"
             )
 
         grip_doc = dict(m_post)
@@ -464,10 +484,15 @@ def build_g02cd_bundle(
                 c_out = out / "contact" / f"{side}_{prop_key}_contact.json"
                 _freeze_log(f"live measure-contact side={side} prop={prop_key}")
                 c_doc = _run_live_measure_contact(jp, c_out, out / "props")
-                if not c_doc.get("ok") or not c_doc.get("full_hand_ok", True):
+                if (
+                    not c_doc.get("ok")
+                    or not c_doc.get("full_hand_ok", True)
+                    or int(c_doc.get("independent_finger_contacts", 0)) < 2
+                ):
                     raise RuntimeError(
                         f"live measure-contact FAILED for {side}/{prop_key}: "
                         f"ok={c_doc.get('ok')} full_hand_ok={c_doc.get('full_hand_ok')} "
+                        f"independent_finger_contacts={c_doc.get('independent_finger_contacts')} "
                         f"max_pen={c_doc.get('full_hand_max_penetration_mm')}"
                     )
                 live_contact[prop_key] = {
