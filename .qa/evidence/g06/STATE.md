@@ -1,7 +1,7 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Pinned engine:** `b42e5da05e4e72c4a5ae6e44c1bcb540f894c415` (evidence + Agent C test refresh; motion `653770d`; renders @ `331cdb0`)  
+**Pinned engine:** `b2b6347f8fdace3312bdb96733f14f0a3a420554` (Agent C test refresh + evidence; motion `653770d`; renders @ `331cdb0`)  
 **G02CD freeze:** **EXIT 0** @ pin — `KANDIDAT_FREEZE`, Ø **50.08 mm**, R/L **13/15** @ 2 mm, palm gap R **0.0** / L **1.39 mm  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **Overall: technical candidate — NOT READY_FOR_REVIEW** (G06 human OPEN; Ben/human sight review required; G07 locked; no self-approval)
