@@ -166,12 +166,23 @@ def _run_live_measure_contact(job_path: Path, out_json: Path, extra_assets: Path
     fresh = out_json.is_file() and (
         stale_mtime is None or out_json.stat().st_mtime > stale_mtime + 1e-6
     )
-    if res.returncode != 0 or not fresh:
-        raise RuntimeError(
-            f"measure-contact.mjs failed ({res.returncode}, fresh={fresh}): "
-            f"stdout={res.stdout[-400:]} stderr={res.stderr[-400:]}"
-        )
-    return json.loads(out_json.read_text(encoding="utf-8"))
+    # Exit 1 with a written contact document means the gate missed, not a crash.
+    # The refine loop needs that document so it can curl the open finger.
+    doc = None
+    if fresh:
+        try:
+            parsed = json.loads(out_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            parsed = None
+        if isinstance(parsed, dict) and "ok" in parsed:
+            doc = parsed
+    crashed = "CONTACT_FAIL" in (res.stderr or "")
+    if doc is not None and not crashed:
+        return doc
+    raise RuntimeError(
+        f"measure-contact.mjs failed ({res.returncode}, fresh={fresh}): "
+        f"stdout={res.stdout[-400:]} stderr={res.stderr[-400:]}"
+    )
 
 
 def _relax_curls_for_hand_length(
