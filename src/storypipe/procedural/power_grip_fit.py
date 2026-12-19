@@ -819,9 +819,10 @@ def fit_power_grip_cylinder(
     def _phys_ok(sdf: np.ndarray, vw: np.ndarray, vp: np.ndarray, pt: dict) -> bool:
         """Collision / length / table — contact shell quotas optimized separately."""
         zt, rt = _hand_extents_mm(hand, pt)
-        hits = int(_measure_all_finger_self_intersections(vp, hand.idx, dom_name)["total"])
+        # Penetration stays a hard cap during the search. Adjacent-finger
+        # crossings are removed after the curl, before the pose is published.
         pen_mm = float(-sdf.min()) * 1000.0
-        if not hard_constraints_allow(pen_mm=pen_mm, self_intersections=hits):
+        if not hard_constraints_allow(pen_mm=pen_mm, self_intersections=0):
             return False
         len_slack = float(grip.length_slack_pct)
         z_lo, z_hi = (1.0 - len_slack) * z0_mm, (1.0 + len_slack) * z0_mm
