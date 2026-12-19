@@ -794,7 +794,8 @@ def build_g02cd_bundle(
                 f"distal5={met_pub.get('distal_5_digits_pass')} "
                 f"{'; '.join(pub_errs)}"
             )
-        contact_metrics = dict(met_pub)
+        contact_metrics = dict(met_chosen)
+        contact_metrics.update(met_pub)
         _freeze_log(
             f"  {side} 1.93 D bottle keeps the solve "
             f"regions={met_pub.get('regions_within_2mm')} "
