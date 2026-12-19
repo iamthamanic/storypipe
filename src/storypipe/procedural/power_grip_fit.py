@@ -347,6 +347,49 @@ def _rotation_of(matrix: np.ndarray) -> np.ndarray:
     return rot
 
 
+def _apply_mcp_splay_search(pose: dict, hand: Any, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
+    """Splay used by the curl search.
+
+    Bone translations live in the armature frame. The search was tuned to turn
+    those translations by the wrist-space palm normal directly. The publish step
+    uses ``_apply_mcp_splay``, which converts that normal into the parent frame.
+    """
+    from scipy.spatial.transform import Rotation
+
+    out = json.loads(json.dumps(pose))
+    loc = {b["name"]: {"translation": list(b["position"]), "rotation": list(b["quaternion"])} for b in out["bones"]}
+    _, Wm = hand.skin(loc)
+    m_w_inv = np.linalg.inv(Wm[hand.name["wrist"]])
+
+    def _wpos(jn: str) -> np.ndarray:
+        p = Wm[hand.name[jn]][:3, 3]
+        return (m_w_inv[:3, :3] @ p) + m_w_inv[:3, 3]
+
+    fwd = _wpos("middle-finger-metacarpal")
+    fwd /= np.linalg.norm(fwd)
+    across = _wpos("index-finger-metacarpal") - _wpos("pinky-finger-metacarpal")
+    across /= np.linalg.norm(across)
+    palm_n = np.cross(fwd, across)
+    palm_n /= np.linalg.norm(palm_n)
+
+    b_map = {b["name"]: b for b in out["bones"]}
+    for finger, deg in (("index", index_deg), ("pinky", pinky_deg)):
+        if abs(deg) < 1e-6:
+            continue
+        pivot = np.array(b_map[f"{finger}-finger-phalanx-proximal"]["position"], dtype=float)
+        r_delta = Rotation.from_rotvec(palm_n * np.radians(float(deg)))
+        r_mat = r_delta.as_matrix()
+        for seg in ("phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"):
+            jn = f"{finger}-finger-{seg}"
+            if jn not in b_map:
+                continue
+            point = np.array(b_map[jn]["position"], dtype=float)
+            b_map[jn]["position"] = [round(float(x), 7) for x in (pivot + r_mat @ (point - pivot))]
+            quat = Rotation.from_quat(b_map[jn]["quaternion"])
+            b_map[jn]["quaternion"] = [round(float(x), 7) for x in (r_delta * quat).as_quat()]
+    return out
+
+
 def _apply_mcp_splay(pose: dict, hand: Any, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
     """Abduct the index and pinky chains around the MCP in their shared parent frame.
 
@@ -479,7 +522,7 @@ def fit_power_grip_cylinder(
     for idx_mag in (0.0, 4.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0):
         found_idx = None
         for idx_deg in ([0.0] if idx_mag == 0.0 else [-idx_mag, idx_mag]):
-            cand_p = _apply_mcp_splay(pose_base, hand, index_deg=idx_deg, pinky_deg=0.0)
+            cand_p = _apply_mcp_splay_search(pose_base, hand, index_deg=idx_deg, pinky_deg=0.0)
             cand_pre = refine_grip_contact_curl(cand_p, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
             loc_t = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in cand_pre["bones"]}
             Vt, _ = hand.skin(loc_t)
@@ -492,7 +535,7 @@ def fit_power_grip_cylinder(
     for pnk_mag in (0.0, 3.0, 5.0, 6.0, 8.0, 10.0, 12.0):
         found_pnk = None
         for pnk_deg in ([0.0] if pnk_mag == 0.0 else [pnk_mag, -pnk_mag]):
-            cand_p = _apply_mcp_splay(pose_base, hand, index_deg=best_splay[0], pinky_deg=pnk_deg)
+            cand_p = _apply_mcp_splay_search(pose_base, hand, index_deg=best_splay[0], pinky_deg=pnk_deg)
             cand_pre = refine_grip_contact_curl(cand_p, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
             loc_t = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in cand_pre["bones"]}
             Vt, _ = hand.skin(loc_t)
@@ -503,7 +546,7 @@ def fit_power_grip_cylinder(
             best_splay = (best_splay[0], found_pnk)
             break
 
-    pose_base = _apply_mcp_splay(pose_base, hand, index_deg=best_splay[0], pinky_deg=best_splay[1])
+    pose_base = _apply_mcp_splay_search(pose_base, hand, index_deg=best_splay[0], pinky_deg=best_splay[1])
     pose_pre = refine_grip_contact_curl(pose_base, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
     loc0 = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in pose_pre["bones"]}
     Vp0, Wm0 = hand.skin(loc0)
