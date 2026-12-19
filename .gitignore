@@ -7,3 +7,6 @@ build/
 .pytest_cache/
 src/storypipe/_build_info.py
 .tmp-*
+.DS_Store
+engines/
+SP_RUN/G06_QA_*_unpacked/
