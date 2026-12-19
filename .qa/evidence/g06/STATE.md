@@ -1,7 +1,7 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Pinned engine:** `331cdb0b2b00af1ac19382f733a7202812bc770e` (docs STATE @ tip; motion fix `653770d` wrist_twist)  
+**Pinned engine:** `3c57478e63fbe35163410a4a9c598e27c78400ec` (evidence docs; motion `653770d` wrist_twist; prior render pin `331cdb0`)  
 **G02CD freeze:** **EXIT 0** @ pin — `KANDIDAT_FREEZE`, Ø **50.08 mm**, R/L **13/15** @ 2 mm, palm gap R **0.0** / L **1.39 mm  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **Overall: technical candidate — NOT READY_FOR_REVIEW** (G06 human OPEN; Ben/human sight review required; G07 locked; no self-approval)
@@ -15,12 +15,12 @@
 
 Bundle: `~/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work/summary.json` (re-frozen 2026-12-19)
 
-## Gates @ `331cdb0` (2026-12-19 autonomous pack)
+## Gates @ `3c57478` (2026-12-19 autonomous pack)
 
 | Gate | Status |
 |------|--------|
 | G00–G04 | **PASS** (`storypipe hand-gates --private`) |
-| G05 | **PASS** — `GROKBOT_REVIEW_331cdb0b.zip` + private `g05/result.json` |
+| G05 | **PASS** — `GROKBOT_REVIEW_3c57478e.zip` + private `g05/result.json` |
 | G06 human | **OPEN** — nine-video + dual ZIP pack ready for human sight review |
 | G07 | **LOCKED** |
 
@@ -40,11 +40,11 @@ Bundle: `~/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_wor
 
 | Artifact | Path |
 |----------|------|
-| GrokBot full ZIP (private) | `~/storypipe-private/evidence-hand-integration/GROKBOT_REVIEW_331cdb0b.zip` |
-| GrokBot mirror (Downloads) | `~/Downloads/storypipe/GROKBOT_REVIEW_331cdb0b.zip` |
-| ChatGPT slim pack (C2.6) | `~/Downloads/storypipe/CHATGPT_REVIEW_331cdb0b/` |
+| GrokBot full ZIP (private) | `~/storypipe-private/evidence-hand-integration/GROKBOT_REVIEW_3c57478e.zip` |
+| GrokBot mirror (Downloads) | `~/Downloads/storypipe/GROKBOT_REVIEW_3c57478e.zip` |
+| ChatGPT slim pack (C2.6) | `~/Downloads/storypipe/CHATGPT_REVIEW_3c57478e/` |
 | G05 record | `~/storypipe-private/evidence-hand-integration/g05/result.json` |
 
-ZIP sha256: `d9ddfabc3b5747b5b7d76d35fd872b1141e2c01b45d8712a6e544c887601df48`
+ZIP sha256: `ec9185b4205194f240eb113bddf208fe8a1bd494381786229774a24d7f351fd8`
 
 PR #25 remains **paused**.
