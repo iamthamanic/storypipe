@@ -37,7 +37,9 @@ def default_grip_first_bundle() -> Path:
 GATE_IDS = ("g00", "g01", "g02", "g03", "g04", "g05", "g06", "g07")
 TECHNICAL_READY = ("g00", "g01", "g02", "g03", "g04", "g05")
 
-VALID_STATUSES = frozenset({"PASS", "FAIL", "BLOCKED", "NOT_IMPLEMENTED", "WAITING_HUMAN", "SKIP"})
+VALID_STATUSES = frozenset({"PASS", "FAIL", "BLOCKED", "NOT_IMPLEMENTED", "WAITING_HUMAN", "SKIP", "BUILT"})
+# Builder inventory only — not a gate verdict; check_g05 must still evaluate.
+INVENTORY_STATUSES = frozenset({"BUILT"})
 # SKIP of a required check is never READY.
 BLOCKING = frozenset({"FAIL", "BLOCKED", "NOT_IMPLEMENTED", "WAITING_HUMAN", "SKIP"})
 
@@ -299,6 +301,9 @@ def _load_gate_record(gate: str) -> GateResult | None:
         status = str(doc.get("status") or "").upper()
         if status not in VALID_STATUSES:
             return _fail(gate, f"invalid status {status!r} in {path}")
+        # Builder inventory is not a gate verdict — keep searching / fall through.
+        if status in INVENTORY_STATUSES:
+            continue
         # Bare PASS without raw_evidence / command is rejected.
         if status == "PASS":
             raw = doc.get("raw_evidence")
@@ -553,7 +558,13 @@ def check_g05() -> GateResult:
         return _blocked("g05", *reasons)
 
     rec_env = os.environ.get("STORYPIPE_G05_RECORD")
-    rec_path = Path(rec_env).expanduser() if rec_env else (_private_evidence_root() / "g05" / "result.json")
+    priv_g05 = _private_evidence_root() / "g05"
+    # Prefer immutable builder inventory over check-written result.json (C2 separation).
+    if rec_env:
+        rec_path = Path(rec_env).expanduser()
+    else:
+        inv = priv_g05 / "package_inventory.json"
+        rec_path = inv if inv.is_file() else (priv_g05 / "result.json")
     if not rec_path.is_file():
         return _blocked("g05", f"G05 package record missing at {rec_path} — run build_grokbot_review_package.py")
     try:

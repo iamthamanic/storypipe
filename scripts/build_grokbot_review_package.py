@@ -522,9 +522,9 @@ def main() -> None:
 
     g05_dir = priv / "g05"
     g05_dir.mkdir(parents=True, exist_ok=True)
-    # Inventory / provenance only — never self-PASS. Independent check_g05 evaluates the package.
+    # Immutable inventory (never overwritten by check_g05 / write_gate_result).
     g05_doc = {
-        "schema": "storypipe.hand_integration.gate_result/1.0",
+        "schema": "storypipe.hand_integration.package_inventory/1.0",
         "gate": "g05",
         "status": "BUILT",
         "exit_code": 0,
@@ -551,6 +551,9 @@ def main() -> None:
             "manifest_sha256": manifest_sha,
         },
     }
+    inv_path = g05_dir / "package_inventory.json"
+    inv_path.write_text(json.dumps(g05_doc, indent=2) + "\n", encoding="utf-8")
+    # Compatibility pointer for older tooling; check_g05 prefers package_inventory.json.
     (g05_dir / "result.json").write_text(json.dumps(g05_doc, indent=2) + "\n", encoding="utf-8")
 
     # Mirror ZIP + SHA256 to Desktop for immediate sharing
