@@ -1910,10 +1910,29 @@ def polish_distal_digit_shells(
             if float(gaps.get(distal_key, 99.0)) <= 2.0 + 1e-6:
                 continue
             for joint in chain:
-                for extra in (1.0, 2.0, 3.0, 5.0, 7.0, 9.0, 12.0):
-                    tc = dict(curls_cur)
-                    tc[joint] = round(tc.get(joint, 0.0) + extra, 2)
-                    pose_t = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=tc)
+                # Positive curl is palmar flexion. A distal that has folded past the
+                # bottle only reaches the shell by opening (negative curl); more
+                # flexion on that joint adds penetration without closing the gap.
+                # Each candidate is measured from this joint's starting pose.
+                extras = (1.0, 2.0, 3.0, 5.0, 7.0, 9.0, 12.0)
+                if joint == chain[-1]:
+                    extras = extras + tuple(-float(d) for d in range(2, 26, 2))
+                base_pose = pose_cur
+                base_curl = dict(curls_cur)
+                for extra in extras:
+                    tc = dict(base_curl)
+                    tc[joint] = round(base_curl.get(joint, 0.0) + extra, 2)
+                    # Opening a distal joint has to be an extra rotation on the
+                    # curled pose. Replaying the whole curl from the open hand
+                    # with a smaller angle drops the hand out of the 3% length gate.
+                    if extra < 0:
+                        pose_t = refine_grip_contact_curl(
+                            base_pose, tgt_rig, side=side, curl_deg_by_joint={joint: extra}
+                        )
+                    else:
+                        pose_t = refine_grip_contact_curl(
+                            pose_wb, tgt_rig, side=side, curl_deg_by_joint=tc
+                        )
                     _, _, met_t = evaluate_grip_hold_metrics(
                         hand, pose_t, m_cur, tc, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
                     )
