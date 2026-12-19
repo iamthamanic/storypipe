@@ -10,3 +10,4 @@ src/storypipe/_build_info.py
 .DS_Store
 engines/
 SP_RUN/G06_QA_*_unpacked/
+.qa/evidence/hand-integration/g05/
