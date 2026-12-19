@@ -276,6 +276,8 @@ def build_watertight_medicine_bottle(
     measure: dict | None = None,
     segs: int = 48,
     body_y_range: tuple[float, float] | None = None,
+    cap_diameter_per_d: float | None = None,
+    cap_height_per_d: float | None = None,
 ) -> dict[str, Any]:
     """Build watertight Katulu medicine bottle GLB with conical shoulder, neck, cap, and label/cross colors."""
     d_m = float(body_d_mm) / 1000.0
@@ -292,8 +294,10 @@ def build_watertight_medicine_bottle(
     neck_h = 0.13 * d_m
     # Issue #7: cap is 0.83 D across and 0.38 D tall. cap_r uses body radius,
     # so 0.83 * body_r is a cap diameter of 0.83 D.
-    cap_r = CAP_DIAMETER_PER_DIAMETER * body_r
-    cap_h = CAP_HEIGHT_PER_DIAMETER * d_m
+    cap_d_ratio = CAP_DIAMETER_PER_DIAMETER if cap_diameter_per_d is None else float(cap_diameter_per_d)
+    cap_h_ratio = CAP_HEIGHT_PER_DIAMETER if cap_height_per_d is None else float(cap_height_per_d)
+    cap_r = cap_d_ratio * body_r
+    cap_h = cap_h_ratio * d_m
 
     y_sh1 = y_top_body + shoulder_h
     y_neck1 = y_sh1 + neck_h

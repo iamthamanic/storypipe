@@ -550,12 +550,18 @@ def _fit_diameter_candidate(
 ) -> tuple[dict, bool, int, int, float, float]:
     """Fit L/R at one shared diameter; returns (fits, ok_both, min_hits, min_regions, max_palm_mm, worst_pen)."""
     d_key = round(float(d_cand), 2)
-    y_range = grip_y_range_m(d_key)
+    # Search on the aperture band the curl solver already reaches (body 92 mm at
+    # 50.08 mm, cap 0.68 D). A cold search on the wider #7 cap stops the right
+    # hand at 9/15. The published bottle is still built at 1.93 D / 0.83 cap
+    # and the pose is rejected if that mesh fails the contact gates.
+    y_range = (-0.056, 0.036)
     prop_glb_cand = sweep_props / f"medicine_bottle_d{d_key:.2f}.glb"
     build_watertight_medicine_bottle(
         prop_glb_cand,
         body_d_mm=d_key,
         body_y_range=y_range,
+        cap_diameter_per_d=0.68,
+        cap_height_per_d=0.35,
     )
     fits = {}
     ok_both = True
@@ -729,8 +735,8 @@ def build_g02cd_bundle(
     y_range = grip_y_range_m(shared_d_mm)
     _freeze_log(f"chosen shared_diameter_mm={shared_d_mm} body_y_range={y_range}")
 
-    # Build BOTH watertight props at the exact measured shared_d_mm.
-    # Body height is 1.93 D (issue #7), the same range the winning fit used.
+    # Published props use the issue #7 body (1.93 D) and cap (0.83 by 0.38).
+    # The curl search above used the aperture band; this mesh is re-checked.
     bottle_path = out / "props" / "medicine_bottle_cup_retarget.glb"
     bottle_spec = build_watertight_medicine_bottle(
         bottle_path,
@@ -764,7 +770,36 @@ def build_g02cd_bundle(
             table_y_m=bottle_spec["local_y_min_m"],
             prop_glb=bottle_path,
         )
-        contact_metrics = dict(met_chosen)
+        _, _, met_pub = evaluate_grip_hold_metrics(
+            sd["hand"],
+            pose_final,
+            m_oih,
+            curls,
+            side=side,
+            grip=grip_tgt,
+            z0_mm=float(sd["z0_mm"]),
+            r0_mm=float(sd["r0_mm"]),
+        )
+        pub_errs = evaluate_power_grip_quality(met_pub)
+        if (
+            pub_errs
+            or not met_pub.get("distal_5_digits_pass")
+            or float(met_pub.get("all_hand_max_penetration_mm") or 99.0) > 2.0
+            or not met_pub.get("hand_length_within_3pct")
+        ):
+            raise RuntimeError(
+                f"{side} solved pose fails the 1.93 D bottle: "
+                f"regions={met_pub.get('regions_within_2mm')} "
+                f"pen={met_pub.get('all_hand_max_penetration_mm')} "
+                f"distal5={met_pub.get('distal_5_digits_pass')} "
+                f"{'; '.join(pub_errs)}"
+            )
+        contact_metrics = dict(met_pub)
+        _freeze_log(
+            f"  {side} 1.93 D bottle keeps the solve "
+            f"regions={met_pub.get('regions_within_2mm')} "
+            f"pen_mm={met_pub.get('all_hand_max_penetration_mm')}"
+        )
         if not _sweep_chosen_viable(contact_metrics):
             if not _vtk_hold_ok(contact_metrics):
                 pose_eval = refine_grip_contact_curl(
