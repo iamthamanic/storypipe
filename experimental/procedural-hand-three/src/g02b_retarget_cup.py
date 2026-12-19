@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import struct
 import sys
 import warnings
@@ -236,8 +237,16 @@ def search_tunnel(V, F, a0, thr=270, span=30, step=10):
         n = np.linalg.norm(perp1)
     perp1 /= n
     perp2 = np.cross(a0, perp1)
+    progress = os.environ.get("STORYPIPE_FREEZE_PROGRESS") == "1"
+    n_axis = 0
     for t1 in np.arange(-span, span + 0.1, step):
         for t2 in np.arange(-span, span + 0.1, step):
+            n_axis += 1
+            if progress and (n_axis == 1 or n_axis % 5 == 0):
+                print(
+                    f"[g02cd_freeze] tunnel thr={thr} span={span} axis={n_axis} t=({float(t1):.0f},{float(t2):.0f})",
+                    flush=True,
+                )
             a = rot_axis(perp2, np.radians(t2)) @ rot_axis(perp1, np.radians(t1)) @ a0
             res = tunnel(V, F, a, (thr,))
             if res[thr] and (best is None or res[thr]["d_mm"] > best[0]["d_mm"]):

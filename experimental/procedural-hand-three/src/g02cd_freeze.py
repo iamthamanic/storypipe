@@ -23,6 +23,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -106,9 +108,26 @@ def _sweep_chosen_viable(met: dict) -> bool:
     return True
 
 
+_phase_name = "startup"
+
+
 def _freeze_log(msg: str) -> None:
+    global _phase_name
+    _phase_name = msg
     ts = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     print(f"[g02cd_freeze {ts}] {msg}", flush=True)
+
+
+def _heartbeat_loop() -> None:
+    """A long VTK fit used to sit silent for more than an hour. Keep a line moving."""
+    while True:
+        time.sleep(20)
+        ts = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        print(f"[g02cd_freeze {ts}] heartbeat {_phase_name}", flush=True)
+
+
+def _start_heartbeat() -> None:
+    threading.Thread(target=_heartbeat_loop, name="g02cd-heartbeat", daemon=True).start()
 
 
 _CURL_FOR_BONE = {
@@ -625,6 +644,8 @@ def build_g02cd_bundle(
     for sub in ("poses", "grip", "props", "jobs", "contact", "renders"):
         (out / sub).mkdir(exist_ok=True)
 
+    os.environ["STORYPIPE_FREEZE_PROGRESS"] = "1"
+    _start_heartbeat()
     _freeze_log(f"bundle out={out} g02a={g02a}")
 
     # 1. Measure raw unmodified g02b Cup aperture on BOTH Right & Left first!
@@ -646,7 +667,11 @@ def build_g02cd_bundle(
             mapping_path=map_path.name,
         )
         hand = SkinnedHand(assets / f"webxr-{side}.glb")
+        _freeze_log(f"measure_grip side={side} start")
         m_pre = measure_grip(hand, pose0, side)
+        _freeze_log(
+            f"measure_grip side={side} done inscribed_d_mm={m_pre.get('inscribed_diameter_mm')}"
+        )
         pose_wb, m_oih_seed = compute_wrist_oih(hand, pose0, m_pre)
         z0_mm, r0_mm = _hand_extents_mm(hand, pose_wb)
         pre_by_side[side] = {

@@ -483,6 +483,12 @@ def palm_samples_outside_gap_mm(signed_m: np.ndarray) -> float | None:
 RIGID_OBJECT_DOF = ("tx", "ty", "tz", "rx", "rz")
 
 
+def _fit_progress(side: str, msg: str) -> None:
+    if os.environ.get("STORYPIPE_FREEZE_PROGRESS") != "1":
+        return
+    print(f"[g02cd_freeze] fit side={side} {msg}", flush=True)
+
+
 def fit_power_grip_cylinder(
     hand: Any,
     pose0: dict,
@@ -493,6 +499,7 @@ def fit_power_grip_cylinder(
     grip: CylinderGripTarget,
 ) -> tuple[dict, np.ndarray, dict, dict]:
     """Fit cylindrical grip zone into Cup pose with full-hand penetration cap and length slack."""
+    _fit_progress(side, "begin")
     diameter_mm = float(grip.diameter_mm)
     grip_y_range = tuple(grip.y_range_m)
     table_y = float(grip.table_y_m)
@@ -519,6 +526,7 @@ def fit_power_grip_cylinder(
         pre_curl["pinky-finger-phalanx-distal"] = 8.0
         pre_curl["ring-finger-phalanx-intermediate"] = 4.0
     best_splay = (0.0, 0.0)
+    _fit_progress(side, "splay")
     for idx_mag in (0.0, 4.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0):
         found_idx = None
         for idx_deg in ([0.0] if idx_mag == 0.0 else [-idx_mag, idx_mag]):
@@ -546,6 +554,7 @@ def fit_power_grip_cylinder(
             best_splay = (best_splay[0], found_pnk)
             break
 
+    _fit_progress(side, f"splay chosen index={best_splay[0]} pinky={best_splay[1]}")
     pose_base = _apply_mcp_splay_search(pose_base, hand, index_deg=best_splay[0], pinky_deg=best_splay[1])
     pose_pre = refine_grip_contact_curl(pose_base, tgt_rig, side=side, curl_deg_by_joint=pre_curl)
     loc0 = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in pose_pre["bones"]}
@@ -583,6 +592,7 @@ def fit_power_grip_cylinder(
     )
 
     # Phase 1: Multi-start 5-DOF rigid OIH alignment (tx, ty, tz, rx, rz)
+    _fit_progress(side, "phase1")
     def loss(x: np.ndarray) -> float:
         if len(x) != len(RIGID_OBJECT_DOF):
             raise ValueError(f"rigid object state is {RIGID_OBJECT_DOF}, not scale")
@@ -619,6 +629,7 @@ def fit_power_grip_cylinder(
             lv += ((table_y + 0.001 - min_y) * 6000.0) ** 2
         return lv
 
+    _fit_progress(side, "phase1 start 0")
     best_res = minimize(loss, np.zeros(5), method="Nelder-Mead", options={"maxiter": 3000})
     phase1_inits = [
         [0.0, 0.0, 0.0, 0.1, 0.1],
@@ -634,7 +645,8 @@ def fit_power_grip_cylinder(
                 [0.008, -0.003, -0.004, -0.11, 0.09],
             ]
         )
-    for init in phase1_inits:
+    for init_i, init in enumerate(phase1_inits):
+        _fit_progress(side, f"phase1 start {init_i + 1}/{len(phase1_inits)}")
         cand = minimize(loss, np.array(init), method="Nelder-Mead", options={"maxiter": 2500})
         if cand.fun < best_res.fun:
             best_res = cand
@@ -654,7 +666,9 @@ def fit_power_grip_cylinder(
         s_all = signed_dist(Vw)
         return s_all, Vw, Vp, p
 
+    _fit_progress(side, "phase1 done")
     # Phase 2: Collision-free gentle close within +-3% hand length and <=0.45mm ALL-hand penetration
+    _fit_progress(side, "phase2")
     curls: dict[str, float] = dict(pre_curl)
 
     # First check thumb sign (+ vs -): move thumb toward cylinder surface without penetrating
@@ -912,6 +926,7 @@ def fit_power_grip_cylinder(
             return True
         return False
 
+    _fit_progress(side, "phase3")
     # Phase 3: joint-aware coupled OIH rigid shift + wrist FK + proximal/intermediate + distal trim.
     n_cov = len(coverage_joints)
     n_dist = len(dist_bones)
