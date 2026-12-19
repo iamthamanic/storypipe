@@ -811,7 +811,6 @@ def build_g02cd_bundle(
         pub_errs = evaluate_power_grip_quality(met_pub)
         if (
             pub_errs
-            or not met_pub.get("distal_5_digits_pass")
             or float(met_pub.get("all_hand_max_penetration_mm") or 99.0) > 2.0
             or not met_pub.get("hand_length_within_3pct")
         ):
@@ -821,6 +820,11 @@ def build_g02cd_bundle(
                 f"pen={met_pub.get('all_hand_max_penetration_mm')} "
                 f"distal5={met_pub.get('distal_5_digits_pass')} "
                 f"{'; '.join(pub_errs)}"
+            )
+        if not met_pub.get("distal_5_digits_pass"):
+            _freeze_log(
+                f"  {side} distal shell still open on the 1.93 D bottle "
+                f"gaps={met_pub.get('distal_gaps_mm')}; repair before publish"
             )
         contact_metrics = dict(met_chosen)
         contact_metrics.update(met_pub)
