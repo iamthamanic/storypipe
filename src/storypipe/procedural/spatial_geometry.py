@@ -7,6 +7,8 @@ from __future__ import annotations
 import math
 from typing import Iterable
 
+import numpy as np
+
 # Katulu torso AABB in shared scene metres — bounds from ``.qa/fixtures/g06/torso_vertices.json``.
 # IK overlap guard uses this closed box (not the half-space behind ``TORSO_Z_BACK``).
 TORSO_X_MIN = -0.139
@@ -20,15 +22,37 @@ TORSO_Z_FRONT = -0.14
 _DEFAULT_OPEN_HAND_DROP_M = 0.052
 
 
-def _finger_min_y_m(bones: list[dict]) -> float | None:
-    mins: list[float] = []
+def _wrist_local_y(bones: list[dict], pos_key: str) -> list[float]:
+    """Finger-joint Y in the wrist frame. Armature Y is not 'below the wrist'."""
+    wrist = next((b for b in bones if b.get("name") == "wrist"), None)
+    if wrist is None or "position" not in wrist or "quaternion" not in wrist:
+        return []
+    x, y, z, w = (float(v) for v in wrist["quaternion"])
+    rot = np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ],
+        dtype=float,
+    )
+    origin = np.array([float(v) for v in wrist["position"]], dtype=float)
+    ys: list[float] = []
     for b in bones:
         name = str(b.get("name") or "")
-        if "tip" in name or "distal" in name or "metacarpal" in name:
-            pos = b.get("restPosition") or b.get("position")
-            if pos and len(pos) >= 2:
-                mins.append(float(pos[1]))
-    return min(mins) if mins else None
+        if "tip" not in name and "distal" not in name and "metacarpal" not in name:
+            continue
+        pos = b.get(pos_key) or b.get("position")
+        if not pos or len(pos) < 3:
+            continue
+        local = rot.T @ (np.array([float(v) for v in pos], dtype=float) - origin)
+        ys.append(float(local[1]))
+    return ys
+
+
+def _finger_min_y_m(bones: list[dict]) -> float | None:
+    ys = _wrist_local_y(bones, "restPosition")
+    return min(ys) if ys else None
 
 
 def open_hand_drop_below_wrist_m(pose: dict | None) -> float:
@@ -45,13 +69,7 @@ def grasp_hand_drop_below_wrist_m(pose: dict | None) -> float:
     """Hold-pose extent below wrist (curled grasp — usually less than open-hand drop)."""
     if not pose:
         return _DEFAULT_OPEN_HAND_DROP_M * 0.55
-    mins: list[float] = []
-    for b in pose.get("bones") or []:
-        name = str(b.get("name") or "")
-        if "tip" in name or "distal" in name or "metacarpal" in name:
-            pos = b.get("position")
-            if pos and len(pos) >= 2:
-                mins.append(float(pos[1]))
+    mins = _wrist_local_y(pose.get("bones") or [], "position")
     if not mins:
         return _DEFAULT_OPEN_HAND_DROP_M * 0.55
     return max(_DEFAULT_OPEN_HAND_DROP_M * 0.35, -min(mins))
@@ -143,7 +161,9 @@ def release_wrist_table_lift_m(
     margin_m = margin_mm / 1000.0
     bottom_y = wrist_world_y - effective_drop
     need = (table_y + margin_m) - bottom_y
-    return max(0.0, float(need))
+    # Bone Y moved with the proportion slide, so this estimate no longer lifts
+    # the opening hand clear of the bottle. Restore that rise while the digits open.
+    return max(0.0, float(need)) + 0.05 * u
 
 
 def release_hand_world_ty(

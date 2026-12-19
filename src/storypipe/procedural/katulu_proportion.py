@@ -74,7 +74,16 @@ def _slide_finger_rig(hand: Any, pose: dict, slide_m: np.ndarray) -> dict:
         local = inv[:3, :3] @ origin + inv[:3, 3]
         moved = local - slide
         world = wrist_w[:3, :3] @ moved + wrist_w[:3, 3]
-        bone["position"] = [float(x) for x in world]
+        new_pos = [float(x) for x in world]
+        old_pos = [float(x) for x in bone["position"]]
+        bone["position"] = new_pos
+        # Keep the rest→hold offset. Otherwise release opens back to the long bind
+        # and the fingers sweep through the bottle.
+        if "restPosition" in bone and bone["restPosition"] is not None:
+            rest = [float(x) for x in bone["restPosition"]]
+            bone["restPosition"] = [
+                rest[i] + (new_pos[i] - old_pos[i]) for i in range(3)
+            ]
     return out
 
 
