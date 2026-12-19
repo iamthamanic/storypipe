@@ -163,6 +163,12 @@ def apply_ik_to_pose(pose: dict, chains: dict, targets: dict) -> tuple[dict, lis
         if not ch:
             reports.append({"chain": name, "error": "unknown ik chain"})
             continue
+        if ch.get("_error"):
+            reports.append({"chain": name, "error": ch["_error"]})
+            continue
+        if "target" not in tgt:
+            reports.append({"chain": name, "error": "missing target"})
+            continue
         L1, L2 = float(ch["lengths"][0]), float(ch["lengths"][1])
         root = tgt.get("root") or ch.get("root_pivot")
         if root is None:

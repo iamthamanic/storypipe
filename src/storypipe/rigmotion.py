@@ -152,22 +152,64 @@ def pose_spec(rig: dict, name: str | None, angle: str) -> dict:
     return spec
 
 
+def _view_value(value, angle: str):
+    """Resolve a chain field for one view.
+
+    Numbers and length pairs pass through. A dict is a view map and is never borrowed from
+    another view: a missing angle (and no ``*``) is an error, not a fallback.
+    """
+    if isinstance(value, dict):
+        if angle in value:
+            return value[angle], False
+        if "*" in value:
+            return value["*"], False
+        return None, True
+    return value, False
+
+
 def resolve_ik(rig: dict, angle: str, spec: dict, ik: dict | None = None) -> dict:
     """(0.8.1) Re-solve IK targets into joint/limb angles for this view. Call per animation state when a contact
-    lock must stay on a moving world target — do not only lerp previously solved angles."""
+    lock must stay on a moving world target — do not only lerp previously solved angles.
+
+    Lengths, rest angles and the root pivot may be scalars or ``{view: value}``. The current view is
+    resolved before ``apply_ik_to_pose``. A missing chain, a missing target, or a view without its own
+    lengths/rest/pivot is recorded on ``ik_report`` and is not solved with another view's bones.
+    """
     from .ik import apply_ik_to_pose
     targets = ik if ik is not None else (spec.get("ik") or {})
     chains_src = (rig.get("skeleton") or {}).get("ik_chains") or {}
-    if not targets or not chains_src:
+    if not targets:
         return spec
+    if not chains_src:
+        out = dict(spec)
+        out["ik"] = {k: dict(v) if isinstance(v, dict) else v for k, v in targets.items()}
+        out["ik_report"] = [{"chain": cn, "error": "unknown ik chain"} for cn in targets]
+        return out
     chains, resolved = {}, {}
     for cn, tgt in targets.items():
-        ch = dict(chains_src.get(cn) or {})
-        root = ch.get("root_pivot")
-        if isinstance(root, dict):
-            ch["root_pivot"] = root.get(angle) or root.get("*")
-        t = dict(tgt)
-        if "root" not in t and ch.get("root_pivot") is not None:
+        raw = chains_src.get(cn) or {}
+        ch = dict(raw)
+        t = dict(tgt) if isinstance(tgt, dict) else {}
+        if not raw:
+            chains[cn], resolved[cn] = {}, t
+            continue
+        missing = []
+        for key in ("root_pivot", "lengths", "rest1_deg", "rest2_deg"):
+            if key not in ch:
+                continue
+            val, absent = _view_value(ch[key], angle)
+            if absent:
+                missing.append(key)
+            else:
+                ch[key] = val
+        errs = []
+        if missing:
+            errs.append(f"missing {', '.join(missing)} for view {angle}")
+        if "target" not in t:
+            errs.append("missing target")
+        if errs:
+            ch["_error"] = "; ".join(errs)
+        elif "root" not in t and ch.get("root_pivot") is not None:
             t["root"] = ch["root_pivot"]
         chains[cn], resolved[cn] = ch, t
     out, _ = apply_ik_to_pose(spec, chains, resolved)

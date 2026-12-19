@@ -173,6 +173,40 @@ def test_jaw_deg_alias_and_ik_pose_expansion(project):
     assert reps and reps[0]["chain"] == "arm_r" and reps[0]["residual"] <= 0.05
 
 
+def test_ik_chain_uses_the_current_view_lengths_and_reports_gaps():
+    """B2: one length pair is not shared across views. A missing view or target is reported, not solved."""
+    from storypipe.ik import solve_two_bone
+    from storypipe.rigmotion import resolve_ik
+
+    chain = {
+        "type": "joints",
+        "joints": ["upper_arm_r", "fore_arm_r"],
+        "lengths": {"front": [50.0, 40.0], "profile_right": [30.0, 20.0]},
+        "root_pivot": {"front": [100.0, 200.0], "profile_right": [150.0, 210.0]},
+        "rest1_deg": {"front": 0.0, "profile_right": 12.0},
+        "rest2_deg": {"front": 0.0, "profile_right": -8.0},
+        "pole_default": 1,
+    }
+    rig = {"skeleton": {"ik_chains": {"arm_r": chain}}}
+    target = [100.0, 290.0]
+    front = resolve_ik(rig, "front", {"joints": {}, "ik": {"arm_r": {"target": target}}})
+    sol = solve_two_bone([100.0, 200.0], 50.0, 40.0, target, pole=1, rest1_deg=0.0, rest2_deg=0.0)
+    assert abs(front["joints"]["upper_arm_r"] - sol["rot1"]) < 1e-6
+    assert front["ik_report"][0]["reachable"] is True
+    profile = resolve_ik(rig, "profile_right", {"joints": {}, "ik": {"arm_r": {"target": [150.0, 260.0]}}})
+    sol_p = solve_two_bone([150.0, 210.0], 30.0, 20.0, [150.0, 260.0], pole=1, rest1_deg=12.0, rest2_deg=-8.0)
+    assert abs(profile["joints"]["upper_arm_r"] - sol_p["rot1"]) < 1e-6
+    assert abs(profile["joints"]["upper_arm_r"] - front["joints"]["upper_arm_r"]) > 1.0
+    missing = resolve_ik(rig, "back", {"joints": {}, "ik": {"arm_r": {"target": target}}})
+    assert "upper_arm_r" not in (missing.get("joints") or {})
+    assert "missing" in missing["ik_report"][0]["error"]
+    assert "back" in missing["ik_report"][0]["error"]
+    no_tgt = resolve_ik(rig, "front", {"joints": {}, "ik": {"arm_r": {}}})
+    assert no_tgt["ik_report"][0]["error"] == "missing target"
+    no_chain = resolve_ik({"skeleton": {}}, "front", {"ik": {"arm_r": {"target": target}}})
+    assert no_chain["ik_report"][0]["error"] == "unknown ik chain"
+
+
 def test_bend_drawings_select_by_joint_angle():
     from storypipe.rigmotion import select_bend_parts
     rig = {"skeleton": {"joints": {
