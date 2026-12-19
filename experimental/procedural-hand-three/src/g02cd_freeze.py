@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -1190,6 +1191,125 @@ def build_g02cd_bundle(
     return summary
 
 
+def spread_existing_freeze(src: Path, out: Path, assets: Path) -> dict:
+    """Apply the index/middle separation to a finished freeze and re-check the gates.
+
+    The curl search is not repeated. The published pose changes only by the spread
+    that removes adjacent-finger intersections, and only if contact still holds.
+    """
+    from storypipe.procedural.handhold_grip import _mat_from_trs
+    from storypipe.procedural.katulu_proportion import wrist_to_middle_tip_m
+
+    src = src.resolve()
+    out = out.resolve()
+    if out != src:
+        if out.exists():
+            shutil.rmtree(out)
+        shutil.copytree(src, out)
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    if summary.get("status") != "KANDIDAT_FREEZE":
+        raise RuntimeError(f"source summary is not a freeze: {summary.get('status')}")
+    if abs(float(summary.get("bottle_body_height_per_diameter")) - 1.93) > 1e-6:
+        raise RuntimeError("source bottle body is not 1.93 D")
+    bottle = out / "props" / "medicine_bottle_cup_retarget.glb"
+    reagent = out / "props" / "lab_reagent_cup_retarget.glb"
+    y_range = tuple(summary["shared_grip_y_range_m"])
+    for side in ("right", "left"):
+        hand = SkinnedHand(assets / f"webxr-{side}.glb")
+        pose_path = out / "poses" / f"webxr-{side}-cup-retarget.pose.json"
+        pose = json.loads(pose_path.read_text(encoding="utf-8"))
+        pose, deg = clear_index_middle_intersection(hand, pose)
+        tri = finger_self_intersections(hand, pose)
+        if int(tri["total"]) != 0:
+            raise RuntimeError(f"{side} still intersects after spread {deg}: {tri}")
+        oih = pose["objectInHandBone"]
+        m_oih = np.array(
+            _mat_from_trs(oih["position"], oih["quaternion"], oih.get("scale", [1, 1, 1])),
+            dtype=float,
+        ).reshape(4, 4).T
+        z0, r0 = _hand_extents_mm(hand, json.loads(pose_path.read_text(encoding="utf-8")))
+        grip = CylinderGripTarget(
+            diameter_mm=float(summary["shared_diameter_mm"]),
+            y_range_m=(float(y_range[0]), float(y_range[1])),
+            table_y_m=float(summary["bottle"]["local_y_min_m"]),
+            prop_glb=bottle,
+        )
+        _, _, met = evaluate_grip_hold_metrics(
+            hand, pose, m_oih, {}, side=side, grip=grip, z0_mm=z0, r0_mm=r0
+        )
+        if float(met["all_hand_max_penetration_mm"]) > 2.0 or not met.get("distal_5_digits_pass"):
+            raise RuntimeError(
+                f"{side} spread broke contact pen={met['all_hand_max_penetration_mm']} "
+                f"distal={met.get('distal_5_digits_pass')}"
+            )
+        if int(met.get("regions_within_2mm", 0)) < 11:
+            raise RuntimeError(f"{side} spread dropped regions to {met.get('regions_within_2mm')}")
+        tip_m = wrist_to_middle_tip_m(hand, pose)
+        ratio = tip_m / (float(summary["shared_diameter_mm"]) / 1000.0)
+        if abs(ratio - 1.793) > 0.01:
+            raise RuntimeError(f"{side} wrist-tip ratio {ratio:.3f} left 1.79")
+        write_pose(pose_path, pose)
+        side_row = summary["sides"][side]
+        side_row["finger_tri_intersections"] = tri
+        side_row["all_hand_max_penetration_mm"] = met["all_hand_max_penetration_mm"]
+        side_row["regions_within_2mm"] = met.get("regions_within_2mm")
+        side_row["distal_5_digits_pass"] = met.get("distal_5_digits_pass")
+        side_row["index_spread_deg"] = deg
+        side_row["wrist_to_middle_tip_mm"] = round(tip_m * 1000.0, 2)
+        side_row["hand_to_diameter_ratio"] = round(ratio, 3)
+        side_row["pose_sha256"] = sha256_file(pose_path)
+        grip_path = out / "grip" / f"grip_measure_{side}_Cup.json"
+        grip_doc = json.loads(grip_path.read_text(encoding="utf-8"))
+        metrics = grip_doc.get("contact_metrics_15region") or {}
+        metrics["finger_tri_intersections"] = tri
+        metrics["all_hand_max_penetration_mm"] = met["all_hand_max_penetration_mm"]
+        metrics["regions_within_2mm"] = met.get("regions_within_2mm")
+        metrics["distal_5_digits_pass"] = met.get("distal_5_digits_pass")
+        grip_doc["contact_metrics_15region"] = metrics
+        grip_path.write_text(json.dumps(grip_doc, indent=2) + "\n", encoding="utf-8")
+        for prop_key, prop_path, table_y in (
+            ("bottle", bottle, float(summary["bottle"]["local_y_min_m"])),
+            ("reagent", reagent, float(summary["reagent"]["local_y_min_m"])),
+        ):
+            job = out / "jobs" / f"render_{side}_{prop_key}.json"
+            write_render_job(
+                job,
+                side=side,
+                pose=pose,
+                hand_name=f"webxr-{side}.glb",
+                prop_name=prop_path.name,
+                m_wrist_prop=m_oih,
+                table_y=table_y,
+                pose_id="Cup",
+                bone_mode="hold",
+            )
+            c_out = out / "contact" / f"{side}_{prop_key}_contact.json"
+            _freeze_log(f"live measure-contact side={side} prop={prop_key} after index spread")
+            c_doc = _run_live_measure_contact(job, c_out, out / "props")
+            if not _live_measure_ok(c_doc):
+                raise RuntimeError(
+                    f"live measure-contact FAILED for {side}/{prop_key}: "
+                    f"ok={c_doc.get('ok')} pen={c_doc.get('full_hand_max_penetration_mm')}"
+                )
+            side_row.setdefault("live_contact", {})[prop_key] = {
+                "ok": c_doc["ok"],
+                "thumb_opposition_contact": c_doc.get("thumb_opposition_contact"),
+                "independent_finger_contacts": c_doc.get("independent_finger_contacts"),
+                "full_hand_max_penetration_mm": c_doc.get("full_hand_max_penetration_mm"),
+            }
+        _freeze_log(
+            f"  {side} index spread {deg:.0f} deg index_middle={tri['index_middle']} "
+            f"pen_mm={met['all_hand_max_penetration_mm']} ratio={ratio:.3f}"
+        )
+    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    sums: list[str] = []
+    for p in sorted(out.rglob("*")):
+        if p.is_file() and p.name != "SHA256SUMS.txt":
+            sums.append(f"{sha256_file(p)}  {p.relative_to(out)}")
+    (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+    return summary
+
+
 def main() -> None:
     # Freeze is the slow path; allow full OIH grid for 15-region + palm targets (issue #6).
     os.environ.setdefault("STORYPIPE_GRIP_DEEP_COVERAGE", "1")
@@ -1216,8 +1336,18 @@ def main() -> None:
         default=None,
         help="Skip multi-candidate sweep; fit and freeze at this diameter (re-freeze after a green sweep).",
     )
+    ap.add_argument(
+        "--spread-from",
+        type=Path,
+        default=None,
+        help="Apply the index/middle separation to this finished freeze instead of refitting.",
+    )
     args = ap.parse_args()
     try:
+        if args.spread_from is not None:
+            summary = spread_existing_freeze(args.spread_from, args.out, args.assets)
+            print(json.dumps({"status": summary["status"], "shared_diameter_mm": summary["shared_diameter_mm"]}, indent=2))
+            return
         summary = build_g02cd_bundle(
             g02a=args.g02a,
             out=args.out,
