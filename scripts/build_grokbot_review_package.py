@@ -510,9 +510,7 @@ def main() -> None:
     sha_lines.append(f"{manifest_sha}  manifest.json")
     (stage_root / "SHA256SUMS.txt").write_text("\n".join(sorted(sha_lines)) + "\n", encoding="utf-8")
 
-    # Remove old GROKBOT_REVIEW_*.zip so private dir stays tidy
-    for old in priv.glob("GROKBOT_REVIEW_*.zip*"):
-        old.unlink()
+    # Keep prior ZIPs (do not unlink). New pin gets a new filename; independent gate_check.check_g05 scores PASS/FAIL.
     zip_name = f"GROKBOT_REVIEW_{short}.zip"
     zip_path = priv / zip_name
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -524,13 +522,14 @@ def main() -> None:
 
     g05_dir = priv / "g05"
     g05_dir.mkdir(parents=True, exist_ok=True)
+    # Inventory / provenance only — never self-PASS. Independent check_g05 evaluates the package.
     g05_doc = {
         "schema": "storypipe.hand_integration.gate_result/1.0",
         "gate": "g05",
-        "status": "PASS",
+        "status": "BUILT",
         "exit_code": 0,
         "engine_sha": head,
-        "command": "storypipe hand-gates --mode ready --json",
+        "command": "scripts/build_grokbot_review_package.py (inventory only; run storypipe hand-gates --gate g05)",
         "pytest_nodeids": [
             "tests/test_hand_integration_gates_g05.py",
             "tests/test_grip_first_contract.py",
@@ -544,7 +543,7 @@ def main() -> None:
             "portable": True,
         },
         "reasons": [
-            f"G00-G04 live PASS + portable review ZIP {zip_name} pinned to {short}",
+            f"portable review ZIP {zip_name} inventory written for {short}; G05 PASS only via check_g05",
         ],
         "evidence": {
             "zip_relpath": zip_name,

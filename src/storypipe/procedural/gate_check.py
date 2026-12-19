@@ -591,8 +591,21 @@ def check_g05() -> GateResult:
         )
 
     # Verify manifest.json, SHA256SUMS.txt, inner g02cd/SHA256SUMS.txt, required artifacts & zero /Users/ paths
+    import tempfile
     import zipfile
 
+    # C2: all nine review roles — six G04 views + three spatial sequences (not only two q34 clips).
+    required_review_mp4s = (
+        "g03_g04/g04_right_front_48f.mp4",
+        "g03_g04/g04_right_q34_48f.mp4",
+        "g03_g04/g04_right_side_48f.mp4",
+        "g03_g04/g04_left_front_48f.mp4",
+        "g03_g04/g04_left_q34_48f.mp4",
+        "g03_g04/g04_left_side_48f.mp4",
+        "spatial_hand_arm/ten_stage_perspective/ten_stage_perspective.mp4",
+        "spatial_hand_arm/ten_stage_ortho/ten_stage_ortho.mp4",
+        "spatial_hand_arm/behind_body_occlusion/behind_body_occlusion.mp4",
+    )
     required_members = (
         "manifest.json",
         "SHA256SUMS.txt",
@@ -600,10 +613,98 @@ def check_g05() -> GateResult:
         "g02cd/SHA256SUMS.txt",
         "g03_g04/g04_hold_contacts.json",
         "g03_g04/g04_left_hold_contacts.json",
-        "g03_g04/g04_right_q34_48f.mp4",
-        "g03_g04/g04_left_q34_48f.mp4",
         "spatial_hand_arm/spatial_acceptance_report.json",
+        *required_review_mp4s,
     )
+
+    def _validate_review_mp4_bytes(rel: str, payload: bytes) -> str | None:
+        """Reject empty/stub/corrupt/underspec members. Decodes via ffprobe (fail-closed).
+
+        Review contract: H.264, >=320px on both axes, ~48 frames (G04 view clips /
+        spatial sequences are never 64x64 synthetic blacks).
+        """
+        if len(payload) < 256:
+            return f"{rel}: too small ({len(payload)} bytes) — empty/stub MP4 rejected"
+        # Minimal ISO BMFF / ftyp presence (real containers); reject bare ASCII stubs.
+        if b"ftyp" not in payload[:64] and b"ftyp" not in payload[:256]:
+            return f"{rel}: missing ftyp box — not a decodable MP4 container"
+        with tempfile.TemporaryDirectory(prefix="g05_mp4_") as td:
+            tmp = Path(td) / "clip.mp4"
+            tmp.write_bytes(payload)
+            try:
+                proc = subprocess.run(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_streams",
+                        "-show_format",
+                        "-of",
+                        "json",
+                        str(tmp),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+            except FileNotFoundError:
+                return f"{rel}: ffprobe not available — cannot validate media"
+            except subprocess.TimeoutExpired:
+                return f"{rel}: ffprobe timed out"
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or "").strip()[:240]
+                return f"{rel}: ffprobe failed ({proc.returncode}): {err or 'no stderr'}"
+            try:
+                meta = json.loads(proc.stdout or "{}")
+            except json.JSONDecodeError:
+                return f"{rel}: ffprobe returned non-JSON"
+            streams = meta.get("streams") or []
+            vstreams = [s for s in streams if s.get("codec_type") == "video"]
+            if not vstreams:
+                return f"{rel}: no video stream"
+            vs = vstreams[0]
+            codec = str(vs.get("codec_name") or "").lower()
+            if codec not in {"h264", "avc1"}:
+                return f"{rel}: codec {codec or '?'} rejected — review MP4s must be H.264"
+            try:
+                width = int(vs.get("width") or 0)
+                height = int(vs.get("height") or 0)
+            except (TypeError, ValueError):
+                width = height = 0
+            if width < 320 or height < 320:
+                return f"{rel}: resolution {width}x{height} too small — unknown/synthetic source"
+            fmt = meta.get("format") or {}
+            try:
+                duration = float(fmt.get("duration") or 0.0)
+            except (TypeError, ValueError):
+                duration = 0.0
+            nb_raw = vs.get("nb_frames")
+            nb: int | None = None
+            if nb_raw is not None:
+                try:
+                    nb = int(nb_raw)
+                except (TypeError, ValueError):
+                    nb = None
+            if nb is not None:
+                if nb < 24:
+                    return f"{rel}: nb_frames={nb} too short for review clip"
+            elif duration < 0.8:
+                return f"{rel}: duration {duration:.4f}s too short"
+        return None
+
+    def _source_mp4_mismatch(rel: str, payload: bytes) -> str | None:
+        """Reject ZIP members whose bytes are not pinned in the private review stage.
+
+        Unknown/synthetic content (valid MP4 but never produced by the builder stage)
+        must fail closed — matches probe case nine_wrong_content.
+        """
+        stage = _private_evidence_root() / "grokbot_review_stage" / rel
+        if not stage.is_file():
+            return f"{rel}: unknown source — missing private stage pin at grokbot_review_stage/{rel}"
+        if _sha256(stage) != hashlib.sha256(payload).hexdigest():
+            return f"{rel}: source pin mismatch vs grokbot_review_stage/{rel}"
+        return None
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = set(zf.namelist())
@@ -660,6 +761,19 @@ def check_g05() -> GateResult:
         ):
             if check_json in names and "/Users/" in zf.read(check_json).decode("utf-8", errors="replace"):
                 return _blocked("g05", f"G05 ZIP {check_json} contains non-portable /Users/ path")
+
+        media_errors: list[str] = []
+        for mp4_rel in required_review_mp4s:
+            payload = zf.read(mp4_rel)
+            media_err = _validate_review_mp4_bytes(mp4_rel, payload)
+            if media_err:
+                media_errors.append(media_err)
+                continue
+            src_err = _source_mp4_mismatch(mp4_rel, payload)
+            if src_err:
+                media_errors.append(src_err)
+        if media_errors:
+            return _blocked("g05", "G05 ZIP media validation failed", evidence={"media": media_errors})
 
     return _pass(
         "g05",

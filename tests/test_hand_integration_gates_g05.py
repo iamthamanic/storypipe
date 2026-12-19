@@ -3,12 +3,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
 from storypipe.procedural import gate_check as gc
 
 REPO = Path(__file__).resolve().parents[1]
+
+_REVIEW_MP4S = (
+    "g03_g04/g04_right_front_48f.mp4",
+    "g03_g04/g04_right_q34_48f.mp4",
+    "g03_g04/g04_right_side_48f.mp4",
+    "g03_g04/g04_left_front_48f.mp4",
+    "g03_g04/g04_left_q34_48f.mp4",
+    "g03_g04/g04_left_side_48f.mp4",
+    "spatial_hand_arm/ten_stage_perspective/ten_stage_perspective.mp4",
+    "spatial_hand_arm/ten_stage_ortho/ten_stage_ortho.mp4",
+    "spatial_hand_arm/behind_body_occlusion/behind_body_occlusion.mp4",
+)
 
 
 def test_package_lock_present_and_clean():
@@ -35,15 +48,63 @@ def _mock_prereqs_pass(monkeypatch):
     )
 
 
-def _make_portable_zip(zpath: Path, *, head: str, corrupt_member: bool = False, include_users_path: bool = False) -> tuple[str, str]:
+def _review_valid_mp4_bytes() -> bytes:
+    """48f H.264 640x640 clip matching the G05 review media contract."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="g05_fx_") as td:
+        out = Path(td) / "t.mp4"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=640x640:r=24",
+                "-frames:v",
+                "48",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(out),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return out.read_bytes()
+
+
+def _stage_review_mp4s(home: Path, mp4: bytes) -> None:
+    """Pin identical bytes under private grokbot_review_stage (builder provenance)."""
+    stage = home / "storypipe-private/evidence-hand-integration/grokbot_review_stage"
+    for rel in _REVIEW_MP4S:
+        dest = stage / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(mp4)
+
+
+def _make_portable_zip(
+    zpath: Path,
+    *,
+    head: str,
+    corrupt_member: bool = False,
+    include_users_path: bool = False,
+    stub_mp4: bool = False,
+    mp4_bytes: bytes | None = None,
+) -> tuple[str, str]:
+    mp4 = b"ftypmp42-stub-not-media" if stub_mp4 else (mp4_bytes if mp4_bytes is not None else _review_valid_mp4_bytes())
     inner_files = {
         "g02cd/summary.json": json.dumps({"schema": "g02cd.summary/2", "shared_diameter_mm": 48.5}).encode("utf-8"),
         "g03_g04/g04_hold_contacts.json": b'{"frames_checked": 27}',
         "g03_g04/g04_left_hold_contacts.json": b'{"frames_checked": 27}',
-        "g03_g04/g04_right_q34_48f.mp4": b"ftypmp42-right",
-        "g03_g04/g04_left_q34_48f.mp4": b"ftypmp42-left",
         "spatial_hand_arm/spatial_acceptance_report.json": json.dumps({"runs": {"ten_stage_perspective": {"frames": 120}}}).encode("utf-8"),
     }
+    for rel in _REVIEW_MP4S:
+        inner_files[rel] = mp4
     g02_sum_line = f"{hashlib.sha256(inner_files['g02cd/summary.json']).hexdigest()}  summary.json\n".encode("utf-8")
     inner_files["g02cd/SHA256SUMS.txt"] = g02_sum_line
 
@@ -143,13 +204,18 @@ def test_g05_fails_closed_blocked_on_wrong_hash(monkeypatch, tmp_path):
 def test_g05_passes_only_with_matching_head_and_hash_verified_zip(monkeypatch, tmp_path):
     _mock_prereqs_pass(monkeypatch)
     head = gc.git_head()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    mp4 = _review_valid_mp4_bytes()
+    _stage_review_mp4s(home, mp4)
     zpath = tmp_path / "pkg.zip"
-    z_sha, m_sha = _make_portable_zip(zpath, head=head)
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, mp4_bytes=mp4)
     rec = tmp_path / "g05_result.json"
     rec.write_text(
         json.dumps({
             "gate": "g05",
-            "status": "PASS",
+            "status": "BUILT",
             "engine_sha": head,
             "raw_evidence": {"zip_relpath": "pkg.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
         }),
@@ -159,6 +225,33 @@ def test_g05_passes_only_with_matching_head_and_hash_verified_zip(monkeypatch, t
     monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
     r = gc.check_g05()
     assert r.status == "PASS", r.reasons
+
+
+def test_g05_rejects_unknown_source_without_stage_pin(monkeypatch, tmp_path):
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    # Valid review-shaped MP4s in ZIP, but no grokbot_review_stage pins.
+    zpath = tmp_path / "orphan.zip"
+    z_sha, m_sha = _make_portable_zip(zpath, head=head)
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(
+        json.dumps({
+            "gate": "g05",
+            "status": "BUILT",
+            "engine_sha": head,
+            "raw_evidence": {"zip_relpath": "orphan.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED"
+    blob = " ".join(r.reasons) + " " + json.dumps(r.evidence or {})
+    assert "unknown source" in blob or "media validation" in blob
 
 
 def test_g05_fails_closed_on_dummy_manifest_only_zip(monkeypatch, tmp_path):
@@ -229,3 +322,25 @@ def test_g05_fails_closed_on_absolute_user_path_in_manifest(monkeypatch, tmp_pat
     r = gc.check_g05()
     assert r.status == "BLOCKED"
     assert any("/Users/" in x for x in r.reasons)
+
+
+def test_g05_rejects_stub_or_empty_mp4_members(monkeypatch, tmp_path):
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    zpath = tmp_path / "stub.zip"
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, stub_mp4=True)
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(
+        json.dumps({
+            "gate": "g05",
+            "status": "BUILT",
+            "engine_sha": head,
+            "raw_evidence": {"zip_relpath": "stub.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED"
+    assert any("media validation" in x or "too small" in x or "ftyp" in x for x in r.reasons)
