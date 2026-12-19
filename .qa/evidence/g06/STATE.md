@@ -1,7 +1,7 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Pinned engine:** `3c57478e63fbe35163410a4a9c598e27c78400ec` (evidence docs; motion `653770d` wrist_twist; prior render pin `331cdb0`)  
+**Pinned engine:** `b42e5da05e4e72c4a5ae6e44c1bcb540f894c415` (evidence + Agent C test refresh; motion `653770d`; renders @ `331cdb0`)  
 **G02CD freeze:** **EXIT 0** @ pin — `KANDIDAT_FREEZE`, Ø **50.08 mm**, R/L **13/15** @ 2 mm, palm gap R **0.0** / L **1.39 mm  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **Overall: technical candidate — NOT READY_FOR_REVIEW** (G06 human OPEN; Ben/human sight review required; G07 locked; no self-approval)
@@ -15,16 +15,16 @@
 
 Bundle: `~/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work/summary.json` (re-frozen 2026-12-19)
 
-## Gates @ `3c57478` (2026-12-19 autonomous pack)
+## Gates @ `b42e5da` (2026-12-19 autonomous pack)
 
 | Gate | Status |
 |------|--------|
 | G00–G04 | **PASS** (`storypipe hand-gates --private`) |
-| G05 | **PASS** — `GROKBOT_REVIEW_3c57478e.zip` + private `g05/result.json` |
+| G05 | **PASS** — `GROKBOT_REVIEW_b42e5da0.zip` + private `g05/result.json` |
 | G06 human | **OPEN** — nine-video + dual ZIP pack ready for human sight review |
 | G07 | **LOCKED** |
 
-`storypipe hand-gates --mode ready` (no `--allow-dirty`): requires **clean** git tree after evidence commit.
+`storypipe hand-gates --mode ready` (no `--allow-dirty`): **PASS** @ pinned HEAD when git tree clean (technical G00–G05 only — **not** Ben/human G06 approval).
 
 ## Nine review MP4s (stage + ZIP)
 
@@ -40,11 +40,11 @@ Bundle: `~/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_wor
 
 | Artifact | Path |
 |----------|------|
-| GrokBot full ZIP (private) | `~/storypipe-private/evidence-hand-integration/GROKBOT_REVIEW_3c57478e.zip` |
-| GrokBot mirror (Downloads) | `~/Downloads/storypipe/GROKBOT_REVIEW_3c57478e.zip` |
-| ChatGPT slim pack (C2.6) | `~/Downloads/storypipe/CHATGPT_REVIEW_3c57478e/` |
+| GrokBot full ZIP (private) | `~/storypipe-private/evidence-hand-integration/GROKBOT_REVIEW_b42e5da0.zip` |
+| GrokBot mirror (Downloads) | `~/Downloads/storypipe/GROKBOT_REVIEW_b42e5da0.zip` |
+| ChatGPT slim pack (C2.6) | `~/Downloads/storypipe/CHATGPT_REVIEW_b42e5da0/` |
 | G05 record | `~/storypipe-private/evidence-hand-integration/g05/result.json` |
 
-ZIP sha256: `ec9185b4205194f240eb113bddf208fe8a1bd494381786229774a24d7f351fd8`
+ZIP sha256: (see `GROKBOT_REVIEW_b42e5da0.zip.sha256` in private evidence after final `package-only`)
 
 PR #25 remains **paused**.
