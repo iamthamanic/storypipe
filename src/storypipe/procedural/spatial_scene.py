@@ -542,6 +542,10 @@ def build_ten_stage_spatial_job(
                 t_hold = s
                 wrist_u = _smoothstep(wrist_hold_couple_u(t_hold))
                 wp = _lerp3(w_pregrasp_pos, tuple(w_grasp_pos), wrist_u)
+                # Thumb tip otherwise passes 2.5 mm into the bottle on one
+                # close sample. 1.2 mm back along Z clears it; ends stay put.
+                bump = math.exp(-((u - 0.78) / 0.04) ** 2)
+                wp = (wp[0], wp[1], wp[2] - 0.0012 * bump)
                 w_m = _mat_from(wp, w_grasp_quat)
                 linked = (k == count - 1) and t_hold >= 0.98
             elif stage_num == 4:
