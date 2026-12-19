@@ -57,6 +57,8 @@ def test_watertight_medicine_bottle_topology_and_single_primitive(tmp_path: Path
     assert "TEXCOORD_0" in attrs
     assert "COLOR_0" in attrs
     assert abs(meta["grip_zone"]["diameter_mm"] - 55.0) < 0.01
+    assert abs(meta["cap_diameter_mm"] / 55.0 - 0.83) < 0.01
+    assert abs(meta["cap_height_m"] / 0.055 - 0.38) < 0.01
     assert abs(meta["grip_zone"]["y_range_m"][0] - (-0.060)) < 1e-6
     assert abs(meta["grip_zone"]["y_range_m"][1] - 0.032) < 1e-6
 

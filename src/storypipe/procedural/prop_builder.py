@@ -17,6 +17,12 @@ from typing import Any
 
 import numpy as np
 
+from storypipe.procedural.katulu_proportion import (
+    BOTTLE_BODY_HEIGHT_PER_DIAMETER,
+    CAP_DIAMETER_PER_DIAMETER,
+    CAP_HEIGHT_PER_DIAMETER,
+)
+
 
 def _srgb_hex_to_linear_rgba(hex_color: str) -> tuple[float, float, float, float]:
     s = hex_color.lstrip("#")
@@ -278,14 +284,16 @@ def build_watertight_medicine_bottle(
         y_bot, y_top_body = float(body_y_range[0]), float(body_y_range[1])
         body_h = y_top_body - y_bot
     else:
-        body_h = 1.422 * d_m
+        body_h = BOTTLE_BODY_HEIGHT_PER_DIAMETER * d_m
         y_bot = -0.5 * body_h
         y_top_body = 0.5 * body_h
     shoulder_h = 0.20 * d_m
     neck_r = 0.50 * body_r
     neck_h = 0.13 * d_m
-    cap_r = 0.68 * body_r
-    cap_h = 0.35 * d_m
+    # Issue #7: cap is 0.83 D across and 0.38 D tall. cap_r uses body radius,
+    # so 0.83 * body_r is a cap diameter of 0.83 D.
+    cap_r = CAP_DIAMETER_PER_DIAMETER * body_r
+    cap_h = CAP_HEIGHT_PER_DIAMETER * d_m
 
     y_sh1 = y_top_body + shoulder_h
     y_neck1 = y_sh1 + neck_h

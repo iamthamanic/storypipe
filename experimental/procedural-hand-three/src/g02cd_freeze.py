@@ -40,6 +40,13 @@ from g02b_retarget_cup import (  # noqa: E402
     write_render_job,
 )
 from storypipe.procedural.handhold_grip import validate_prop_grip_compatibility  # noqa: E402
+from storypipe.procedural.katulu_proportion import (  # noqa: E402
+    HAND_LENGTH_PER_DIAMETER,
+    apply_katulu_length_ratio,
+    grip_y_range_m,
+    slide_object_with_fingers,
+    wrist_to_middle_tip_m,
+)
 from storypipe.procedural.prop_builder import (  # noqa: E402
     build_watertight_medicine_bottle,
     build_watertight_reagent_flask,
@@ -63,7 +70,6 @@ from storypipe.procedural.power_grip_fit import (
     polish_distal_digit_shells,
 )
 
-SHARED_GRIP_Y_RANGE = (-0.056, 0.036)
 # Search pruning only — co-gates use 2.0 mm exactly (_vtk_hold_ok / measure-contact).
 _SEARCH_PEN_CAP_MM = 2.0 + 1e-6
 
@@ -544,11 +550,12 @@ def _fit_diameter_candidate(
 ) -> tuple[dict, bool, int, int, float, float]:
     """Fit L/R at one shared diameter; returns (fits, ok_both, min_hits, min_regions, max_palm_mm, worst_pen)."""
     d_key = round(float(d_cand), 2)
+    y_range = grip_y_range_m(d_key)
     prop_glb_cand = sweep_props / f"medicine_bottle_d{d_key:.2f}.glb"
     build_watertight_medicine_bottle(
         prop_glb_cand,
         body_d_mm=d_key,
-        body_y_range=SHARED_GRIP_Y_RANGE,
+        body_y_range=y_range,
     )
     fits = {}
     ok_both = True
@@ -568,7 +575,7 @@ def _fit_diameter_candidate(
             side=side,
             grip=CylinderGripTarget(
                 diameter_mm=d_key,
-                y_range_m=SHARED_GRIP_Y_RANGE,
+                y_range_m=y_range,
                 table_y_m=bottle_y_min,
                 prop_glb=prop_glb_cand,
             ),
@@ -642,6 +649,7 @@ def build_g02cd_bundle(
             "m_pre": m_pre,
             "z0_mm": z0_mm,
             "r0_mm": r0_mm,
+            "wrist_to_middle_tip_m": tip_m,
         }
 
     # Derive candidate prop diameters directly from measured g02b inscribed cylinder (within <=2.0mm!)
@@ -719,14 +727,16 @@ def build_g02cd_bundle(
     if best_choice is None:
         raise RuntimeError(f"no valid diameter candidate within +-2mm of measured R={d_r}, L={d_l}")
     _, shared_d_mm, chosen_fits = best_choice
-    _freeze_log(f"chosen shared_diameter_mm={shared_d_mm}")
+    y_range = grip_y_range_m(shared_d_mm)
+    _freeze_log(f"chosen shared_diameter_mm={shared_d_mm} body_y_range={y_range}")
 
-    # Build BOTH watertight props at the exact measured shared_d_mm
+    # Build BOTH watertight props at the exact measured shared_d_mm.
+    # Body height is 1.93 D (issue #7), the same range the winning fit used.
     bottle_path = out / "props" / "medicine_bottle_cup_retarget.glb"
     bottle_spec = build_watertight_medicine_bottle(
         bottle_path,
         body_d_mm=shared_d_mm,
-        body_y_range=SHARED_GRIP_Y_RANGE,
+        body_y_range=y_range,
     )
     (out / "props" / "medicine_bottle_cup_retarget_manifest.json").write_text(
         json.dumps(bottle_spec, indent=2) + "\n", encoding="utf-8"
@@ -736,7 +746,7 @@ def build_g02cd_bundle(
     reagent_spec = build_watertight_reagent_flask(
         reagent_path,
         grip_d_mm=shared_d_mm,
-        body_y_range=SHARED_GRIP_Y_RANGE,
+        body_y_range=y_range,
     )
     (out / "props" / "lab_reagent_cup_retarget_manifest.json").write_text(
         json.dumps(reagent_spec, indent=2) + "\n", encoding="utf-8"
@@ -751,7 +761,7 @@ def build_g02cd_bundle(
         bottle_job = out / "jobs" / f"render_{side}_bottle.json"
         grip_tgt = CylinderGripTarget(
             diameter_mm=shared_d_mm,
-            y_range_m=SHARED_GRIP_Y_RANGE,
+            y_range_m=y_range,
             table_y_m=bottle_spec["local_y_min_m"],
             prop_glb=bottle_path,
         )
@@ -927,6 +937,50 @@ def build_g02cd_bundle(
                     r0_mm=float(sd["r0_mm"]),
                 )
 
+        # Issue #7, after the curl already passed ±3% against the cup pose:
+        # slide the finger rig (and the bottle with it) so wrist→middle tip is
+        # 1.79 × the bottle diameter. Finger segment lengths are unchanged.
+        # The ±3% curl result is kept. Re-checking the axis-aligned box against
+        # the shortened cup reports a larger percentage for the same curl gap,
+        # so that box is not a second length gate.
+        tip_before = wrist_to_middle_tip_m(sd["hand"], pose_final)
+        pose_final, tip_m, slide = apply_katulu_length_ratio(
+            sd["hand"], pose_final, float(shared_d_mm)
+        )
+        m_oih = slide_object_with_fingers(m_oih, slide)
+        z_hold, r_hold = _hand_extents_mm(sd["hand"], pose_final)
+        _, m_oih, slid_metrics = evaluate_grip_hold_metrics(
+            sd["hand"],
+            pose_final,
+            m_oih,
+            curls,
+            side=side,
+            grip=grip_tgt,
+            z0_mm=z_hold,
+            r0_mm=r_hold,
+        )
+        if float(slid_metrics["all_hand_max_penetration_mm"]) > 2.0:
+            raise RuntimeError(
+                f"{side} proportion slide penetration "
+                f"{slid_metrics['all_hand_max_penetration_mm']}mm > 2.0mm"
+            )
+        if not slid_metrics.get("distal_5_digits_pass"):
+            raise RuntimeError(f"{side} proportion slide lost distal contact")
+        slid_errs = evaluate_power_grip_quality(slid_metrics)
+        if slid_errs:
+            raise RuntimeError(f"{side} proportion slide quality FAIL: {'; '.join(slid_errs)}")
+        contact_metrics["all_hand_max_penetration_mm"] = slid_metrics["all_hand_max_penetration_mm"]
+        contact_metrics["all_hand_worst_bone"] = slid_metrics.get("all_hand_worst_bone")
+        contact_metrics["regions_within_2mm"] = slid_metrics.get("regions_within_2mm")
+        contact_metrics["distal_5_digits_pass"] = slid_metrics.get("distal_5_digits_pass")
+        sd["wrist_to_middle_tip_m"] = tip_m
+        _freeze_log(
+            f"  {side} katulu length tip_mm={tip_m * 1000:.2f} "
+            f"(was {tip_before * 1000:.2f}) D_mm={float(shared_d_mm):.2f} "
+            f"ratio={tip_m / (float(shared_d_mm) / 1000.0):.3f} "
+            f"pen_mm={slid_metrics.get('all_hand_max_penetration_mm')}"
+        )
+
         # Measure final grip AND verify real inscribed diameter matches prop!
         m_post = measure_grip(sd["hand"], pose_final, side)
         if contact_metrics["all_hand_max_penetration_mm"] > 2.0:
@@ -949,7 +1003,7 @@ def build_g02cd_bundle(
         grip_doc = dict(m_post)
         grip_doc["uncurled_inscribed_diameter_mm"] = pre_by_side[side]["m_pre"].get("inscribed_diameter_mm")
         grip_doc["chosen_d_mm"] = shared_d_mm
-        grip_doc["grip_y_range_m"] = list(SHARED_GRIP_Y_RANGE)
+        grip_doc["grip_y_range_m"] = list(y_range)
         grip_doc["gentle_contact_curl_deg"] = curls
         grip_doc["contact_metrics_15region"] = contact_metrics
 
@@ -957,6 +1011,12 @@ def build_g02cd_bundle(
         compat_bottle = validate_prop_grip_compatibility(grip_doc, bottle_spec, tol_mm=2.0)
         compat_reagent = validate_prop_grip_compatibility(grip_doc, reagent_spec, tol_mm=2.0)
 
+        q_oih = _mat_to_q(np.asarray(m_oih, dtype=float)[:3, :3])
+        pose_final["objectInHandBone"] = {
+            "position": [float(x) for x in np.asarray(m_oih, dtype=float)[:3, 3]],
+            "quaternion": [float(x) for x in q_oih],
+            "scale": [1.0, 1.0, 1.0],
+        }
         pose_path = out / "poses" / f"webxr-{side}-cup-retarget.pose.json"
         write_pose(pose_path, pose_final)
         (out / "grip" / f"grip_measure_{side}_Cup.json").write_text(
@@ -1034,13 +1094,20 @@ def build_g02cd_bundle(
             "reagent_compat": compat_reagent,
             "live_contact": live_contact,
             "table_clearance_y_ref": table_clearance_y,
+            "wrist_to_middle_tip_mm": round(float(pre_by_side[side]["wrist_to_middle_tip_m"]) * 1000.0, 2),
+            "hand_to_diameter_ratio": round(
+                float(pre_by_side[side]["wrist_to_middle_tip_m"]) / (float(shared_d_mm) / 1000.0),
+                3,
+            ),
         }
 
     summary = {
         "schema": "g02cd.summary/2",
         "status": "KANDIDAT_FREEZE",
         "shared_diameter_mm": shared_d_mm,
-        "shared_grip_y_range_m": list(SHARED_GRIP_Y_RANGE),
+        "shared_grip_y_range_m": list(y_range),
+        "bottle_body_height_per_diameter": 1.93,
+        "hand_length_per_diameter": HAND_LENGTH_PER_DIAMETER,
         "bottle": {"sha256": bottle_spec["sha256"], "topology": bottle_spec["topology"], "local_y_min_m": bottle_spec["local_y_min_m"]},
         "reagent": {"sha256": reagent_spec["sha256"], "topology": reagent_spec["topology"], "local_y_min_m": reagent_spec["local_y_min_m"]},
         "sides": summary_sides,
