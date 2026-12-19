@@ -876,10 +876,11 @@ def fit_power_grip_cylinder(
     def _phys_ok(sdf: np.ndarray, vw: np.ndarray, vp: np.ndarray, pt: dict) -> bool:
         """Collision / length / table — contact shell quotas optimized separately."""
         zt, rt = _hand_extents_mm(hand, pt)
-        # Penetration stays a hard cap during the search. Adjacent-finger
-        # crossings are removed after the curl, before the pose is published.
+        # Crossings are not a substitute for another contact. The publish step
+        # still spreads the index if a later slide creates one.
+        hits = int(_measure_all_finger_self_intersections(vp, hand.idx, dom_name)["total"])
         pen_mm = float(-sdf.min()) * 1000.0
-        if not hard_constraints_allow(pen_mm=pen_mm, self_intersections=0):
+        if not hard_constraints_allow(pen_mm=pen_mm, self_intersections=hits):
             return False
         len_slack = float(grip.length_slack_pct)
         z_lo, z_hi = (1.0 - len_slack) * z0_mm, (1.0 + len_slack) * z0_mm
@@ -1070,7 +1071,9 @@ def fit_power_grip_cylinder(
         return test_c, regions, palm_gap_m, pen
 
     # Palm-first radial OIH sweep (mesh-backed), then re-run coupled polish at best palm.
-    for tx_mm in np.linspace(-18.0, 18.0, 25):
+    for sweep_i, tx_mm in enumerate(np.linspace(-18.0, 18.0, 25)):
+        if sweep_i % 5 == 0:
+            _fit_progress(side, f"phase3 palm {sweep_i}")
         for ty_mm in (-6.0, 0.0, 6.0):
             m_try = _m_oih_from_shift(float(tx_mm), ty_mm, 0.0)
             sdf_p, vw_p, vp_p, pt_p, palm_p = _metrics_from_state(m_try, curls)
@@ -1092,7 +1095,8 @@ def fit_power_grip_cylinder(
     x_re[3], x_re[4] = oih_drx, oih_drz
     best_lv2 = _coupled_loss(x_re)
     best_x2 = x_re.copy()
-    for x0 in (x_re, np.concatenate([x_re[:5], np.full(n_cov, 5.0), np.full(n_dist, -2.0)])):
+    for coupled_i, x0 in enumerate((x_re, np.concatenate([x_re[:5], np.full(n_cov, 5.0), np.full(n_dist, -2.0)]))):
+        _fit_progress(side, f"phase3 coupled {coupled_i}")
         res = minimize(_coupled_loss, x0, method="Nelder-Mead", options={"maxiter": 380, "adaptive": True})
         if float(res.fun) < best_lv2:
             best_lv2 = float(res.fun)
