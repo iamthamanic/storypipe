@@ -649,7 +649,6 @@ def build_g02cd_bundle(
             "m_pre": m_pre,
             "z0_mm": z0_mm,
             "r0_mm": r0_mm,
-            "wrist_to_middle_tip_m": tip_m,
         }
 
     # Derive candidate prop diameters directly from measured g02b inscribed cylinder (within <=2.0mm!)
