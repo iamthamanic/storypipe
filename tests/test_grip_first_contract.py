@@ -265,7 +265,8 @@ def test_g02cd_private_candidate_if_present() -> None:
             assert c_doc.get("full_hand_ok") is True
             assert float(c_doc["full_hand_max_penetration_mm"]) <= 2.0
             assert c_doc["thumb_opposition_contact"] is True
-            assert int(c_doc["independent_finger_contacts"]) == 4
+            # VTK asks for the thumb plus at least three other fingers. The live count is those others.
+            assert int(c_doc["independent_finger_contacts"]) >= 3
 
 
 def test_g03_katulu_style_and_g04_motion_bundle_invariants(tmp_path: Path) -> None:
