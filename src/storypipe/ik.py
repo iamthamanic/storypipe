@@ -12,6 +12,11 @@ from __future__ import annotations
 import math
 
 
+def _wrap180(deg: float) -> float:
+    """Principal value in (-180, 180]. Limits must see this, not a 360-degree alias."""
+    return (float(deg) + 180.0) % 360.0 - 180.0
+
+
 def _dir_from_rot(deg: float) -> tuple[float, float]:
     """Unit direction of a +y rest bone after ``R(deg)`` (matches ``rigmotion.R``)."""
     r = math.radians(deg)
@@ -63,8 +68,8 @@ def solve_two_bone(p0, L1: float, L2: float, target, *, pole: int = 1,
             mid = _point_at((x0, y0), L1, math.degrees(ang1))
             # Child points back to root from mid
             ang2_abs = math.atan2(-(x0 - mid[0]), (y0 - mid[1]))  # R-convention angle of mid→root
-            rot1 = math.degrees(ang1) - float(rest1_deg)
-            rot2 = math.degrees(ang2_abs - ang1) - float(rest2_deg)
+            rot1 = _wrap180(math.degrees(ang1) - float(rest1_deg))
+            rot2 = _wrap180(math.degrees(ang2_abs - ang1) - float(rest2_deg))
             lim_applied = False
             if limit1 is not None:
                 lo, hi = float(limit1[0]), float(limit1[1])
@@ -114,8 +119,8 @@ def solve_two_bone(p0, L1: float, L2: float, target, *, pole: int = 1,
     end_x = x0 + dx if clamped else tx
     end_y = y0 + dy if clamped else ty
     ang2_abs = math.atan2(-(end_x - mid[0]), (end_y - mid[1]))
-    rot1 = math.degrees(ang1) - float(rest1_deg)
-    rot2 = math.degrees(ang2_abs - ang1) - float(rest2_deg)
+    rot1 = _wrap180(math.degrees(ang1) - float(rest1_deg))
+    rot2 = _wrap180(math.degrees(ang2_abs - ang1) - float(rest2_deg))
     lim_applied = False
     if limit1 is not None:
         lo, hi = float(limit1[0]), float(limit1[1])

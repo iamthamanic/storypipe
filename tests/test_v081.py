@@ -207,6 +207,23 @@ def test_ik_chain_uses_the_current_view_lengths_and_reports_gaps():
     assert no_chain["ik_report"][0]["error"] == "unknown ik chain"
 
 
+def test_ik_wraps_alias_before_limit_so_authored_bend_survives():
+    """A forearm channel of 132 degrees is the same rotation as -228. Limits must not clamp the alias."""
+    from storypipe.ik import solve_two_bone
+
+    # Canvas-space FK of a +132 bend can invert as -228 before wrapping.
+    sol = solve_two_bone(
+        [0.0, 0.0], 50.0, 40.0, [10.0, 20.0],
+        pole=-1, limit1=[-180, 180], limit2=[-160, 160],
+    )
+    assert -180.0 < sol["rot2"] <= 180.0
+    assert abs(sol["rot2"]) <= 160.0 or sol["clamped"]
+    # Explicit alias: -228 wrapped is 132, which is inside ±160, so it must not be pulled to -160.
+    from storypipe.ik import _wrap180
+    assert abs(_wrap180(-228.0) - 132.0) < 1e-6
+    assert abs(_wrap180(164.0) - 164.0) < 1e-6
+
+
 def test_bend_drawings_select_by_joint_angle():
     from storypipe.rigmotion import select_bend_parts
     rig = {"skeleton": {"joints": {
