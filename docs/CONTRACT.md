@@ -11,7 +11,7 @@ Machine-readable sources:
 
 ## Versioning
 Every document carries `schema_version` as MAJOR.MINOR. The engine rejects majors it does not know. A minor version only
-adds optional fields. episode_plan is major **3** (current minor **3.1**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
+adds optional fields. episode_plan is major **3** (current minor **3.7**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
 project, voices (legacy), substitutions, library_manifest, **voice** and **character** are major **1**.
 
 ## Three stages
@@ -93,6 +93,10 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 - `blocks[].props[].at / scale / z / allow_cover`: per-block overrides of the project prop_layout.
 - `blocks[].props[].held_by {actor, anchor}`, `instance`: a prop starts in a hand or anchor. Channel `prop` (target = block
   prop id, value = verb) with verbs hold:<actor>:<anchor>, release, throw[:dx,dy], drop, place:x,y, hide, show.
+  (0.5.1, no schema change) A visible prop (at its spot, free, placed, in another hand) tweens into the hand from where it is
+  (`director.prop_tween_frames`). A hidden prop has no on-screen position: `hold` makes it appear in the hand at once (no
+  flight from the layout spot); `release`, `throw`, `drop` and `place` of a hidden prop fail with `PROP_STATE` (show or hold
+  it first).
 - (0.4.6) `blocks[].props[].z` = `foreground` draws a world prop over the background foreground layer; an insert camera (mode prop) frames a held or moving prop at its position at the first frame of the set-up.
 - (0.4.5) Rig data `mouth_sets` per view (`angles.<view>.mouth_sets.<set>.<viseme>`) and `mouth_set_for {expression: set}`: the current expression of the actor selects the mouth set; visemes and lip-sync timing are unchanged. Library ids `character/<rig>/<view>/mouthset/<set>/<viseme>`.
 - Channels `clip` (rig clip name), `sfx` (library sfx id; `intensity` scales the gain), `look`. Action kind `sound`.
@@ -114,6 +118,112 @@ ANCHOR = { "line_id", "edge": "start|end|after_pause|word_start|word_end", "word
 - blocks[].actions[].components: e.g. ["expression", "hand"]; each component must be realised by its own visible event.
 - Rig data (library manifest, not the plan): pose limbs.<arm>.upper / reach / hand_scale (0.2-2.0) for foreshortened
   limbs; hand glyph elements with id "over" are drawn in front of the prop that hand holds.
+
+## Contract 3.6 additions (0.6.0; optional, backwards compatible)
+
+Nothing here changes a plan that does not use it: without an `animation` block (and no project `director.animation`) the
+resolved plan has no `animation` key and every frame state / frame hash is the 3.5 one (tested).
+```
+"animation"?: { "exposure"?: {"body"?, "face"?, "camera"?: 1-24},      # frames per drawing (on ones / twos / ...)
+                "cut_policy"?: "continue" | "snap",                       # default continue
+                "key_swaps"?: "blend_half" | "at_key",                    # default blend_half
+                "channel_order"?: "list" | "start",                       # default list
+                "secondary"?: bool },                                     # default false
+"blocks": [ { "actors": [ { ..., "head_view"?: <view>, "secondary"?: false } ],
+              "shots":  [ { ..., "exposure"?: {...},                        # per-shot override of animation.exposure
+                            "events": [ { ..., "channel": ...|view|hold,
+                                          "keys"?: [KEY], "end"?: "rest"|"hold",            # clip
+                                          "curve"?: EASE, "persist"?: bool } ] } ] } ]      # camera_zoom
+KEY = { "pose", "frames"?: 4, "kind"?: key|start|anticipation|breakdown|switch|impact|recovery|hold|end|smear,
+        "tween"?: 0..frames, "ease"?: linear|overshoot|ease_in|ease_out|ease_in_out, "via"?: [dx, dy],
+        "moving_hold"?: { "torso"?, "head"?, "root"?: [dx, dy] } }
+```
+- **Time base.** One 48 kHz sample clock stays the master. `format.animation_fps` may be 24 (2000 samples per frame) as well as
+  12 (legacy, delivered 12→24). Speech, captions, word anchors and total duration are in samples and do not change with the
+  frame rate; only the number of frames does.
+- **Exposure.** A channel group shot on n's shows, on every frame of a cell, the state of the cell's first frame. Groups: `body`
+  (pose / clip / hands / body motion / walk / held props, which follow their hand), `face` (viseme, eyes, blink), `camera`
+  (zoom). Cells restart at every camera set-up (shot start and each cut), so no cell spans a cut. Lip-sync stays on ones unless
+  `face` is set. Held frames give identical SVG, i.e. the same frame cache key.
+- **Channel `hold`** (value `body|face|camera|all`, `target` actor or none): for exactly the event window the group shows its
+  state at the event start (e.g. a 10-frame hold = `duration_frames: 10`).
+- **Keys.** Clip keys (rig `clips` or `keys` on the plan event) are played in order for `frames` each. A key's `tween` is its
+  transition length into that pose (`0` = an exact drawing change on the key's first frame, never a half-weight swap), `ease` its
+  timing curve. `via` bends the root path into a quadratic arc (space) independently of the ease (time). `moving_hold` drifts the
+  pose to the authored offset over the rest of the key (ease in-out). `end: hold` keeps the last key (with its drift) after the
+  clip until the next pose / clip event; default `rest` blends back (legacy). Invalid keys: `CLIP_KEYS`.
+- **key_swaps `at_key`:** hands, part variants and front order switch on the first frame of a transition.
+- **cut_policy `snap`:** a pose / clip transition still running at a cut completes on the cut frame; a `camera_zoom` belongs to
+  its set-up and ends at a cut unless `persist: true` (then it keeps its target value). `continue` keeps continuity of action
+  across cuts (legacy). `curve` picks the zoom curve over `ease_frames` (legacy: smoothstep of linear).
+- **channel_order `start`:** overlapping events of one channel and target resolve by latest start instead of last listed.
+  With the default `list`, validation warns when a line-start, open-ended event is listed after a word-anchored one of the same
+  channel and target (it hides the later one for the whole overlap: Benchmark F F02.a6).
+- **Views.** `actors[].head_view` and channel `view` (`<view>` = head and body, `head:<view>`, `body:<view>`) let head and body
+  turn separately (e.g. the head leads by two frames). The rig must list the combination in `view_combinations
+  {body_view: [head_views]}`; otherwise `VIEW_COMBINATION`, a missing view `MISSING_VIEW`, both at plan time. The head part
+  of the head view's base drawing is placed at the body view's neck (`skeleton.necks {view: [x, y]}`, default `skeleton.neck`);
+  eyes, mouth and head attachments come from the head view. Drawings are swapped, not turned in 3D.
+- **Rig 2.0 joints (library manifest).** `skeleton.joints {name: {part, parent: root|upper|head|<hand id>|<joint>,
+  pivot: [x, y] | {view: [x, y]}, secondary?}}`; pose `joints {name: degrees | {rot, sx, sy, dx, dy}}` (lerped per channel)
+  and `head_scale [sx, sy]` (0.5-1.6, about the neck). A part nested in an already transformed part gets only its relative
+  matrix. Validation: unknown parent, cycle, missing part in a view that has a pivot. Rigs without `joints` are unchanged.
+- **Secondary pass.** With `animation.secondary` a joint's `secondary {driver: torso|head|root_x|root_y, gain, delay (frames),
+  decay (frames), max_deg}` rotates against the delayed, decaying velocity of its driver and settles to rest when the driver
+  stops. The primary pass is unchanged (tested equal with and without), history never crosses a set-up start, hands cannot be
+  secondary joints. `actors[].secondary: false` turns it off per actor.
+
+## Contract 3.7 additions (0.7.0; optional, backwards compatible)
+
+- **Grips (library manifest):** `props.<id>.views.<view>.grips {name: {at: [x, y] (prop art px), type?, hand_shapes?: [..],
+  sides?: [left_hand|right_hand|...], rot_range?: [min, max] (deg), over?}}`. `hold:<actor>:<anchor>:<grip>` and
+  `blocks[].props[].held_by.grip` put that point on the anchor (unknown grip: `PROP_GRIP` at plan time). Without a grip name
+  the layout grip / prop pivot is used (legacy).
+- **Channel `contact`:** value `<anchor>@<target>`, anchor = a landmark of the event's actor (hand id, rig anchor, `hip`,
+  `neck`, `ground`, `joint:<name>`, walk-cycle foot), target = `prop:<id>` (its grip point), `bg:<point>` (library
+  `backgrounds.<id>.contacts.<view>.<point>` in world px, resolved at plan time), `ground` (the actor's ground line) or
+  `<actor id>:<landmark>`; `tolerance_px` (world px, default 12), `kind` (grab|carry|place|release|tap|scroll|table|hip|seat|
+  foot|touch). The engine does not move limbs to reach a contact (no solver); animqa measures the declared phase per frame
+  (pass / fail / partial / not_evaluated).
+- **Walk (rig data):** `cycles.walk {part, variants, phase_frames (default 3), travel: stepped, stride_px, feet {variant:
+  {foot: [x, y]}}, plant {variant: foot}}`. `stepped` advances one stride per drawing phase, the arrival is the last walking
+  frame (no extra step); legacy continuous travel stays the default.
+- **frame_meta 1.1** (`review/frame_meta.json`, QA artifact): `coordinates` (the spec), `landmarks` (world px: hands
+  `[x, y, rot]`, rig anchors, hip, neck, ground, `joint:<n>`, walk feet, `prop:<id>` grip points), `landmarks_screen` (through
+  the frame camera incl. tilt / warp, output px), `prop_states`, `props` (screen boxes), `hand_shapes`, `planted`. Landmarks
+  come from the pose matrices of the render's own compose (no second compose).
+- **animqa (0.7):** `--shot`, `--frames a:b`, `--event <shot>#<i>` select frames; set-ups (shot start, cuts) are never mixed.
+  Outputs: 3-frame onions + diffs (missing files listed), `--flip` PNG sequence + loop GIF per set-up (no loop when a frame is
+  missing), `--register <landmark> [--register2 <landmark>]` off-peg overlays after registration, segmented spacing (holds,
+  camera-only moves), grips, contacts, foot slide, prop over face, laterality (rig `construction.sides {landmark: left|right}`,
+  front/back views only), `--sbs <run>` side-by-side sheets paired by word-anchored time (unequal lengths documented, never
+  stretched). Every check reports its basis; missing data is `not_evaluated`, partial checks are never aggregated to pass.
+
+## 0.8.0 additions (library / project data and CLI; the plan contract stays 3.7)
+
+- **Typed raster assets (library manifest):** a prop view `{"raster": "<file>.png" | ["<f1>.png", ...], "anchor": [x, y],
+  "exposure"?: 1-24, "loop"?: true, "frame_grips"?: [{grip: [x, y]}, ...], "grips"?: {...}, "source"?: {...}}` or a background
+  layer given as a `.png` path / `{"raster": ...}`. Only PNG, inside the library root (symlinks resolved), at most 8192 px a side
+  and 64 MB, sequences of equal size; props and foreground layers must be straight-alpha RGBA, a background `back` layer may be
+  opaque. The index stores every frame hash (re-verified at use); the engine embeds the image as a data URI in its own
+  `<image>` (frame key covers the pixels). Authored SVG files still may not contain `<image>`.
+- **render3d (project):** `"render3d": {"command": [argv...], "version": "<pinned>", "timeout_s": 300, "env": {allowlisted}}`.
+  Job `storypipe.render3d.job/1.0` = hashed local GLB (binary glTF 2, embedded buffers / images only), normalisation
+  (metres, +Y up, +Z front, one uniform size; `axis_scale` other than uniform only with `nonuniform_approval {by, reason}`),
+  camera (orthographic | perspective, explicit), size, frames (yaw / pitch, optional screen UI PNG), contacts in bbox space.
+  The renderer writes `output.json` (`storypipe.render3d.output/1.0`: job hash, renderer name / version, frames with
+  projected `pivot` and contact points `[x, y, visible]`); the engine validates hashes, sizes, RGBA and points, then
+  `render3d.import_layer` turns it into a raster prop spec (anchor = projected pivot, grips = projected points, `source` =
+  job / renderer). A sequence whose projected pivot moves is refused (needs one calibrated camera). Errors:
+  `RENDER3D_NOT_CONFIGURED | RENDER3D_FAILED | RENDER3D_TIMEOUT | RENDER3D_NO_OUTPUT | RENDER3D_OUTPUT | GLB_INVALID |
+  GLB_EXTERNAL_URI | GLB_NONUNIFORM_SCALE`. SVG-only projects never load this path.
+- **Caches:** the visibility counterfactual is cached under `cache/qa/visibility` keyed by the composed SVG hashes of every
+  sample frame (actual + counterfactual), the method version, thresholds and the CairoSVG version; entries are written
+  atomically and a corrupt entry is recomputed (`QA_CACHE_CORRUPT`). A frame PNG is reused only when complete (PNG signature +
+  IEND). A forced re-render that yields different bytes for the same key keeps the cached reference and parks the new bytes in
+  `cache/frames_diverged/` (reported).
+- **Review profiles:** `produce --draft` (Production `review_profile="draft"`) skips the visibility counterfactual and
+  Whisper; those checks and a `review_profile` check are `not_evaluated`, so a draft is never a final candidate.
 
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,

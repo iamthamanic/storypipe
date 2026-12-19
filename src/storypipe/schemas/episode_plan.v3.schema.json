@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0-3.5 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.7 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -199,6 +199,21 @@
         "outfit": {
          "type": "string",
          "description": "(3.3) outfit of the base rig for this block (overrides cast.outfit)"
+        },
+        "head_view": {
+         "enum": [
+          "front",
+          "three_quarter_left",
+          "three_quarter_right",
+          "profile_left",
+          "profile_right",
+          "back"
+         ],
+         "description": "(3.6) head drawn from another view of the same rig (rig view_combinations)"
+        },
+        "secondary": {
+         "type": "boolean",
+         "description": "(3.6) false: no secondary pass for this actor"
         }
        }
       }
@@ -237,6 +252,10 @@
           "anchor": {
            "type": "string",
            "default": "right_hand"
+          },
+          "grip": {
+           "type": "string",
+           "description": "(3.7) named grip point of the prop view (library grips)"
           }
          },
          "additionalProperties": false,
@@ -458,9 +477,10 @@
              },
              "offset_frames": {
               "type": "integer",
-              "minimum": -48,
-              "maximum": 48,
-              "default": 0
+              "minimum": -240,
+              "maximum": 240,
+              "default": 0,
+              "description": "offset in animation frames from the resolved edge (supports 24fps timelines; was ±48 at 12fps)"
              }
             }
            },
@@ -495,9 +515,10 @@
              },
              "offset_frames": {
               "type": "integer",
-              "minimum": -48,
-              "maximum": 48,
-              "default": 0
+              "minimum": -240,
+              "maximum": 240,
+              "default": 0,
+              "description": "offset in animation frames from the resolved edge (supports 24fps timelines; was ±48 at 12fps)"
              }
             }
            },
@@ -510,14 +531,17 @@
              "body",
              "camera_zoom",
              "clip",
+             "contact",
              "cut_to_black",
              "effect",
              "expression",
              "hand",
+             "hold",
              "look",
              "pose",
              "prop",
-             "sfx"
+             "sfx",
+             "view"
             ]
            },
            "target": {
@@ -529,7 +553,7 @@
              "string",
              "number"
             ],
-            "description": "expression id | effect id | zoom factor | pose name | body motion | hand 'left|right|both:<shape>'"
+            "description": "expression id | effect id | zoom factor | pose name | body motion | hand 'left|right|both:<shape>' | (3.6) view '<view>|head:<view>|body:<view>' | hold 'body|face|camera|all' | (3.7) contact '<anchor>@prop:<id>|bg:<point>|ground|<actor>:<landmark>' | prop hold:<actor>:<anchor>[:<grip>]"
            },
            "intensity": {
             "type": "number",
@@ -545,6 +569,143 @@
             "type": "integer",
             "minimum": 0,
             "description": "(3.3) camera_zoom: ease from the previous zoom over n frames (default 0 = cut)"
+           },
+           "keys": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+             "type": "object",
+             "additionalProperties": false,
+             "required": [
+              "pose"
+             ],
+             "properties": {
+              "pose": {
+               "type": "string"
+              },
+              "frames": {
+               "type": "integer",
+               "minimum": 1
+              },
+              "kind": {
+               "enum": [
+                "key",
+                "start",
+                "anticipation",
+                "breakdown",
+                "switch",
+                "impact",
+                "recovery",
+                "hold",
+                "end",
+                "smear"
+               ]
+              },
+              "tween": {
+               "type": "integer",
+               "minimum": 0,
+               "description": "frames of transition into this key (0 = exact drawing change on its first frame)"
+              },
+              "ease": {
+               "enum": [
+                "linear",
+                "overshoot",
+                "ease_in",
+                "ease_out",
+                "ease_in_out"
+               ]
+              },
+              "via": {
+               "type": "array",
+               "items": {
+                "type": "number"
+               },
+               "minItems": 2,
+               "maxItems": 2,
+               "description": "root path control offset (arc) in rig px"
+              },
+              "moving_hold": {
+               "type": "object",
+               "additionalProperties": false,
+               "properties": {
+                "torso": {
+                 "type": "number"
+                },
+                "head": {
+                 "type": "number"
+                },
+                "root": {
+                 "type": "array",
+                 "items": {
+                  "type": "number"
+                 },
+                 "minItems": 2,
+                 "maxItems": 2
+                }
+               }
+              }
+             }
+            },
+            "description": "(3.6) clip: key poses for this event (overrides the rig clip keys)"
+           },
+           "end": {
+            "enum": [
+             "rest",
+             "hold"
+            ],
+            "description": "(3.6) clip: after the last key blend back to rest (default) or hold it"
+           },
+           "persist": {
+            "type": "boolean",
+            "description": "(3.6) camera_zoom: keep the zoom after the event / across a cut (cut_policy snap)"
+           },
+           "curve": {
+            "enum": [
+             "linear",
+             "overshoot",
+             "ease_in",
+             "ease_out",
+             "ease_in_out"
+            ],
+            "description": "(3.6) camera_zoom curve over ease_frames"
+           },
+           "tolerance_px": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 400,
+            "description": "(3.7) contact: allowed distance in world px (default 12)"
+           },
+           "kind": {
+            "enum": [
+             "grab",
+             "carry",
+             "place",
+             "release",
+             "tap",
+             "scroll",
+             "table",
+             "hip",
+             "seat",
+             "foot",
+             "touch"
+            ],
+            "description": "(3.7) contact kind (reporting)"
+           },
+           "contact_role": {
+            "enum": [
+             "diagnostic",
+             "constraint"
+            ],
+            "description": "(3.7) diagnostic = report-only contact check; constraint = motion lock target. Absent defaults to constraint for grab/carry/place/release and diagnostic for seat/foot/touch/table/hip."
+           },
+           "seat_local": {
+            "type": "array",
+            "items": {
+             "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "(3.7) seat contact point in prop-local coordinates; transformed to world via the prop's current transform"
            }
           }
          }
@@ -593,9 +754,10 @@
              },
              "offset_frames": {
               "type": "integer",
-              "minimum": -48,
-              "maximum": 48,
-              "default": 0
+              "minimum": -240,
+              "maximum": 240,
+              "default": 0,
+              "description": "offset in animation frames from the resolved edge (supports 24fps timelines; was ±48 at 12fps)"
              }
             }
            },
@@ -619,6 +781,28 @@
           "type": "string"
          },
          "description": "(3.3) per-shot outfit override {role: outfit}"
+        },
+        "exposure": {
+         "type": "object",
+         "additionalProperties": false,
+         "description": "frames per drawing per channel group (1 = on ones, 2 = on twos); cells restart at every camera set-up",
+         "properties": {
+          "body": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 24
+          },
+          "face": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 24
+          },
+          "camera": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 24
+          }
+         }
         }
        }
       }
@@ -872,6 +1056,60 @@
      "note": {
       "type": "string"
      }
+    }
+   }
+  },
+  "animation": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "(3.6) animation control; absent = legacy behaviour. Project director.animation gives defaults.",
+   "properties": {
+    "exposure": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "frames per drawing per channel group (1 = on ones, 2 = on twos); cells restart at every camera set-up",
+     "properties": {
+      "body": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 24
+      },
+      "face": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 24
+      },
+      "camera": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 24
+      }
+     }
+    },
+    "cut_policy": {
+     "enum": [
+      "continue",
+      "snap"
+     ],
+     "description": "snap: pose transitions complete at a cut and camera_zoom ends at a cut unless persist"
+    },
+    "key_swaps": {
+     "enum": [
+      "blend_half",
+      "at_key"
+     ],
+     "description": "at_key: hands/parts/front order change on the first frame of a transition, never at half weight"
+    },
+    "channel_order": {
+     "enum": [
+      "list",
+      "start"
+     ],
+     "description": "overlapping events of one channel: last listed wins (list) or latest start wins (start)"
+    },
+    "secondary": {
+     "type": "boolean",
+     "description": "run the secondary (follow-through) pass for rig joints with a secondary spec"
     }
    }
   }

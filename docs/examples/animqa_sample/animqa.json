@@ -1,0 +1,215 @@
+{
+  "contact": {
+    "items": [],
+    "reason": "no contact phases / anchor coordinates supplied",
+    "schema_version": "1.0",
+    "status": "not_evaluated"
+  },
+  "disclaimer": "Findings are review evidence only. No automatic artistic pass/fail approval.",
+  "engine_note": "backend-independent diagnostics; SVG and future OTZ/raster feeds share this contract",
+  "frames": {
+    "animation_fps": 12.0,
+    "delivery_fps": 24.0,
+    "frames": [
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 0,
+        "shot_id": "S1",
+        "timecode_s": 0.0
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 1,
+        "shot_id": "S1",
+        "timecode_s": 0.0833
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 2,
+        "shot_id": "S1",
+        "timecode_s": 0.1667
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 3,
+        "shot_id": "S1",
+        "timecode_s": 0.25
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 4,
+        "shot_id": "S1",
+        "timecode_s": 0.3333
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 5,
+        "shot_id": "S1",
+        "timecode_s": 0.4167
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 6,
+        "shot_id": "S1",
+        "timecode_s": 0.5
+      },
+      {
+        "black": false,
+        "cut_index": null,
+        "frame": 7,
+        "shot_id": "S1",
+        "timecode_s": 0.5833
+      }
+    ],
+    "identical_frame_groups": [],
+    "key_frames": [
+      {
+        "frame": 0,
+        "role": "first",
+        "shot_id": "S1"
+      },
+      {
+        "frame": 3,
+        "role": "mid",
+        "shot_id": "S1"
+      },
+      {
+        "frame": 7,
+        "role": "last",
+        "shot_id": "S1"
+      }
+    ],
+    "schema_version": "1.0",
+    "shot_cut_boundaries": [
+      {
+        "end_frame": 8,
+        "shot_id": "S1",
+        "start_frame": 0
+      }
+    ],
+    "total_frames": 8
+  },
+  "motion": {
+    "jumps": [],
+    "paths": [],
+    "reason": "no landmark / anchor positions provided (do not invent joint positions)",
+    "schema_version": "1.0",
+    "spacing": [],
+    "status": "not_evaluated"
+  },
+  "onion": {
+    "landmarks": "not_evaluated — supply anchor/landmark JSON per frame for alignment",
+    "pairs": [
+      {
+        "curr": 1,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 0,
+        "shot_id": "S1"
+      },
+      {
+        "curr": 2,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 1,
+        "shot_id": "S1"
+      },
+      {
+        "curr": 3,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 2,
+        "shot_id": "S1"
+      },
+      {
+        "curr": 4,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 3,
+        "shot_id": "S1"
+      },
+      {
+        "curr": 5,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 4,
+        "shot_id": "S1"
+      },
+      {
+        "curr": 6,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 5,
+        "shot_id": "S1"
+      },
+      {
+        "curr": 7,
+        "note": "overlay prev under curr; compare silhouette — intentional motion vs off-peg drift",
+        "prev": 6,
+        "shot_id": "S1"
+      }
+    ],
+    "schema_version": "1.0",
+    "window": 1
+  },
+  "run": "/Users/halteverbotsocialmacpro/Desktop/arsvivai/2-DEV-PROJEKTE/storypipe-aqf/docs/examples/_sample_run",
+  "schema_version": "1.0",
+  "staging": {
+    "crops": [],
+    "geometric": [
+      {
+        "frames": [],
+        "id": "captions_inside_caption_box",
+        "status": "pass"
+      },
+      {
+        "frames": [],
+        "id": "captions_not_over_faces",
+        "method": "caption bbox vs head boxes from rig metadata",
+        "status": "pass"
+      },
+      {
+        "frames": [],
+        "id": "focus_heads_fully_in_frame",
+        "status": "pass"
+      },
+      {
+        "id": "bodies_inside_frame",
+        "items": [],
+        "method": "body box (rig body_box) >= 90% inside frame in world/group shots",
+        "status": "pass"
+      },
+      {
+        "id": "actors_not_overlapping",
+        "items": [],
+        "method": "body boxes overlap <= 35% of the narrower body",
+        "status": "pass"
+      },
+      {
+        "id": "captions_readable_backdrop",
+        "items": [],
+        "method": "edge density in the chosen caption box; plate applied above threshold",
+        "status": "pass"
+      },
+      {
+        "chunks": [],
+        "id": "captions_only_while_spoken",
+        "status": "pass"
+      },
+      {
+        "id": "caption_chunk_sizes",
+        "single_word_chunks": [],
+        "sizes": [],
+        "status": "pass"
+      },
+      {
+        "black_frames": 0,
+        "id": "outro_cut_to_black",
+        "status": "warn"
+      }
+    ],
+    "note": "intentional close-ups may crop; engine does not auto-approve staging",
+    "schema_version": "1.0"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "storypipe.hand_integration.gate_result/1.0",
+  "gate": "g06",
+  "status": "WAITING_HUMAN",
+  "exit_code": 2,
+  "reasons": [
+    "Sight review of the twelve G06 criteria is still open. This record is not a visual pass and not Ben's approval.",
+    "The review package is the G05 inventory built for this engine commit. Do not use an older zip name as the pin.",
+    "Freeze EXIT 0 on b103bf4d2e8045689fb33773af920105114b0f71: diameter 50.08 mm, bottle body 1.93 D, wrist-to-tip 1.793 D. G07 stays locked."
+  ],
+  "evidence": {
+    "state_md": ".qa/evidence/g06/STATE.md",
+    "freeze_commit": "b103bf4d2e8045689fb33773af920105114b0f71",
+    "sight_review": "open"
+  }
+}

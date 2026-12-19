@@ -1,0 +1,39 @@
+{
+  "gate": "g02",
+  "status": "PASS",
+  "reasons": [
+    "grip-first L/R full-hand contact & <=2mm penetration PASS; bottle/reagent pose reuse verified; 15mm offset fails"
+  ],
+  "evidence": {
+    "bundle_dir": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work",
+    "right_ok": true,
+    "left_ok": true,
+    "neg_ok": false,
+    "right_max_pen_mm": 0.49,
+    "left_max_pen_mm": 0.443,
+    "right_diameter_mm": 47.43,
+    "left_diameter_mm": 48.8,
+    "prop_diameter_mm": 49.1,
+    "right_fingers": [
+      "thumb-phalanx-distal",
+      "index-finger-phalanx-distal",
+      "middle-finger-phalanx-distal",
+      "ring-finger-phalanx-distal",
+      "pinky-finger-phalanx-distal"
+    ],
+    "left_fingers": [
+      "thumb-phalanx-distal",
+      "index-finger-phalanx-distal",
+      "middle-finger-phalanx-distal",
+      "ring-finger-phalanx-distal",
+      "pinky-finger-phalanx-distal"
+    ],
+    "paths": {
+      "right": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02/contact_gripfirst_right.json",
+      "left": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02/contact_gripfirst_left.json",
+      "neg": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02/contact_gripfirst_right_offset15mm.json"
+    }
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0"
+}

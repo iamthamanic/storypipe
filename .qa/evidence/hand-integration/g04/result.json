@@ -1,0 +1,16 @@
+{
+  "gate": "g04",
+  "status": "PASS",
+  "reasons": [
+    "grip-first approach moves; place rigid; lift>=10mm; 0-slip hold"
+  ],
+  "evidence": {
+    "bundle_dir": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work",
+    "approach_frames": 7,
+    "place_frames": 6,
+    "lift_delta_m": 0.05463772810711587,
+    "max_slip_mm": 0.0
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0"
+}

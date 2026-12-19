@@ -1,0 +1,41 @@
+{
+  "gate": "g00",
+  "status": "PASS",
+  "reasons": [
+    "asset pins verified",
+    "RED archive written (baseline_red_live.json)",
+    "pose_position_defect=False",
+    "prop_mesh_defect=False",
+    "WARNING: working HEAD 69a412e842b7 != frozen baseline 1c27e7580811 (expected after fixes; G00 pin still verified against files)"
+  ],
+  "evidence": {
+    "git_head": "69a412e842b7bbd7a3c578b9cd2d0f6d3f4c285f",
+    "baseline_sha": "1c27e7580811ce9a508e3720add2e3cce19ec5f6",
+    "phr03": {
+      "ok": true,
+      "errors": []
+    },
+    "red_pose_position": {
+      "side": "right",
+      "source_bones_with_position": 14,
+      "blended_bones": 14,
+      "missing_position_count": 0,
+      "missing_position_bones": [],
+      "samples": [],
+      "defect": false
+    },
+    "red_prop_mesh": {
+      "glb_height_m": 0.096,
+      "export_prop_height_m": 0.096,
+      "height_delta_m": 0.0,
+      "app_uses_buildBottleFromSpec": true,
+      "app_loads_prop_glb_mesh": true,
+      "allow_parametric": false,
+      "defect": false
+    },
+    "red_archive": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g00/baseline_red_live.json",
+    "pre_fix_archive": ".qa/evidence/hand-integration/g00/baseline_red_pre_fix.json"
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0"
+}
