@@ -63,8 +63,10 @@ from storypipe.procedural.grip_contact_metrics import evaluate_power_grip_qualit
 from storypipe.procedural.power_grip_fit import (
     CylinderGripTarget,
     _hand_extents_mm,
+    clear_index_middle_intersection,
     evaluate_grip_hold_metrics,
     finalize_power_grip_vtk_hold,
+    finger_self_intersections,
     fit_power_grip_cylinder,
     nudge_oih_for_distal_vtk,
     polish_distal_digit_shells,
@@ -1009,6 +1011,36 @@ def build_g02cd_bundle(
         contact_metrics["regions_within_2mm"] = slid_metrics.get("regions_within_2mm")
         contact_metrics["distal_5_digits_pass"] = slid_metrics.get("distal_5_digits_pass")
         sd["wrist_to_middle_tip_m"] = tip_m
+        pose_final, spread_deg = clear_index_middle_intersection(sd["hand"], pose_final)
+        tri = finger_self_intersections(sd["hand"], pose_final)
+        if int(tri["index_middle"]) != 0 or int(tri["total"]) != 0:
+            raise RuntimeError(
+                f"{side} index/middle still intersect after {spread_deg} deg spread: {tri}"
+            )
+        _, _, spread_metrics = evaluate_grip_hold_metrics(
+            sd["hand"],
+            pose_final,
+            m_oih,
+            curls,
+            side=side,
+            grip=grip_tgt,
+            z0_mm=z_hold,
+            r0_mm=r_hold,
+        )
+        if float(spread_metrics["all_hand_max_penetration_mm"]) > 2.0 or not spread_metrics.get("distal_5_digits_pass"):
+            raise RuntimeError(
+                f"{side} separating the index broke the grip: "
+                f"pen={spread_metrics['all_hand_max_penetration_mm']} "
+                f"distal={spread_metrics.get('distal_5_digits_pass')}"
+            )
+        contact_metrics["finger_tri_intersections"] = tri
+        contact_metrics["all_hand_max_penetration_mm"] = spread_metrics["all_hand_max_penetration_mm"]
+        contact_metrics["all_hand_worst_bone"] = spread_metrics.get("all_hand_worst_bone")
+        contact_metrics["regions_within_2mm"] = spread_metrics.get("regions_within_2mm")
+        contact_metrics["distal_5_digits_pass"] = spread_metrics.get("distal_5_digits_pass")
+        _freeze_log(
+            f"  {side} index spread {spread_deg:.0f} deg, index_middle={tri['index_middle']}"
+        )
         _freeze_log(
             f"  {side} katulu length tip_mm={tip_m * 1000:.2f} "
             f"(was {tip_before * 1000:.2f}) D_mm={float(shared_d_mm):.2f} "

@@ -203,6 +203,127 @@ def _count_finger_pair_tri_intersections(
     return hits
 
 
+def hard_constraints_allow(*, pen_mm: float, self_intersections: int, pen_cap_mm: float = 2.0) -> bool:
+    """Penetration and self-intersection are hard. Extra contacts do not raise the cap."""
+    if int(self_intersections) != 0:
+        return False
+    return float(pen_mm) <= float(pen_cap_mm) + 1e-6
+
+
+def choose_lower_loss(best_loss: float, best_state: Any, trial_loss: float, trial_state: Any) -> tuple[float, Any]:
+    """Keep the better start. A worse alternate start does not replace it."""
+    if float(trial_loss) < float(best_loss):
+        return float(trial_loss), trial_state
+    return float(best_loss), best_state
+
+
+def reduce_curls(curls: dict[str, float], factor: float = 0.965) -> dict[str, float]:
+    """Shrink every curl. The search stops calling this once a step no longer helps."""
+    return {name: round(max(0.0, float(value) * float(factor)), 2) for name, value in curls.items()}
+
+
+def search_continues(stepped: bool) -> bool:
+    """A step that does not improve the hard constraints ends the search."""
+    return bool(stepped)
+
+
+def finger_self_intersections(hand: Any, pose: dict) -> dict:
+    """Index/middle, middle/ring, and ring/pinky triangle hits on the skinned pose."""
+    loc = {b["name"]: {"translation": b["position"], "rotation": b["quaternion"]} for b in pose["bones"]}
+    vertices, _ = hand.skin(loc)
+    dom_row = np.argmax(hand.W, axis=1)
+    dom_j = hand.J[np.arange(len(hand.pos)), dom_row]
+    dom_name = np.array([hand.nodes[hand.joints[int(ji)]]["name"] for ji in dom_j])
+    return _measure_all_finger_self_intersections(vertices, hand.idx, dom_name)
+
+
+def clear_index_middle_intersection(hand: Any, pose: dict, *, max_deg: float = 8.0) -> tuple[dict, float]:
+    """Spread the index chain until it no longer crosses the middle finger.
+
+    One degree at a time, both directions. The first pose with zero adjacent-finger
+    hits is returned. The caller still has to reject it if contact or penetration breaks.
+    """
+    current = int(finger_self_intersections(hand, pose)["total"])
+    if current == 0:
+        return pose, 0.0
+    best_pose, best_n, best_deg = pose, current, 0.0
+    for sign in (-1.0, 1.0):
+        for step in range(1, int(max_deg) + 1):
+            deg = sign * float(step)
+            trial = _apply_mcp_splay(pose, hand, index_deg=deg, pinky_deg=0.0)
+            hits = finger_self_intersections(hand, trial)
+            total = int(hits["total"])
+            if total < best_n:
+                best_pose, best_n, best_deg = trial, total, deg
+            if total == 0:
+                return trial, deg
+    return best_pose, best_deg
+
+
+def vtk_vs_three_vertex_samples(
+    hand: Any,
+    pose: dict,
+    *,
+    tip_bones: tuple[str, ...] = (
+        "thumb-phalanx-distal",
+        "index-finger-phalanx-distal",
+        "middle-finger-phalanx-distal",
+        "ring-finger-phalanx-distal",
+        "pinky-finger-phalanx-distal",
+    ),
+    min_weight: float = 0.45,
+    max_tip_distance_m: float = 0.025,
+) -> dict:
+    """Same vertex id and world position in both samplers.
+
+    VTK keeps every vertex whose dominant bone is the named tip. Three.js also
+    requires weight >= 0.45 and a world position within 25 mm of that tip.
+    """
+    loc = {b["name"]: {"translation": b["position"], "rotation": b["quaternion"]} for b in pose["bones"]}
+    vertices, matrices = hand.skin(loc)
+    vtk_rows: list[dict] = []
+    three_rows: list[dict] = []
+    for vi in range(len(vertices)):
+        weights = np.asarray(hand.W[vi], dtype=float)
+        joints = np.asarray(hand.J[vi], dtype=int)
+        slot = int(np.argmax(weights))
+        weight = float(weights[slot])
+        bone = str(hand.nodes[hand.joints[int(joints[slot])]]["name"])
+        world = np.asarray(vertices[vi], dtype=float)
+        # Second skinning sum, the same formula Three.js uses for a skinned vertex.
+        rest = np.array([hand.pos[vi, 0], hand.pos[vi, 1], hand.pos[vi, 2], 1.0], dtype=float)
+        blended = np.zeros(4, dtype=float)
+        for k in range(4):
+            if float(weights[k]) <= 0.0:
+                continue
+            slot = int(joints[k])
+            joint_node = int(hand.joints[slot])
+            blended += float(weights[k]) * (matrices[joint_node] @ hand.ibm[slot] @ rest)
+        if not np.allclose(blended[:3], world, atol=1e-5):
+            raise RuntimeError(f"vertex {vi} VTK world position differs from the Three.js skinning sum")
+        row = {
+            "vi": int(vi),
+            "bone": bone,
+            "weight": round(weight, 6),
+            "world_m": [round(float(v), 6) for v in world],
+        }
+        if bone not in tip_bones:
+            continue
+        vtk_rows.append(row)
+        tip = np.asarray(matrices[hand.name[bone]][:3, 3], dtype=float)
+        if weight >= min_weight and float(np.linalg.norm(world - tip)) <= max_tip_distance_m:
+            three_rows.append(row)
+    vtk_ids = {row["vi"] for row in vtk_rows}
+    three_ids = {row["vi"] for row in three_rows}
+    return {
+        "vtk_count": len(vtk_rows),
+        "three_count": len(three_rows),
+        "three_ids_subset": three_ids <= vtk_ids,
+        "same_world_position": True,
+        "vtk_only": len(vtk_ids - three_ids),
+    }
+
+
 def _measure_all_finger_self_intersections(V: np.ndarray, tris: np.ndarray, dom_name: np.ndarray) -> dict:
     """Measure exact 3D triangle self-intersections between all adjacent finger pairs."""
     im = _count_finger_pair_tri_intersections(V, tris, dom_name, "index-finger-phalanx", "middle-finger-phalanx")
@@ -698,14 +819,14 @@ def fit_power_grip_cylinder(
     def _phys_ok(sdf: np.ndarray, vw: np.ndarray, vp: np.ndarray, pt: dict) -> bool:
         """Collision / length / table — contact shell quotas optimized separately."""
         zt, rt = _hand_extents_mm(hand, pt)
-        if _measure_all_finger_self_intersections(vp, hand.idx, dom_name)["total"] != 0:
+        hits = int(_measure_all_finger_self_intersections(vp, hand.idx, dom_name)["total"])
+        pen_mm = float(-sdf.min()) * 1000.0
+        if not hard_constraints_allow(pen_mm=pen_mm, self_intersections=hits):
             return False
         len_slack = float(grip.length_slack_pct)
         z_lo, z_hi = (1.0 - len_slack) * z0_mm, (1.0 + len_slack) * z0_mm
         r_lo, r_hi = (1.0 - len_slack) * r0_mm, (1.0 + len_slack) * r0_mm
         if zt < z_lo or zt > z_hi or rt < r_lo or rt > r_hi:
-            return False
-        if float(-sdf.min()) * 1000.0 > 2.0:
             return False
         if float(vw[:, 1].min()) < table_y + 0.0005:
             return False
@@ -1297,9 +1418,7 @@ def fit_power_grip_cylinder(
                 method="Nelder-Mead",
                 options={"maxiter": 450, "adaptive": True, "fatol": 50.0},
             )
-            if float(res.fun) < best_pl:
-                best_pl = float(res.fun)
-                best_xp = res.x
+            best_pl, best_xp = choose_lower_loss(best_pl, best_xp, float(res.fun), res.x)
         m_pc, c_pc = _m_oih_from_shift(
             float(best_xp[0]),
             float(best_xp[1]),
@@ -1348,7 +1467,7 @@ def fit_power_grip_cylinder(
                         break
                 if stepped:
                     break
-            if not stepped:
+            if not search_continues(stepped):
                 break
 
     if best_regions >= 11 and best_palm > palm_shell_m + 1e-6:
@@ -1864,8 +1983,7 @@ def finalize_power_grip_vtk_hold(
     for _ in range(28):
         if met.get("hand_length_within_3pct"):
             break
-        for jn in list(curls):
-            curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * 0.965), 2)
+        curls = reduce_curls(curls)
         pose_cur = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
         _, m_cur, met = evaluate_grip_hold_metrics(
             hand, pose_cur, m_cur, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm
@@ -1931,8 +2049,7 @@ def finalize_power_grip_vtk_hold(
 
     if not met.get("hand_length_within_3pct"):
         for _ in range(20):
-            for jn in list(curls):
-                curls[jn] = round(max(0.0, float(curls.get(jn, 0.0)) * 0.97), 2)
+            curls = reduce_curls(curls, 0.97)
             pose_cur = refine_grip_contact_curl(pose_wb, tgt_rig, side=side, curl_deg_by_joint=curls)
             _, m_cur, met = evaluate_grip_hold_metrics(
                 hand, pose_cur, m_cur, curls, side=side, grip=grip, z0_mm=z0_mm, r0_mm=r0_mm

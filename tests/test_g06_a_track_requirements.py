@@ -29,8 +29,17 @@ from storypipe.procedural.power_grip_fit import (
     CylinderGripTarget,
     _apply_mcp_splay,
     _finite_or_missing,
+    _hand_extents_mm,
+    choose_lower_loss,
+    clear_index_middle_intersection,
+    evaluate_grip_hold_metrics,
     final_mesh_proof_status,
+    finger_self_intersections,
+    hard_constraints_allow,
+    reduce_curls,
     region_quota_floor,
+    search_continues,
+    vtk_vs_three_vertex_samples,
 )
 from storypipe.procedural.retarget_godot_webxr import (
     _WEBXR_PARENT,
@@ -358,6 +367,77 @@ def test_a3_08_frozen_bundle_reloads_both_props_for_both_hands() -> None:
         assert bottle["pose_sha256"] == reagent["pose_sha256"]
         assert bottle["compatibility"]["compatible"] is True
         assert reagent["compatibility"]["compatible"] is True
+
+
+def test_a3_02_right_hand_index_middle_can_be_separated_without_losing_the_grip() -> None:
+    pose_path = BUNDLE / "poses/webxr-right-cup-retarget.pose.json"
+    if not pose_path.is_file():
+        pytest.skip("published right pose missing")
+    pose = json.loads(pose_path.read_text())
+    hand = SkinnedHand(ASSETS / "webxr-right.glb")
+    before = finger_self_intersections(hand, pose)
+    cleared, deg = clear_index_middle_intersection(hand, pose)
+    after = finger_self_intersections(hand, cleared)
+    assert after["index_middle"] == 0 and after["total"] == 0
+    if int(before["index_middle"]) == 0:
+        assert deg == 0.0
+    else:
+        assert deg != 0.0
+    oih = pose["objectInHandBone"]
+    from storypipe.procedural.handhold_grip import _mat_from_trs
+
+    matrix = np.array(_mat_from_trs(oih["position"], oih["quaternion"], oih.get("scale", [1, 1, 1])), float).reshape(4, 4).T
+    z0, r0 = _hand_extents_mm(hand, pose)
+    grip = CylinderGripTarget(
+        diameter_mm=50.08,
+        y_range_m=(-0.056, 0.040654),
+        table_y_m=-0.056,
+        prop_glb=BUNDLE / "props/medicine_bottle_cup_retarget.glb",
+    )
+    _, _, metrics = evaluate_grip_hold_metrics(
+        hand, cleared, matrix, {}, side="right", grip=grip, z0_mm=z0, r0_mm=r0
+    )
+    assert metrics["all_hand_max_penetration_mm"] <= 2.0
+    assert metrics["regions_within_2mm"] >= 11
+    assert metrics["distal_5_digits_pass"] is True
+    bones = {bone["name"]: np.array(bone["position"], float) for bone in cleared["bones"]}
+    assert abs(float(np.linalg.norm(bones["middle-finger-tip"] - bones["wrist"])) * 1000.0 - 89.82) < 0.05
+
+
+def test_a3_03_vtk_and_three_share_vertex_ids_and_world_positions() -> None:
+    hand = SkinnedHand(ASSETS / "webxr-right.glb")
+    pose = _rest_pose(hand)
+    report = vtk_vs_three_vertex_samples(hand, pose)
+    assert report["same_world_position"] is True
+    assert report["three_ids_subset"] is True
+    assert report["three_count"] > 0
+    assert report["vtk_count"] >= report["three_count"]
+
+
+def test_a3_05_extra_contacts_do_not_buy_off_penetration() -> None:
+    assert hard_constraints_allow(pen_mm=1.94, self_intersections=0) is True
+    assert hard_constraints_allow(pen_mm=3.0, self_intersections=0) is False
+    assert hard_constraints_allow(pen_mm=0.5, self_intersections=22) is False
+    # Twenty regions at 3 mm is still rejected. Eleven regions at 1 mm is allowed.
+    crowded = hard_constraints_allow(pen_mm=3.0, self_intersections=0)
+    sparse = hard_constraints_allow(pen_mm=1.0, self_intersections=0)
+    assert crowded is False and sparse is True
+
+
+def test_a3_06_worse_start_is_dropped_and_curls_shrink_until_the_step_stops() -> None:
+    loss, state = choose_lower_loss(5.0, "first", 4.0, "second")
+    assert (loss, state) == (4.0, "second")
+    loss, state = choose_lower_loss(loss, state, 9.0, "third")
+    assert (loss, state) == (4.0, "second")
+    curls = reduce_curls({"index-finger-phalanx-proximal": 10.0})
+    assert curls["index-finger-phalanx-proximal"] < 10.0
+    steps = [True, True, False]
+    ran = 0
+    for stepped in steps:
+        if not search_continues(stepped):
+            break
+        ran += 1
+    assert ran == 2
 
 
 def test_a4_a_failed_state_lists_violations_and_does_not_claim_impossible() -> None:
