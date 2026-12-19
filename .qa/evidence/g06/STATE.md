@@ -1,7 +1,7 @@
 # G06 — fix/g06-honest-motion (+ grip-quality merge)
 
 **Branch:** `fix/g06-honest-motion`  
-**Pinned engine:** `29e912adcaf62d0630a5d13ffb5435adb68f5508` (`g05/result.json` + `GROKBOT_REVIEW_29e912ad.zip`; motion `653770d`; MP4 renders @ `331cdb0`)  
+**Pinned engine:** `2fdc4622d161ab5abb7327a2b72c6876d4b5e1b1` (`g05` + `GROKBOT_REVIEW_2fdc4622.zip`; motion `653770d`; MP4 renders @ `331cdb0`)  
 **G02CD freeze:** **EXIT 0** — `KANDIDAT_FREEZE`, Ø **50.08 mm**, R/L **13/15** @ 2 mm  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
 **For human G06 sight review only — NOT Ben-approved; G07 locked; PR #25 paused**
