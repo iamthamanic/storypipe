@@ -537,6 +537,46 @@ def write_pose(path: Path, pose: dict) -> None:
     path.write_text(json.dumps(pose, indent=2) + "\n", encoding="utf-8")
 
 
+def measure_webxr_edges(world_pos: dict[str, np.ndarray]) -> list[dict[str, float | str]]:
+    """Length of each ``_WEBXR_PARENT`` edge at the joint centers. Wrist has no parent, so 24 edges."""
+    rows: list[dict[str, float | str]] = []
+    for name, parent in _WEBXR_PARENT.items():
+        if parent is None:
+            continue
+        length = float(np.linalg.norm(np.asarray(world_pos[name], float) - np.asarray(world_pos[parent], float)))
+        rows.append({"edge": f"{parent}->{name}", "child": name, "parent": parent, "length_m": length})
+    if len(rows) != 24:
+        raise RuntimeError(f"WebXR parent map has {len(rows)} edges, expected 24")
+    return rows
+
+
+def compare_webxr_edges(
+    current: dict[str, np.ndarray],
+    reference: dict[str, np.ndarray],
+) -> list[dict[str, float | str]]:
+    """Ist, reference, absolute and relative change for all 24 anatomical edges."""
+    cur = {row["child"]: float(row["length_m"]) for row in measure_webxr_edges(current)}
+    ref = {row["child"]: float(row["length_m"]) for row in measure_webxr_edges(reference)}
+    out: list[dict[str, float | str]] = []
+    for name, parent in _WEBXR_PARENT.items():
+        if parent is None:
+            continue
+        ist = cur[name]
+        base = ref[name]
+        rel = 0.0 if base == 0.0 else (ist - base) / base
+        out.append(
+            {
+                "edge": f"{parent}->{name}",
+                "child": name,
+                "length_m": ist,
+                "reference_m": base,
+                "abs_delta_m": ist - base,
+                "rel_delta": rel,
+            }
+        )
+    return out
+
+
 _WEBXR_PARENT: dict[str, str | None] = {
     "wrist": None,
     "thumb-metacarpal": "wrist",

@@ -18,6 +18,7 @@ from scipy.optimize import minimize
 from storypipe.procedural.grip_contact_metrics import (
     REGION_BONES_15,
     TARGET_REGIONS_WITHIN_SHELL,
+    distal_shell_pass,
     evaluate_power_grip_quality,
 )
 from storypipe.procedural.retarget_godot_webxr import _mat_to_q, refine_grip_contact_curl
@@ -36,6 +37,20 @@ class CylinderGripTarget:
     max_penetration_m: float = 0.00045
     length_slack_pct: float = 0.03
     prop_glb: Path | None = None
+
+
+def final_mesh_proof_status(grip: CylinderGripTarget) -> str:
+    """Final contact proof needs the real prop mesh and VTK. Otherwise it stays BLOCKED.
+
+    The analytic cylinder may still steer a search. It is not the published proof.
+    """
+    if grip.prop_glb is None or not Path(grip.prop_glb).is_file():
+        return "BLOCKED"
+    from storypipe.procedural.spatial_mesh_qc import vtk_available
+
+    if not vtk_available():
+        return "BLOCKED"
+    return "vtk"
 
 
 def _grip_sdf_fn(grip: CylinderGripTarget) -> Callable[[np.ndarray], np.ndarray]:
@@ -201,13 +216,31 @@ def _measure_all_finger_self_intersections(V: np.ndarray, tris: np.ndarray, dom_
     }
 
 
+def _rotation_of(matrix: np.ndarray) -> np.ndarray:
+    """3x3 rotation from a TRS matrix (column-normalized; scale is not a pose variable)."""
+    rot = np.array(matrix[:3, :3], dtype=float, copy=True)
+    for col in range(3):
+        norm = float(np.linalg.norm(rot[:, col]))
+        if norm > 1e-12:
+            rot[:, col] /= norm
+    return rot
+
+
 def _apply_mcp_splay(pose: dict, hand: Any, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
-    """Rigidly abduct finger chains around phalanx-proximal MCP pivots in wrist plane (zero deformation)."""
+    """Abduct the index and pinky chains around the MCP in their shared parent frame.
+
+    The WebXR file parents every finger joint to the armature, so the joint
+    translations share that frame. The palm normal is measured in the wrist
+    frame. The axis used on those translations is ``R_parent.T @ R_wrist @ n_wrist``.
+    The whole chain rotates about the proximal joint, so anatomical edge lengths
+    stay put and each quaternion stays unit length.
+    """
     from scipy.spatial.transform import Rotation
 
     out = json.loads(json.dumps(pose))
     loc = {b["name"]: {"translation": list(b["position"]), "rotation": list(b["quaternion"])} for b in out["bones"]}
     _, Wm = hand.skin(loc)
+    r_wrist = _rotation_of(Wm[hand.name["wrist"]])
     m_w_inv = np.linalg.inv(Wm[hand.name["wrist"]])
 
     def _wpos(jn: str) -> np.ndarray:
@@ -221,22 +254,69 @@ def _apply_mcp_splay(pose: dict, hand: Any, *, index_deg: float = 0.0, pinky_deg
     palm_n = np.cross(fwd, across)
     palm_n /= np.linalg.norm(palm_n)
 
+    parent_i = hand.par[hand.name["index-finger-phalanx-proximal"]]
+    r_parent = _rotation_of(Wm[parent_i])
+    axis = r_parent.T @ r_wrist @ palm_n
+    axis_norm = float(np.linalg.norm(axis))
+    if axis_norm < 1e-12:
+        return out
+    axis = axis / axis_norm
+
     b_map = {b["name"]: b for b in out["bones"]}
     for finger, deg in (("index", index_deg), ("pinky", pinky_deg)):
         if abs(deg) < 1e-6:
             continue
-        pivot = np.array(b_map[f"{finger}-finger-phalanx-proximal"]["position"], dtype=float)
-        r_delta = Rotation.from_rotvec(palm_n * np.radians(float(deg)))
+        proximal = f"{finger}-finger-phalanx-proximal"
+        if proximal not in b_map:
+            continue
+        pivot = np.array(b_map[proximal]["position"], dtype=float)
+        r_delta = Rotation.from_rotvec(axis * np.radians(float(deg)))
         r_mat = r_delta.as_matrix()
         for seg in ("phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"):
             jn = f"{finger}-finger-{seg}"
             if jn not in b_map:
                 continue
-            p = np.array(b_map[jn]["position"], dtype=float)
-            b_map[jn]["position"] = [round(float(x), 7) for x in (pivot + r_mat @ (p - pivot))]
-            q = Rotation.from_quat(b_map[jn]["quaternion"])
-            b_map[jn]["quaternion"] = [round(float(x), 7) for x in (r_delta * q).as_quat()]
+            point = np.array(b_map[jn]["position"], dtype=float)
+            b_map[jn]["position"] = [round(float(x), 7) for x in (pivot + r_mat @ (point - pivot))]
+            quat = Rotation.from_quat(b_map[jn]["quaternion"])
+            turned = (r_delta * quat).as_quat()
+            turned = turned / np.linalg.norm(turned)
+            b_map[jn]["quaternion"] = [round(float(x), 7) for x in turned]
     return out
+
+
+def region_quota_floor(value: Any) -> int:
+    """None means the field was absent. A measured 0 stays 0."""
+    return 11 if value is None else int(value)
+
+
+def _finite_or_missing(value: Any, missing: float) -> float:
+    """A numeric 0 is a real measurement. None and non-finite values are missing."""
+    if value is None:
+        return missing
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return missing
+    if not np.isfinite(number):
+        return missing
+    return number
+
+
+def palm_samples_outside_gap_mm(signed_m: np.ndarray) -> float | None:
+    """Closest outside palm gap, in mm. All-inside samples are not contact."""
+    if signed_m.size == 0:
+        return None
+    outside = signed_m[signed_m > 1e-6]
+    if outside.size:
+        return round(float(outside.min() * 1000.0), 3)
+    if float(signed_m.min()) >= -1e-4:
+        return 0.0
+    return None
+
+
+# Rigid object search: three translations and two wrist-plane rotations. No scale.
+RIGID_OBJECT_DOF = ("tx", "ty", "tz", "rx", "rz")
 
 
 def fit_power_grip_cylinder(
@@ -340,6 +420,8 @@ def fit_power_grip_cylinder(
 
     # Phase 1: Multi-start 5-DOF rigid OIH alignment (tx, ty, tz, rx, rz)
     def loss(x: np.ndarray) -> float:
+        if len(x) != len(RIGID_OBJECT_DOF):
+            raise ValueError(f"rigid object state is {RIGID_OBJECT_DOF}, not scale")
         tx, ty, tz, rx, rz = [float(v) for v in x]
         if abs(rx) > 0.32 or abs(rz) > 0.32 or max(abs(tx), abs(ty), abs(tz)) > 0.03:
             return 1e9
@@ -1459,7 +1541,11 @@ def fit_power_grip_cylinder(
         "distal_gaps_mm": {
             b.split("-")[0]: round(float(np.abs(s_mm[dom_name == b]).min()), 3) for b in dist_bones
         },
-        "distal_5_digits_pass": bool(thumb_abs_mm <= 2.0 and n_fingers_ok >= 3 and max_all_pen_mm <= 2.0),
+        "distal_5_digits_pass": distal_shell_pass(
+            thumb_abs_mm=thumb_abs_mm,
+            other_fingers_within_2mm=n_fingers_ok,
+            max_pen_mm=max_all_pen_mm,
+        ),
         "all_hand_max_penetration_mm": round(max_all_pen_mm, 3),
         "all_hand_worst_bone": worst_bone,
         "all_hand_pen_over_05mm_count": over_05_count,
@@ -1472,11 +1558,8 @@ def fit_power_grip_cylinder(
         "index_middle_clearance": idx_mid_clearance,
         "finger_tri_intersections": finger_tri,
         "palm_min_signed_mm": round(float(s_mm[palm_mask].min()), 3),
-        "palm_max_outside_gap_mm": round(
-            float(np.min(s_final[palm_mask][s_final[palm_mask] > 0]) * 1000.0)
-            if np.any(s_final[palm_mask] > 0)
-            else 0.0,
-            3,
+        "palm_max_outside_gap_mm": palm_samples_outside_gap_mm(
+            s_final[palm_mask & ~np.isin(dom_name, ["wrist"])]
         ),
         "regions_within_2mm": int(
             sum(
@@ -1565,16 +1648,17 @@ def evaluate_grip_hold_metrics(
             for b in dist_bones
             if np.any(dom_name == b)
         },
-        "distal_5_digits_pass": bool(thumb_abs_mm <= 2.0 and n_fingers_ok >= 3 and max_all_pen_mm <= 2.0),
+        "distal_5_digits_pass": distal_shell_pass(
+            thumb_abs_mm=thumb_abs_mm,
+            other_fingers_within_2mm=n_fingers_ok,
+            max_pen_mm=max_all_pen_mm,
+        ),
         "all_hand_max_penetration_mm": round(max_all_pen_mm, 3),
         "hand_length_delta_pct": len_delta_z_pct,
         "hand_radius_delta_pct": len_delta_r_pct,
         "hand_length_within_3pct": bool(abs(len_delta_z_pct) <= 3.0 and abs(len_delta_r_pct) <= 3.0),
-        "palm_max_outside_gap_mm": round(
-            float(np.min(s_final[palm_mask][s_final[palm_mask] > 0]) * 1000.0)
-            if np.any(s_final[palm_mask] > 0)
-            else 0.0,
-            3,
+        "palm_max_outside_gap_mm": palm_samples_outside_gap_mm(
+            s_final[palm_mask & ~np.isin(dom_name, ["wrist"])]
         ),
         "regions_within_2mm": int(
             sum(
@@ -1698,8 +1782,8 @@ def nudge_oih_for_distal_vtk(
     def _score(m: dict) -> tuple[int, ...]:
         gaps = m.get("distal_gaps_mm") or {}
         gap_sum = sum(float(v) for v in gaps.values())
-        lz = abs(float(m.get("hand_length_delta_pct") or 99.0))
-        rz = abs(float(m.get("hand_radius_delta_pct") or 99.0))
+        lz = abs(_finite_or_missing(m.get("hand_length_delta_pct"), 99.0))
+        rz = abs(_finite_or_missing(m.get("hand_radius_delta_pct"), 99.0))
         return (
             int(bool(m.get("distal_5_digits_pass"))),
             int(bool(m.get("hand_length_within_3pct"))),
@@ -1814,11 +1898,11 @@ def finalize_power_grip_vtk_hold(
             grip=grip,
             z0_mm=z0_mm,
             r0_mm=r0_mm,
-            min_regions=min(11, int(met.get("regions_within_2mm") or 11)),
+            min_regions=min(11, region_quota_floor(met.get("regions_within_2mm"))),
         )
 
     if not met.get("distal_5_digits_pass"):
-        thumb_g = float(met.get("thumb_min_abs_mm") or 99.0)
+        thumb_g = _finite_or_missing(met.get("thumb_min_abs_mm"), 99.0)
         if thumb_g > 2.0:
             for jn in ("thumb-phalanx-distal", "thumb-phalanx-proximal", "thumb-metacarpal"):
                 for extra in (1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0):
@@ -1836,7 +1920,7 @@ def finalize_power_grip_vtk_hold(
                         continue
                     if int(met_t.get("regions_within_2mm", 0)) < TARGET_REGIONS_WITHIN_SHELL:
                         continue
-                    new_thumb = float(met_t.get("thumb_min_abs_mm") or 99.0)
+                    new_thumb = _finite_or_missing(met_t.get("thumb_min_abs_mm"), 99.0)
                     if new_thumb + 1e-6 < thumb_g or met_t.get("distal_5_digits_pass"):
                         curls, met = tc, met_t
                         thumb_g = new_thumb

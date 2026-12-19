@@ -70,14 +70,41 @@ def count_regions_within_shell(
 
 
 def palm_max_outside_gap_mm(metrics: dict[str, Any]) -> float | None:
-    """Largest palm/metacarpal gap to prop shell (positive SDF = outside)."""
+    """Outside palm gap in mm. An all-inside palm is not contact, so the gap stays None."""
     if "palm_max_outside_gap_mm" in metrics:
-        return float(metrics["palm_max_outside_gap_mm"])
+        value = metrics["palm_max_outside_gap_mm"]
+        return None if value is None else float(value)
     signed = metrics.get("palm_min_signed_mm")
     if signed is None:
         return None
-    # Legacy metric: palm_min_signed_mm is min signed SDF on palm verts (outside → positive).
+    # A negative minimum means every sample is inside the prop. That is not a palm rest.
+    if float(signed) < -1e-4:
+        return None
     return max(0.0, float(signed))
+
+
+FINAL_METRIC_FIELDS = (
+    "all_hand_worst_bone",
+    "all_hand_pen_over_05mm_count",
+    "hand_length_uncurled_mm",
+    "hand_length_grip_mm",
+    "index_middle_clearance",
+    "finger_tri_intersections",
+    "palm_min_signed_mm",
+)
+
+
+def missing_final_metric_fields(metrics: dict[str, Any]) -> list[str]:
+    """Fields the final evaluator must write. A search dict may omit them."""
+    return [name for name in FINAL_METRIC_FIELDS if name not in metrics]
+
+
+def distal_shell_pass(*, thumb_abs_mm: float, other_fingers_within_2mm: int, max_pen_mm: float) -> bool:
+    """VTK distal rule: thumb plus at least three other distal bones, penetration <= 2 mm.
+
+    The name distal_5_digits_pass does not mean five contacts. Two other fingers fail.
+    """
+    return bool(thumb_abs_mm <= 2.0 and other_fingers_within_2mm >= 3 and max_pen_mm <= 2.0)
 
 
 def evaluate_power_grip_quality(
