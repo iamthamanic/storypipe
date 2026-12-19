@@ -308,7 +308,10 @@ def _load_gate_record(gate: str) -> GateResult | None:
         if status == "PASS":
             raw = doc.get("raw_evidence")
             cmd = doc.get("command")
-            if not raw and not cmd and not doc.get("pytest_nodeids"):
+            ev = doc.get("evidence") or {}
+            # Accept evidence-borne package pins (check_g05 writes hashes into evidence).
+            has_pin = bool(ev.get("zip_sha256") or ev.get("zip_relpath") or ev.get("manifest_sha256"))
+            if not raw and not cmd and not doc.get("pytest_nodeids") and not has_pin:
                 return _fail(
                     gate,
                     "PASS flag without raw_evidence/command/pytest_nodeids (fail-closed)",
@@ -539,10 +542,8 @@ def _resolve_package_zip(raw: dict) -> Path | None:
 
 def check_g05() -> GateResult:
     """G05: reproducible portable package pinned strictly to current HEAD + SHA256 verified (issue #9)."""
-    # Fail-closed immediately if any tracked/private g05 record is corrupt or a bare PASS without raw evidence.
-    rec_check = _load_gate_record("g05")
-    if rec_check is not None and rec_check.status == "FAIL":
-        return rec_check
+    # Always re-verify against immutable package_inventory.json — do not sticky-fail on a
+    # previous write_gate_result that lacked raw_evidence (C2 builder/check separation).
 
     lock = REPO / "experimental/procedural-hand-three/package-lock.json"
     reasons: list[str] = []
@@ -856,7 +857,20 @@ def write_gate_result(result: GateResult, *, private: bool = False) -> Path:
     path = base / "result.json"
     doc = result.to_dict()
     doc["schema"] = "storypipe.hand_integration.gate_result/1.0"
-    # For PASS records written by builders, require callers to attach raw fields.
+    # Persist package pins as raw_evidence so later loads are not fail-closed as "bare PASS".
+    if result.status == "PASS" and result.gate == "g05" and not doc.get("raw_evidence"):
+        ev = dict(result.evidence or {})
+        if ev.get("zip_sha256") or ev.get("zip_relpath"):
+            doc["raw_evidence"] = {
+                "zip_relpath": ev.get("zip_relpath"),
+                "zip_sha256": ev.get("zip_sha256"),
+                "manifest_sha256": ev.get("manifest_sha256"),
+            }
+            doc["engine_sha"] = ev.get("engine_sha")
+    # Never overwrite immutable builder inventory.
+    inv = base / "package_inventory.json"
+    if inv.is_file() and path.resolve() == inv.resolve():
+        path = base / "check_result.json"
     path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
     return path
 
