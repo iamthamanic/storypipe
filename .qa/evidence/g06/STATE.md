@@ -1,31 +1,15 @@
-# G06 — fix/g06-honest-motion (+ grip-quality merge)
+# G06 — fix/g06-honest-motion
 
 **Branch:** `fix/g06-honest-motion`  
-**Pinned engine:** `64e6ecfde1d77af482e56142bd4536406b8d3ad6` (`g05` + `GROKBOT_REVIEW_64e6ecfd.zip`; motion `653770d`; MP4 renders @ `331cdb0`)  
-**G02CD freeze:** **EXIT 0** — `KANDIDAT_FREEZE`, Ø **50.08 mm**, R/L **13/15** @ 2 mm  
 **Draft PR #24:** https://github.com/iamthamanic/storypipe/pull/24  
-**For human G06 sight review only — NOT Ben-approved; G07 locked; PR #25 paused**
+**Sight review is open.** This note is not a visual pass and not Ben's approval. G07 stays locked. PR #25 stays paused.
 
-## Gates @ `64e6ecf`
+The review package pin is the G05 inventory built for the engine commit that contains this file. Older zip names in earlier notes are not the current pin.
+
+**Freeze:** EXIT 0 on `b103bf4d2e8045689fb33773af920105114b0f71`. `KANDIDAT_FREEZE`, diameter 50.08 mm, bottle body 1.93 diameters, wrist-to-middle-tip 1.793 diameters.
 
 | Gate | Status |
 |------|--------|
-| G00–G04 | **PASS** (`hand-gates --private`) |
-| G05 | **PASS** |
-| `hand-gates --mode ready` (no `--allow-dirty`) | **PASS** (technical G00–G05) |
-| G06 human | **OPEN** |
+| G00–G05 | Technical checks. The ready aggregate is the current record. |
+| G06 | **WAITING_HUMAN** |
 | G07 | **LOCKED** |
-
-## Nine MP4s (`~/storypipe-private/.../grokbot_review_stage/`)
-
-`g04_right_{front,q34,side}_48f.mp4`, `g04_left_{front,q34,side}_48f.mp4`, `ten_stage_perspective.mp4`, `ten_stage_ortho.mp4`, `behind_body_occlusion.mp4`
-
-## ZIPs
-
-| | Path |
-|---|------|
-| GrokBot (private) | `~/storypipe-private/evidence-hand-integration/GROKBOT_REVIEW_64e6ecfd.zip` |
-| GrokBot (Downloads) | `~/Downloads/storypipe/GROKBOT_REVIEW_64e6ecfd.zip` |
-| ChatGPT slim | `~/Downloads/storypipe/CHATGPT_REVIEW_64e6ecf/` |
-
-ZIP sha256: `dd3c293d41de22a0f9028c0d644591c8361de2d6cc4a7ca05f6ba01b35470bdf`
