@@ -20,6 +20,8 @@ REPO = Path(__file__).resolve().parents[3]
 BASELINE_PATH = REPO / ".qa/acceptance/hand-integration-baseline.json"
 EVIDENCE_ROOT = REPO / ".qa/evidence/hand-integration"
 PRIVATE_EVIDENCE = Path.home() / "storypipe-private/evidence-hand-integration"
+_PRIVATE_EVIDENCE_DEFAULT = PRIVATE_EVIDENCE
+_PUBLIC_EVIDENCE_DEFAULT = EVIDENCE_ROOT
 
 
 def _private_evidence_root() -> Path:
@@ -540,8 +542,71 @@ def _resolve_package_zip(raw: dict) -> Path | None:
     return None
 
 
+def _is_bare_pass_record(doc: dict) -> bool:
+    """PASS with no raw package pin, command, or pytest ids. BUILT inventory is not this."""
+    status = str(doc.get("status") or "").upper()
+    if status != "PASS":
+        return False
+    raw = doc.get("raw_evidence") or {}
+    if isinstance(raw, dict) and (raw.get("zip_sha256") or raw.get("manifest_sha256") or raw.get("zip_relpath")):
+        return False
+    if doc.get("command") or doc.get("pytest_nodeids"):
+        return False
+    ev = doc.get("evidence") or {}
+    if isinstance(ev, dict) and (ev.get("zip_sha256") or ev.get("zip_relpath") or ev.get("manifest_sha256")):
+        return False
+    return True
+
+
+def _g05_record_dirs() -> list[Path]:
+    """Record directories. A patched evidence root is used alone so a real inventory cannot hide a fixture."""
+    isolated = (
+        EVIDENCE_ROOT != _PUBLIC_EVIDENCE_DEFAULT or PRIVATE_EVIDENCE != _PRIVATE_EVIDENCE_DEFAULT
+    )
+    if isolated:
+        dirs: list[Path] = []
+        if PRIVATE_EVIDENCE != _PRIVATE_EVIDENCE_DEFAULT:
+            dirs.append(PRIVATE_EVIDENCE / "g05")
+        if EVIDENCE_ROOT != _PUBLIC_EVIDENCE_DEFAULT:
+            dirs.append(EVIDENCE_ROOT / "g05")
+        return dirs
+    return [_private_evidence_root() / "g05", EVIDENCE_ROOT / "g05"]
+
+
+def _select_g05_record() -> tuple[Path | None, dict | None, str | None]:
+    """Pick the G05 document. Returns ``(path, doc, error)``."""
+    rec_env = os.environ.get("STORYPIPE_G05_RECORD")
+    if rec_env:
+        candidates = [Path(rec_env).expanduser()]
+    else:
+        candidates = []
+        for directory in _g05_record_dirs():
+            candidates.append(directory / "package_inventory.json")
+            candidates.append(directory / "result.json")
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            return path, None, f"corrupt G05 record: {e}"
+        return path, doc, None
+    return None, None, None
+
+
 def check_g05() -> GateResult:
     """G05: reproducible portable package pinned strictly to current HEAD + SHA256 verified (issue #9)."""
+    # Bare PASS is FAIL, not BLOCKED. BUILT inventory is not that verdict.
+    _rec_path, doc, parse_err = _select_g05_record()
+    if parse_err:
+        return _blocked("g05", parse_err)
+    if doc is not None and _is_bare_pass_record(doc):
+        return _fail(
+            "g05",
+            "PASS flag without raw_evidence/command/pytest_nodeids (fail-closed)",
+            evidence={"path": str(_rec_path)},
+        )
+
     # Always re-verify against immutable package_inventory.json — do not sticky-fail on a
     # previous write_gate_result that lacked raw_evidence (C2 builder/check separation).
 
@@ -558,20 +623,10 @@ def check_g05() -> GateResult:
     if reasons:
         return _blocked("g05", *reasons)
 
-    rec_env = os.environ.get("STORYPIPE_G05_RECORD")
-    priv_g05 = _private_evidence_root() / "g05"
-    # Prefer immutable builder inventory over check-written result.json (C2 separation).
-    if rec_env:
-        rec_path = Path(rec_env).expanduser()
-    else:
-        inv = priv_g05 / "package_inventory.json"
-        rec_path = inv if inv.is_file() else (priv_g05 / "result.json")
-    if not rec_path.is_file():
-        return _blocked("g05", f"G05 package record missing at {rec_path} — run build_grokbot_review_package.py")
-    try:
-        doc = json.loads(rec_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
-        return _blocked("g05", f"corrupt G05 record: {e}")
+    if doc is None or _rec_path is None:
+        missing_at = _private_evidence_root() / "g05" / "package_inventory.json"
+        return _blocked("g05", f"G05 package record missing at {missing_at} — run build_grokbot_review_package.py")
+    rec_path = _rec_path
 
     head = git_head()
     rec_sha = str(doc.get("engine_sha") or "")
@@ -607,6 +662,18 @@ def check_g05() -> GateResult:
     import zipfile
 
     # C2: all nine review roles — six G04 views + three spatial sequences (not only two q34 clips).
+    # G04 views 48f@24fps; ten-stage spatial 120f@24fps; behind-body 48f@24fps.
+    review_role_contract = {
+        "g03_g04/g04_right_front_48f.mp4": (48, 24.0),
+        "g03_g04/g04_right_q34_48f.mp4": (48, 24.0),
+        "g03_g04/g04_right_side_48f.mp4": (48, 24.0),
+        "g03_g04/g04_left_front_48f.mp4": (48, 24.0),
+        "g03_g04/g04_left_q34_48f.mp4": (48, 24.0),
+        "g03_g04/g04_left_side_48f.mp4": (48, 24.0),
+        "spatial_hand_arm/ten_stage_perspective/ten_stage_perspective.mp4": (120, 24.0),
+        "spatial_hand_arm/ten_stage_ortho/ten_stage_ortho.mp4": (120, 24.0),
+        "spatial_hand_arm/behind_body_occlusion/behind_body_occlusion.mp4": (48, 24.0),
+    }
     required_review_mp4s = (
         "g03_g04/g04_right_front_48f.mp4",
         "g03_g04/g04_right_q34_48f.mp4",
@@ -698,11 +765,31 @@ def check_g05() -> GateResult:
                     nb = int(nb_raw)
                 except (TypeError, ValueError):
                     nb = None
-            if nb is not None:
-                if nb < 24:
-                    return f"{rel}: nb_frames={nb} too short for review clip"
-            elif duration < 0.8:
-                return f"{rel}: duration {duration:.4f}s too short"
+            def _stream_fps(stream: dict) -> float:
+                rate = str(stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "0/1")
+                if "/" in rate:
+                    num_s, den_s = rate.split("/", 1)
+                    try:
+                        den = float(den_s)
+                        return float(num_s) / den if den else 0.0
+                    except ValueError:
+                        return 0.0
+                try:
+                    return float(rate)
+                except ValueError:
+                    return 0.0
+
+            fps = _stream_fps(vs)
+            if nb is None and duration > 0 and fps > 0:
+                nb = int(round(duration * fps))
+            expect = review_role_contract.get(rel)
+            if expect is None:
+                return f"{rel}: no review-role frame/fps contract"
+            exp_frames, exp_fps = expect
+            if nb != exp_frames:
+                return f"{rel}: nb_frames={nb} != contract {exp_frames} @ {exp_fps:.0f}fps"
+            if abs(fps - exp_fps) > 0.51:
+                return f"{rel}: fps={fps:.3f} != contract {exp_fps:.0f}"
         return None
 
     def _source_mp4_mismatch(rel: str, payload: bytes) -> str | None:
@@ -775,8 +862,10 @@ def check_g05() -> GateResult:
                 return _blocked("g05", f"G05 ZIP {check_json} contains non-portable /Users/ path")
 
         media_errors: list[str] = []
+        role_digests: list[str] = []
         for mp4_rel in required_review_mp4s:
             payload = zf.read(mp4_rel)
+            role_digests.append(hashlib.sha256(payload).hexdigest())
             media_err = _validate_review_mp4_bytes(mp4_rel, payload)
             if media_err:
                 media_errors.append(media_err)
@@ -784,6 +873,12 @@ def check_g05() -> GateResult:
             src_err = _source_mp4_mismatch(mp4_rel, payload)
             if src_err:
                 media_errors.append(src_err)
+        if len(set(role_digests)) < len(required_review_mp4s):
+            media_errors.append(
+                "review MP4s are not content-distinct "
+                f"({len(set(role_digests))}/{len(required_review_mp4s)} unique) — "
+                "identical or synthetic clips rejected"
+            )
         if media_errors:
             return _blocked("g05", "G05 ZIP media validation failed", evidence={"media": media_errors})
 

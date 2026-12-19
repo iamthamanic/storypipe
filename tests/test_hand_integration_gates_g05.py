@@ -48,28 +48,31 @@ def _mock_prereqs_pass(monkeypatch):
     )
 
 
-def _review_valid_mp4_bytes() -> bytes:
-    """48f H.264 640x640 clip matching the G05 review media contract."""
+_ROLE_CONTRACT = {
+    "g03_g04/g04_right_front_48f.mp4": (48, 24, "red"),
+    "g03_g04/g04_right_q34_48f.mp4": (48, 24, "green"),
+    "g03_g04/g04_right_side_48f.mp4": (48, 24, "blue"),
+    "g03_g04/g04_left_front_48f.mp4": (48, 24, "yellow"),
+    "g03_g04/g04_left_q34_48f.mp4": (48, 24, "cyan"),
+    "g03_g04/g04_left_side_48f.mp4": (48, 24, "magenta"),
+    "spatial_hand_arm/ten_stage_perspective/ten_stage_perspective.mp4": (120, 24, "orange"),
+    "spatial_hand_arm/ten_stage_ortho/ten_stage_ortho.mp4": (120, 24, "white"),
+    "spatial_hand_arm/behind_body_occlusion/behind_body_occlusion.mp4": (48, 24, "purple"),
+}
+
+
+def _encode_mp4(*, frames: int, fps: int, color: str) -> bytes:
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="g05_fx_") as td:
         out = Path(td) / "t.mp4"
         subprocess.run(
             [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=black:s=640x640:r=24",
-                "-frames:v",
-                "48",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
+                "ffmpeg", "-y", "-f", "lavfi",
+                "-i", f"color=c={color}:s=640x640:r={fps}",
+                "-frames:v", str(frames),
+                "-c:v", "libx264", "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                 str(out),
             ],
             check=True,
@@ -78,13 +81,23 @@ def _review_valid_mp4_bytes() -> bytes:
         return out.read_bytes()
 
 
-def _stage_review_mp4s(home: Path, mp4: bytes) -> None:
-    """Pin identical bytes under private grokbot_review_stage (builder provenance)."""
+def _review_valid_mp4_bytes() -> bytes:
+    """48f H.264 640x640 black clip (one role shape, not a full nine-role pack)."""
+    return _encode_mp4(frames=48, fps=24, color="black")
+
+
+def _distinct_role_mp4s() -> dict[str, bytes]:
+    return {rel: _encode_mp4(frames=n, fps=fps, color=color) for rel, (n, fps, color) in _ROLE_CONTRACT.items()}
+
+
+def _stage_review_mp4s(home: Path, mp4: bytes | dict[str, bytes]) -> None:
+    """Pin bytes under private grokbot_review_stage (builder provenance)."""
     stage = home / "storypipe-private/evidence-hand-integration/grokbot_review_stage"
-    for rel in _REVIEW_MP4S:
+    items = mp4.items() if isinstance(mp4, dict) else ((rel, mp4) for rel in _REVIEW_MP4S)
+    for rel, blob in items:
         dest = stage / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(mp4)
+        dest.write_bytes(blob)
 
 
 def _make_portable_zip(
@@ -95,6 +108,7 @@ def _make_portable_zip(
     include_users_path: bool = False,
     stub_mp4: bool = False,
     mp4_bytes: bytes | None = None,
+    mp4_by_role: dict[str, bytes] | None = None,
 ) -> tuple[str, str]:
     mp4 = b"ftypmp42-stub-not-media" if stub_mp4 else (mp4_bytes if mp4_bytes is not None else _review_valid_mp4_bytes())
     inner_files = {
@@ -104,7 +118,7 @@ def _make_portable_zip(
         "spatial_hand_arm/spatial_acceptance_report.json": json.dumps({"runs": {"ten_stage_perspective": {"frames": 120}}}).encode("utf-8"),
     }
     for rel in _REVIEW_MP4S:
-        inner_files[rel] = mp4
+        inner_files[rel] = (mp4_by_role or {}).get(rel, mp4)
     g02_sum_line = f"{hashlib.sha256(inner_files['g02cd/summary.json']).hexdigest()}  summary.json\n".encode("utf-8")
     inner_files["g02cd/SHA256SUMS.txt"] = g02_sum_line
 
@@ -207,10 +221,10 @@ def test_g05_passes_only_with_matching_head_and_hash_verified_zip(monkeypatch, t
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    mp4 = _review_valid_mp4_bytes()
-    _stage_review_mp4s(home, mp4)
+    roles = _distinct_role_mp4s()
+    _stage_review_mp4s(home, roles)
     zpath = tmp_path / "pkg.zip"
-    z_sha, m_sha = _make_portable_zip(zpath, head=head, mp4_bytes=mp4)
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, mp4_by_role=roles)
     rec = tmp_path / "g05_result.json"
     rec.write_text(
         json.dumps({
@@ -344,3 +358,54 @@ def test_g05_rejects_stub_or_empty_mp4_members(monkeypatch, tmp_path):
     r = gc.check_g05()
     assert r.status == "BLOCKED"
     assert any("media validation" in x or "too small" in x or "ftyp" in x for x in r.reasons)
+
+
+def test_g05_rejects_nine_identical_black_clips(monkeypatch, tmp_path):
+    """Stage pins of one black clip copied into every role are not a review package."""
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    black = _encode_mp4(frames=48, fps=24, color="black")
+    _stage_review_mp4s(home, black)
+    zpath = tmp_path / "blacks.zip"
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, mp4_bytes=black)
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(json.dumps({
+        "gate": "g05", "status": "BUILT", "engine_sha": head,
+        "raw_evidence": {"zip_relpath": "blacks.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+    }), encoding="utf-8")
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED"
+    blob = " ".join(r.reasons) + " " + json.dumps(r.evidence or {})
+    assert "content-distinct" in blob or "nb_frames" in blob
+
+
+def test_g05_rejects_wrong_fps_and_frame_count(monkeypatch, tmp_path):
+    """24 frames at 30fps must not satisfy a 48f@24fps G04 role."""
+    _mock_prereqs_pass(monkeypatch)
+    head = gc.git_head()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    roles = _distinct_role_mp4s()
+    bad_rel = "g03_g04/g04_right_front_48f.mp4"
+    roles[bad_rel] = _encode_mp4(frames=24, fps=30, color="red")
+    _stage_review_mp4s(home, roles)
+    zpath = tmp_path / "fps.zip"
+    z_sha, m_sha = _make_portable_zip(zpath, head=head, mp4_by_role=roles)
+    rec = tmp_path / "g05_result.json"
+    rec.write_text(json.dumps({
+        "gate": "g05", "status": "BUILT", "engine_sha": head,
+        "raw_evidence": {"zip_relpath": "fps.zip", "zip_sha256": z_sha, "manifest_sha256": m_sha},
+    }), encoding="utf-8")
+    monkeypatch.setenv("STORYPIPE_REVIEW_DIR", str(tmp_path))
+    monkeypatch.setenv("STORYPIPE_G05_RECORD", str(rec))
+    r = gc.check_g05()
+    assert r.status == "BLOCKED", r.reasons
+    blob = " ".join(r.reasons) + " " + json.dumps(r.evidence or {})
+    assert "nb_frames" in blob or "fps=" in blob
+
