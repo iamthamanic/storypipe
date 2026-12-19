@@ -340,8 +340,15 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
     gx, gy = rig.get("ground", [150, 434])
     if rm.has_skeleton(rig):
         pz = sa.get("pose") or {}
-        spec = rm.blend(rm.pose_spec(rig, pz.get("from"), a["angle"]), rm.pose_spec(rig, pz.get("to", a.get("pose")), a["angle"]),
-                        float(pz.get("w", 1.0)))
+        to_pose = pz.get("to", a.get("pose"))
+        if isinstance(to_pose, dict) and isinstance(to_pose.get("spec"), dict):
+            spec = dict(to_pose["spec"])
+        else:
+            spec = rm.blend(
+                rm.pose_spec(rig, pz.get("from"), a["angle"]),
+                rm.pose_spec(rig, to_pose, a["angle"]),
+                float(pz.get("w", 1.0)),
+            )
         mot = rm.motion(sa.get("body", []), rm.facing_of(rig, a["angle"], Wm), sa.get("talk", 0.0), talk_cfg)
 
         def glyph(shape, _rig=a["rig"]):
