@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import StoryPipeError
+from .presets import resolve
 from .util import inside, load_json, require_major
 
 PROJECT_FILE = "storypipe.project.json"
@@ -60,7 +61,7 @@ class Project:
         for k in ("name", "paths"):
             if k not in d:
                 raise StoryPipeError("PROJECT_INVALID", f"{PROJECT_FILE}: missing '{k}'")
-        merged = _merge(DEFAULTS, {k: v for k, v in d.items()})
+        merged = _merge(DEFAULTS, resolve(d, _merge))
         return cls(root=root, data=merged, snapshot=snap)
 
     def path(self, key: str) -> Path:

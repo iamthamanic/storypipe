@@ -108,6 +108,11 @@ def capabilities(project=None, library=None) -> dict:
                            "transitions": {k: v for k, v in d["transition_effects"].items()},
                            "prop_layouts": sorted(d["prop_layout"]), "registry": project.data["paths"].get("registry", "registry"),
                            "voice_providers": sorted(project.data.get("voice_providers", {}))}
+    if project is not None and "series_preset" in project.data:
+        preset = project.data["series_preset"]
+        caps["series_preset"] = {k: preset[k] for k in ("id", "version", "requires")}
+        caps["series_preset"]["sha256"] = project.data["series_preset_sha256"]
+        caps["series_preset"]["profiles"] = {k: v["id"] + "@" + v["version"] for k, v in preset["profiles"].items()}
     if library is not None:
         m = library.manifest
         caps["library"] = {"rigs": {r: {"species": v.get("species"), "views": sorted(v["angles"]), "poses": v.get("poses", ["neutral"]),
