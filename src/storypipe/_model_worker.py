@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import struct
 import sys
 
 import bpy
@@ -60,6 +61,17 @@ def picture(scene, eye, target, span, file, width, height):
                 if not (0 <= p.x <= 1 and 0 <= p.y <= 1 and .001 < p.z < 1000):
                     raise ValueError("clipped object: "+obj.name)
     bpy.ops.render.render(write_still=True)
+    # Omit Blender's per-run timestamps, paths and render times from content IDs.
+    raw = file.read_bytes()
+    chunks = [raw[:8]]
+    offset = 8
+    while offset < len(raw):
+        length, tag = struct.unpack_from(">I4s", raw, offset)
+        end = offset+12+length
+        if tag not in (b"tEXt", b"iTXt", b"zTXt", b"tIME"):
+            chunks.append(raw[offset:end])
+        offset = end
+    file.write_bytes(b"".join(chunks))
 
 
 def load_model(file, row):
