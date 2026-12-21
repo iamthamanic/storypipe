@@ -142,6 +142,9 @@ def capabilities(project=None, library=None) -> dict:
         "commands": COMMANDS,
     }
     if project is not None:
+        if "series_preset" in project.data:
+            from .presets import summary
+            caps["series_preset"] = summary(project.data)
         d = project.data["director"]
         caps["project"] = {"name": project.data["name"], "root": str(project.root), "cameras": sorted(d["cameras"]),
                            "transitions": {k: v for k, v in d["transition_effects"].items()},

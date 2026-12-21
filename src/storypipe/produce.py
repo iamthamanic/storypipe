@@ -1039,6 +1039,9 @@ class Production:
             files[rel] = {"sha256": sha_file(dst), "bytes": dst.stat().st_size}
 
         put(self.project.file(PROJECT_FILE), PROJECT_FILE)
+        if "series_preset" in self.project.data:
+            from .presets import resolved_record
+            save_json(self.run_dir / "inputs" / "resolved_preset.json", resolved_record(self.project.data))
         snapf = self.project.snapshot / "files" if self.project.snapshot else None
         if snapf and self.ep_path.is_relative_to(snapf):
             ep_rel = str(self.ep_path.relative_to(snapf))

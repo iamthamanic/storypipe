@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import presets
 from .errors import StoryPipeError
 from .util import inside, load_json, require_major
 
@@ -60,7 +61,8 @@ class Project:
         for k in ("name", "paths"):
             if k not in d:
                 raise StoryPipeError("PROJECT_INVALID", f"{PROJECT_FILE}: missing '{k}'")
-        merged = _merge(DEFAULTS, {k: v for k, v in d.items()})
+        merged = _merge(DEFAULTS, presets.resolve(d, _merge))
+        presets.validate_effective(merged)
         return cls(root=root, data=merged, snapshot=snap)
 
     def path(self, key: str) -> Path:

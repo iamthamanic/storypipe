@@ -217,12 +217,14 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
         if e["channel"] == "cut_to_black" and e["shot_id"] == shots[-1]["shot_id"]:
             black_from = min(black_from, e["start_frame"])
     # blinks (deterministic, sparse)
+    from .presets import enabled
+    auto_blink = enabled(project.data, "auto_blink")
     bl = d["blink"]
     no_blink = set(bl.get("skip_expressions", []))
     blinks = {}
     for sh, s in zip(shots_src, shots):
         for a in sh["actors"]:
-            if a["expression"] in no_blink or a["angle"] == "back":
+            if not auto_blink or a["expression"] in no_blink or a["angle"] == "back":
                 continue
             seed = int(hashlib.sha256(f"{sh['shot_id']}/{a['instance_id']}".encode()).hexdigest()[:8], 16)
             f = s["start_frame"] + bl.get("first_after_frames", 6) + seed % max(1, bl["interval_frames"] // 2)
