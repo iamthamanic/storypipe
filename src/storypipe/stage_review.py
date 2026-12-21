@@ -64,18 +64,25 @@ def room(spec):
             add(x+a//2, y, -60, 35, b, 40, "#fff3ce")
         edge = x+a
     add(edge, 0, -80, w-edge, h, 80, "#a8c7c2")
+    sills = [(x, y-40, x+a) for kind,x,y,a,_ in spec["openings"] if kind == "window"]
     for name, kind, a, b, c, u, v, color in spec["items"]:
-        if name in anchors or kind not in ("table", "chair", "cabinet") or min(a,b,c) < 160:
+        if name in anchors or kind not in ("table", "chair", "cabinet", "model") or min(a,b,c) < (1 if kind == "model" else 160):
             raise ValueError("invalid item")
         candidates = product(range(0, w-a+1, grid), range(0, d-c+1, grid))
         free = ((x,z) for x,z in candidates if all(
-            x+a <= l or x >= r or z+c <= back or z >= front for l,back,r,front in taken))
+            x+a <= l or x >= r or z+c <= back or z >= front for l,back,r,front in taken)
+                and (kind != "model" or z >= 80 or all(
+                    b <= height or x+a <= left or x >= right for left,height,right in sills)))
         try:
             x,z = min(free, key=lambda p: ((p[0]-u)**2+(p[1]-v)**2, p))
         except ValueError as exc:
             raise ValueError("no space for " + name) from exc
         taken.append((x,z,x+a,z+c))
         anchors[name] = [x+a/2, b, z+c/2]
+        if kind == "model":
+            if b > h:
+                raise ValueError("model too tall")
+            continue
         if kind == "cabinet":
             add(x, 0, z, a,b,c,color)
             for i in range(1,4):

@@ -36,6 +36,11 @@ class Library:
     def file(self, rel: str) -> Path:
         return inside(self.root, rel, "asset path")
 
+    def models3d(self, collection="models3d"):
+        """Read a verified draft collection separately from the approved raster/SVG index."""
+        from .models3d import catalog
+        return catalog(self.file(collection))
+
     def build_index(self) -> dict:
         m, entries = self.manifest, {}
 
