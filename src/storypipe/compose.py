@@ -264,13 +264,16 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
     root = ET.Element(tag("svg"), {"viewBox": f"0 0 {W} {H}", "width": str(W), "height": str(H)})
     ET.SubElement(root, tag("rect"), {"width": str(W), "height": str(H), "fill": "#000"})
 
-    def add(parent, aid, prefix, transform=None):
+    def add(parent, aid, prefix, transform=None, shown_at=None):
         e, p = library.resolve(aid)
         if used is not None:
             used.add(aid)
         g = ET.SubElement(parent, tag("g"), {"transform": transform} if transform else {})
         if e.get("raster"):  # (0.8) typed raster layer / prop: engine-made <image> of the verified PNG (sequence frame)
-            g.append(raster.image_element(library, e, int(state.get("frame", 0)), prefix))
+            frame = int(state.get("frame", 0))
+            if shown_at is not None and e["raster"].get("start_on_show"):
+                frame = max(0, frame - shown_at)
+            g.append(raster.image_element(library, e, frame, prefix))
         else:
             append_parts(g, p, prefix)
         return g
@@ -338,7 +341,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, (p, m) in enumerate(props):  # free / thrown / dropped / placed props: in front of every actor
         ps = pstates.get(p.get("prop_id") or p["requested"])
-        if i in managed and ps and ps.get("mode") != "held" and ps.get("mode") != "hidden" \
+        if m[0] != "screen" and i in managed and ps and ps.get("mode") != "held" and ps.get("mode") != "hidden" \
                 and not (ps.get("mode") == "layout" and p["layout"].get("z") == "foreground"):
             if ps.get("mode") == "layout":
                 add(world, p["asset_id"], f"pf{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
@@ -353,7 +356,11 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
                 add(world, p["asset_id"], f"pg{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
     for i, (p, m) in enumerate(props):
         if m[0] == "screen":
-            add(root, p["asset_id"], f"ps{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
+            ps = pstates.get(p.get("prop_id") or p["requested"], {})
+            if ps.get("mode") == "hidden":
+                continue
+            add(root, p["asset_id"], f"ps{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})",
+                shown_at=ps.get("shown_at"))
     for i, fx in enumerate(list(shot["effects"]) + [e for e in state.get("effects", []) if e not in shot["effects"]]):
         add(root, fx, f"fx{i}")
     if props_out is not None:  # (0.7) layout props (world + screen) with seat_world when authored

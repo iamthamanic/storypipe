@@ -90,6 +90,9 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
                     st = {"mode": "hidden"}
                 elif verb == "show":
                     st = {"mode": "layout"}
+                    layout = _p.get("layout", {})
+                    if layout.get("space") == "screen" or layout.get("attach") == "screen":
+                        st["shown_at"] = t0
             return st
 
         def freeze(st, F):

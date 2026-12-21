@@ -561,7 +561,7 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
             cut = c["index"]
     if cut is not None:
         out["cut"] = cut
-    if any(e["channel"] == "prop" for e in tl.get("events", []) if e["shot_id"] == sh["shot_id"]) or any(p.get("held_by") for p in sh.get("props", [])):
+    if (any(e["channel"] == "prop" for e in tl.get("events", [])) and sh.get("props")) or any(p.get("held_by") for p in sh.get("props", [])):
         by = {a["instance_id"]: a for a in sh["actors"]}
         ps = prop_states(tl, plan, sh, sample("body", f), lambda iid, F: actor_row(by[iid], F, active_at(F)))
         if ps:
