@@ -67,6 +67,11 @@ def index_meta(root: Path, spec, kind: str) -> dict:
         for f, g in zip(frames, fg):
             f["grips"] = g
     out = {"frames": frames, "exposure": exp, "loop": bool(spec.get("loop", True)), "alpha": "straight"}
+    if "shot_local" in spec:
+        if kind not in ("background_back", "foreground") or type(spec["shot_local"]) is not bool:
+            raise StoryPipeError("RASTER_INVALID", "shot_local requires a boolean on a background")
+        if spec["shot_local"]:
+            out["shot_local"] = True
     if "start_on_show" in spec:
         if kind != "prop" or type(spec["start_on_show"]) is not bool:
             raise StoryPipeError("RASTER_INVALID", "start_on_show requires a boolean on a prop")

@@ -271,6 +271,8 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
         g = ET.SubElement(parent, tag("g"), {"transform": transform} if transform else {})
         if e.get("raster"):  # (0.8) typed raster layer / prop: engine-made <image> of the verified PNG (sequence frame)
             frame = int(state.get("frame", 0))
+            if e["raster"].get("shot_local"):
+                frame = int(state["shot_frame"])
             if shown_at is not None and e["raster"].get("start_on_show"):
                 frame = max(0, frame - shown_at)
             g.append(raster.image_element(library, e, frame, prefix))
