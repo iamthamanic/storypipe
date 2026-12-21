@@ -1,6 +1,7 @@
 """Series project loader. All series-specific data (canon, cast, voices, captions, director presets) lives here."""
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,7 +62,7 @@ class Project:
         for k in ("name", "paths"):
             if k not in d:
                 raise StoryPipeError("PROJECT_INVALID", f"{PROJECT_FILE}: missing '{k}'")
-        merged = _merge(DEFAULTS, presets.resolve(d, _merge))
+        merged = _merge(deepcopy(DEFAULTS), presets.resolve(d, _merge))
         presets.validate_effective(merged)
         return cls(root=root, data=merged, snapshot=snap)
 
