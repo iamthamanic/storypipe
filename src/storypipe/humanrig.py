@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import xml.etree.ElementTree as ET
 import re
 from dataclasses import dataclass
 
@@ -74,6 +75,9 @@ def adapt_part(text, *, palette, widths, source, target, scale, viewbox):
     root = sanitize_text(text, "source part")
     if root.tag.split("}")[-1] != "svg" or not math.isfinite(scale) or scale <= 0:
         raise ValueError("invalid source or scale")
+    if not text.lstrip().startswith("<svg"):
+        # Normalise prefixed roots and XML declarations without rewriting plain SVG.
+        text = ET.tostring(root, encoding="unicode")
     for colour, replacement in palette.items():
         if not all(re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in (colour, replacement)):
             raise ValueError("invalid palette")

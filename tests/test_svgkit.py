@@ -73,3 +73,12 @@ def test_isolated_writes(tmp_path):
     assert candidate_library(source, out).is_dir()
     with pytest.raises(FileExistsError):
         candidate_library(source, out)
+
+
+def test_prefixed_artwork_is_not_lost():
+    src = '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:path d="M1 1L2 2"/></s:svg>'
+    opts = dict(palette={}, widths={"whole": [], "value": 1}, source=(0, 0), target=(0, 0),
+                scale=1, viewbox="0 0 4 4")
+    assert '<path d="M1 1L2 2"' in adapt_part(src, **opts)
+    with pytest.raises(ValueError):
+        adapt_part("<svg></svg>", **opts)
