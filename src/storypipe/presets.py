@@ -37,7 +37,6 @@ def identity(obj, location):
 
 MODULES = {"auto_blink", "transition_fx"}
 AVAILABLE.update(MODULES)
-CORE = {"production", "animation", "style", "render"}
 
 
 def settings(bundle):
@@ -46,11 +45,14 @@ def settings(bundle):
     # Unversioned prototype bundles retain their original section owners.
     modern = "schema_version" in bundle
     if modern:
-        require(bundle["schema_version"] == "1.0", "unsupported preset schema_version")
+        from jsonschema import Draft202012Validator
+        from .contract import load_schema
+        schema = load_schema("series_preset")
+        error = next(Draft202012Validator(schema).iter_errors(bundle), None)
+        if error is not None:
+            raise StoryPipeError("PRESET_INVALID", f"{error.json_path}: failed {error.validator}")
         keys.update({"schema_version", "modules"})
-        modules = bundle.get("modules")
-        require(isinstance(modules, dict) and set(modules) == MODULES
-                and all(type(v) is bool for v in modules.values()), "invalid module switches")
+
     require(set(bundle) == keys, "unexpected or missing preset keys")
     required = bundle["requires"]
     require(isinstance(required, list) and all(isinstance(m, str) for m in required), "requires")
@@ -60,7 +62,6 @@ def settings(bundle):
     require(isinstance(profiles, dict) and profiles, "profiles must be a non-empty object")
     owners = SECTIONS
     if modern:
-        require(CORE <= profiles.keys(), "missing core profile")
         require(all(bundle["modules"].get(key, True) for key in required), "required module disabled")
         owners = {**SECTIONS, "animation": {"character_requirements", "blink"},
                   "render": {"encode", "director"}}

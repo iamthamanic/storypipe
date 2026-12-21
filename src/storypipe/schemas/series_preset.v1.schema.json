@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StoryPipe series preset",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "version", "requires", "modules", "profiles"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "id": {"$ref": "#/$defs/id"},
+    "version": {"$ref": "#/$defs/version"},
+    "requires": {
+      "type": "array", "uniqueItems": true,
+      "items": {"enum": ["svg_2d", "part_rig", "visemes", "captions", "audio_mix", "auto_blink", "transition_fx"]}
+    },
+    "modules": {
+      "type": "object", "additionalProperties": false,
+      "required": ["auto_blink", "transition_fx"],
+      "properties": {"auto_blink": {"type": "boolean"}, "transition_fx": {"type": "boolean"}}
+    },
+    "profiles": {
+      "type": "object", "additionalProperties": false,
+      "required": ["production", "style", "animation", "render"],
+      "properties": {
+        "production": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{"format":{"$ref":"#/$defs/format"},"timing":{"type":"object"},"safe_area":{"type":"object"}},"additionalProperties":false}}}]},
+        "style": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{"captions":{"type":"object"}},"additionalProperties":false}}}]},
+        "animation": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{"character_requirements":{"type":"object"},"blink":{"$ref":"#/$defs/blink"}},"additionalProperties":false}}}]},
+        "render": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{"director":{"type":"object","not":{"required":["blink"]}},"encode":{"type":"object"}},"additionalProperties":false}}}]},
+        "audio": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{"loudness":{"type":"object"}},"additionalProperties":false}}}]},
+        "quality": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{"review_checklist":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}}}]},
+        "physics": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{},"additionalProperties":false}}}]},
+        "asset_generation": {"allOf":[{"$ref":"#/$defs/profile"},{"properties":{"settings":{"properties":{},"additionalProperties":false}}}]}
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$"},
+    "version": {"type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$"},
+    "profile": {
+      "type": "object", "additionalProperties": false, "required": ["id", "version"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"}, "version": {"$ref": "#/$defs/version"},
+        "settings": {"type": "object"}, "metadata": {"type": "object"}
+      }
+    },
+    "format": {
+      "type": "object", "additionalProperties": false,
+      "patternProperties": {"^(width|height|animation_fps|delivery_fps|preview_width|sample_rate|audio_channels)$": {"type": "integer", "minimum": 1}}
+    },
+    "blink": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "interval_frames": {"type": "integer", "minimum": 1},
+        "duration_frames": {"type": "integer", "minimum": 1},
+        "first_after_frames": {"type": "integer", "minimum": 0},
+        "skip_expressions": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

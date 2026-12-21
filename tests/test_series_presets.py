@@ -127,3 +127,58 @@ def test_run_record_and_replay(project):
     assert record["effective"]["director"]["transition_effects"] == {}
     assert record["sha256"] != resolved_record(Project.load(project).data)["sha256"]
     assert "voice_providers" not in record["effective"]
+
+
+def test_schema_and_runtime_agree():
+    from jsonschema import Draft202012Validator
+    from storypipe.contract import load_schema
+    from storypipe.presets import AVAILABLE, MODULES
+    schema = load_schema("series_preset")
+    validator = Draft202012Validator(schema)
+    assert set(schema["properties"]["requires"]["items"]["enum"]) == AVAILABLE
+    assert set(schema["properties"]["modules"]["required"]) == MODULES
+    b = modern(False)
+    validator.validate(b)
+    b["profiles"]["production"]["settings"]["format"]["widht"] = 480
+    assert not validator.is_valid(b)
+    with pytest.raises(StoryPipeError, match="PRESET_INVALID"):
+        bind({}, b)
+
+
+def test_module_switches_independent(project):
+    b = modern(False)
+    b["modules"]["transition_fx"] = False
+    file = project / PROJECT_FILE
+    doc = load_json(file)
+    save_json(file, bind(doc, b))
+    active = Project.load(project)
+    assert capabilities(active)["series_preset"]["modules"] == {"auto_blink": True, "transition_fx": False}
+    assert not active.data["director"]["transition_effects"]
+    save_json(file, doc)
+    assert Project.load(project).data["director"]["transition_effects"] == {"punch_in": ["lines"]}
+
+
+def test_missing_bundle_is_not_legacy(project):
+    file = project / PROJECT_FILE
+    doc = bind(load_json(file), modern(True))
+    del doc["series_preset"]
+    save_json(file, doc)
+    with pytest.raises(StoryPipeError, match="preset missing"):
+        Project.load(project)
+
+
+def test_documented_cli_and_protected_output(project, monkeypatch, tmp_path):
+    import json
+    from pathlib import Path
+    from storypipe.presets import main
+    docs = (Path(__file__).resolve().parents[1] / "docs/SERIES_PRESETS.md").read_text()
+    source = tmp_path / "source.json"
+    save_json(source, json.loads(docs.split("```json")[1].split("```")[0]))
+    target = tmp_path / "bound.json"
+    monkeypatch.setattr("sys.argv", ["presets", str(project / PROJECT_FILE), str(source), str(target)])
+    main()
+    before = target.read_bytes()
+    assert load_json(target)["series_preset"] == load_json(source)
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code != 0 and target.read_bytes() == before
