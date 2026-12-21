@@ -41,7 +41,7 @@ def setup():
     return s
 
 
-def picture(scene, eye, target, span, file, width, height):
+def camera(scene, eye, target, span, width, height):
     cam = scene.camera
     cam.location = world(eye)
     direction = world(target)-cam.location
@@ -51,6 +51,12 @@ def picture(scene, eye, target, span, file, width, height):
     cam.data.ortho_scale = span
     scene.render.resolution_x = width
     scene.render.resolution_y = height
+    bpy.context.view_layer.update()
+    return cam
+
+
+def picture(scene, eye, target, span, file, width, height):
+    cam = camera(scene, eye, target, span, width, height)
     scene.render.filepath = str(file)
     bpy.context.view_layer.update()
     from bpy_extras.object_utils import world_to_camera_view
@@ -155,6 +161,51 @@ def inspect(folder, models):
     (folder/"metrics.json").write_text(json.dumps(result,allow_nan=False))
 
 
+def contacts(scene, folder, job):
+    from bpy_extras.object_utils import world_to_camera_view
+    bpy.context.view_layer.update()
+    deps = bpy.context.evaluated_depsgraph_get()
+    up = Vector((0, 0, 1))
+    results = {}
+    spec = job["spec"]
+    for key, probe in job["probes"].items():
+        center = world(probe["point_mm"])/1000
+        w, d, h = probe["size_mm"]
+        issues = set()
+        supported = clear = 0
+        for i in range(-4, 5):
+            for j in range(-4, 5):
+                p = center + Vector((i*w/8000, j*d/8000, 0))
+                hit, pos, normal, _, obj, _ = scene.ray_cast(deps, p + up*.003, -up, distance=.006)
+                if not hit or obj.get("instance_id") != key:
+                    issues.add("unsupported")
+                elif normal.z < .96 or abs(pos.z-center.z) > .001:
+                    issues.add("uneven")
+                else:
+                    supported += 1
+                if scene.ray_cast(deps, p + up*.001, up, distance=h/1000)[0]:
+                    issues.add("obstructed")
+                else:
+                    clear += 1
+        results[key] = dict(samples=81, supported=supported, clear=clear,
+                            issues=sorted(issues), views={})
+    for i, eye in enumerate(spec["eyes"]):
+        cam = camera(scene, eye, spec["target"], 2*spec["half_width"], 960, 600)
+        direction = cam.matrix_world.to_quaternion() @ -up
+        for key, probe in job["probes"].items():
+            center = world(probe["point_mm"])/1000
+            uv = world_to_camera_view(scene, cam, center)
+            pixel = [math.floor(uv.x*960), math.floor((1-uv.y)*600)]
+            state = "outside"
+            if 0 <= pixel[0] < 960 and 0 <= pixel[1] < 600 and cam.data.clip_start < uv.z < cam.data.clip_end:
+                dist = uv.z - cam.data.clip_start
+                hit, pos, _, _, obj, _ = scene.ray_cast(deps, center-direction*dist, direction, distance=dist+.002)
+                state = ("visible" if hit and obj.get("instance_id") == key and
+                         (pos-center).length <= .002 else "occluded")
+            results[key]["views"][f"room-{i}.png"] = dict(visibility=state, pixel=pixel)
+    (folder/"observations.json").write_text(json.dumps(results, allow_nan=False))
+
+
 def stage(folder, job):
     scene = setup()
     spec = job["spec"]
@@ -166,13 +217,16 @@ def stage(folder, job):
         m = bpy.data.materials.new("wall")
         m.diffuse_color = [pow(c/255,2.2) for c in bytes.fromhex(color[1:])]+[1]
         box.data.materials.append(m)
-    for inst in job["layout"]["instances"].values():
+    for name, inst in job["layout"]["instances"].items():
         key = inst["asset"]
         objects,_,size = load_model(Path(job["library"])/(key+".glb"), job["models"][key])
         if [math.ceil(round(v*1000,3)) for v in (size.x,size.z,size.y)] != job["models"][key]["bounds_mm"]:
             raise ValueError("reimport bounds changed")
         for obj in objects:
+            obj["instance_id"] = name
             obj.location = world(inst["floor_mm"])/1000
+    if job["action"] == "contacts":
+        return contacts(scene, folder, job)
     for i,eye in enumerate(spec["eyes"]):
         picture(scene,eye,spec["target"],2*spec["half_width"],folder/f"room-{i}.png",960,600)
 
