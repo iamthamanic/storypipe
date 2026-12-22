@@ -6,7 +6,7 @@ from scipy import ndimage as nd
 
 def settings(options):
     p = dict(ramp=["252532","454755","6c7584","96a3b2","b9c9d0","e1e4dc","fff7e2"],
-             ink="242332", saturation=1.15, strength=.82, width=1.0)
+             ink="242332", saturation=1.15, strength=.82, width=1.0, contour=0.0)
     if not isinstance(options,dict) or set(options)-set(p):
         raise ValueError("invalid cel options")
     p.update(options)
@@ -15,7 +15,7 @@ def settings(options):
     for color in [p["ink"],*p["ramp"]]:
         if not isinstance(color,str) or len(color)!=6 or any(c not in "0123456789abcdefABCDEF" for c in color):
             raise ValueError("expected RRGGBB")
-    for key,lo,hi in [("saturation",0,2),("strength",0,1),("width",.5,2)]:
+    for key,lo,hi in [("saturation",0,2),("strength",0,1),("width",.5,2),("contour",0,1)]:
         if type(p[key]) not in (int,float) or not lo <= p[key] <= hi:
             raise ValueError("invalid "+key)
     return p
@@ -83,5 +83,12 @@ def shade(image,depth_mm,options=None):
     edge=np.maximum(_line(y,1.2*factor,5,20),_line(depth,1.1*factor,.009,.048))
     width=p["width"]*factor
     ink=np.clip(nd.gaussian_filter(edge,.63*width)*1.78*width,0,1)*p["strength"]
+    if p["contour"]:
+        # Broaden structural edges without thickening high-frequency texture.
+        shape=np.maximum(_line(depth,1.35*factor,.005,.033),
+                         _line(y,1.8*factor,12,32))
+        stroke=nd.maximum_filter(shape,2*max(1,round(factor))+1)
+        stroke=nd.gaussian_filter(stroke,.62*factor)
+        ink=np.maximum(ink,stroke*p["contour"])
     out=fill+(_color(p["ink"])-fill)*ink[:,:,None]
     return Image.fromarray(np.clip(out+.5,0,255).astype(np.uint8))
