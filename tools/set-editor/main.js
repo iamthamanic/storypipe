@@ -93,19 +93,25 @@ function plate(){
  scene.overrideMaterial=depth;draw();const z=renderer.domElement.toDataURL();scene.overrideMaterial=null;
  return {color,z}
 }
+// Cache static captures per saved camera. Discard changed geometry and removed views.
+let savedPlates=new Map();
 function capture(){
  check(items.length,'Raum laden');
  const old=pose(),p=project();p.views.forEach(valid);
  guide.visible=false;
  try{
+  const geometry=p.models.filter(m=>m.role==='static'),next=new Map();
   p.frames=p.views.map(v=>{
    camera(v);items.forEach(o=>o.node.visible=o.params.role==='static');
-   const back=plate(),moving=[];
+   const key=JSON.stringify([v,geometry]);
+   const back=savedPlates.get(key)||plate(),moving=[];
+   next.set(key,back);
    items.forEach((o,i)=>{if(o.params.role==='moving'){
      items.forEach(q=>q.node.visible=q===o);moving.push({index:i,...plate()})
    }});
    return {back,moving}
   });
+  savedPlates=next;
   return p
  }finally{scene.overrideMaterial=null;items.forEach(o=>o.node.visible=true);guide.visible=true;camera(old)}
 }

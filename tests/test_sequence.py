@@ -43,3 +43,11 @@ def test_sequence(tmp_path):
     a['facing']=180
     with pytest.raises(ValueError,match='missing back'):
         draw()
+    a['facing']=0
+    b['attach']=['a','hand','grip']
+    shot['items']=[a,b]
+    _,marks=render(data,style,shot,cache,tmp_path)
+    assert marks['b']['foot']==[0,0,-1100]
+    shot['items'].reverse()
+    with pytest.raises(ValueError,match='parent'):
+        draw()

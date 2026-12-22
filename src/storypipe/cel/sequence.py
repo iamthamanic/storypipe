@@ -50,7 +50,14 @@ def render(data, style, shot, cache, source):
         name = item["id"]
         if name in marks:
             raise ValueError("duplicate item")
-        foot = np.asarray(item["foot"], float)
+        if "attach" in item:
+            parent, socket, pivot = item["attach"]
+            if parent not in marks:
+                raise ValueError("attachment parent must precede child")
+            foot = (np.array(marks[parent]["foot"]) +
+                    np.array(contacts[parent][socket]) - np.array(item["anchors"][pivot]))
+        else:
+            foot = np.asarray(item["foot"], float)
         h = float(item["height"])
         if foot.shape != (3,) or not np.isfinite(foot).all() or not 0 < h <= 50000:
             raise ValueError("invalid mark")
