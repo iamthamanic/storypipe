@@ -8,6 +8,7 @@
     "paths"
   ],
   "properties": {
+    "capability_policy": {"enum": ["strict","verified_availability"],"default": "strict"},
     "schema_version": {
       "type": "string",
       "pattern": "^1\\.[0-9]+$"

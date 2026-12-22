@@ -54,6 +54,25 @@ def voice_rows(ep: dict, project, local_only=True, allow_remote=False) -> list[d
     return rows
 
 
+def release_requirements(items, policy="strict"):
+    """Keep availability distinct from creative approval. Strict unless explicitly opted in."""
+    if policy not in ("strict", "verified_availability"):
+        raise ValueError("unknown capability policy")
+    capabilities, review = [], []
+    for row in items:
+        if row["status"] in ("approved", "optional_absent"):
+            continue
+        if (row["status"]=="present" and row.get("asset_id") is None
+                and row["kind"] in ("camera","costume","pose")
+                and row["requirement"].startswith(row["kind"]+"/")
+                and row.get("reason") == f"renderer capability '{row.get('requested')}' available"):
+            capabilities.append(row["requirement"])
+        else:
+            review.append(row["requirement"])
+    return dict(policy=policy, available_capabilities=capabilities,
+                outstanding=review+(capabilities if policy=="strict" else []))
+
+
 def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -> dict:
     subs = {(s["type"], s["requested"]): s for s in load_substitutions(project)}
     d = project.data["director"]
@@ -165,9 +184,10 @@ def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -
     for r in items:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     blocking = [r for r in items if r["status"] in ("missing", "blocked")]
+    release = release_requirements(items,project.data.get("capability_policy","strict"))
     return {"schema_version": "1.1", "kind": "storypipe.preflight", "episode_id": ep["episode_id"], "language": ep.get("language") or "en",
             "counts": counts, "optin_3d": optin_3d,
-            "render_ready": not blocking, "final_ready": not blocking and all(r["status"] in ("approved", "optional_absent") for r in items),
+            "render_ready": not blocking, "final_ready": not blocking and not release["outstanding"], "release_requirements": release,
             "blocking": [r["requirement"] for r in blocking], "items": items,
             "blocked_voices": [r["requirement"] + ": " + r["reason"] for r in items if r["kind"] == "voice" and r["status"] == "blocked"],
-            "note": "render_ready allows draft ('present') and recorded substitutions ('compatible'); final_ready requires approved assets only."}
+            "note": "render_ready allows draft ('present') and recorded substitutions ('compatible'); final_ready requires approved assets and the configured capability policy."}
