@@ -33,6 +33,36 @@ def depth_pass(scene, root):
     return output.file_slots[0]
 
 
+def unlit(scene, objects):
+    """Opaque glTF base color pass. Preserve base color texture and factor."""
+    scene.view_settings.view_transform = 'Standard'
+    scene.cycles.max_bounces = 0
+    scene.cycles.use_light_tree = False
+    seen = set()
+    for obj in objects.values():
+        for mat in obj.data.materials:
+            if not mat or mat.name in seen:
+                continue
+            seen.add(mat.name)
+            tree = mat.node_tree
+            output = tree.get_output_node('CYCLES') if tree else None
+            if not output or not output.inputs['Surface'].is_linked:
+                raise ValueError("expected glTF surface")
+            shader = output.inputs['Surface'].links[0].from_node
+            if shader.type != 'BSDF_PRINCIPLED':
+                raise ValueError("expected Principled glTF material")
+            alpha = shader.inputs['Alpha']
+            if alpha.is_linked or alpha.default_value < 1:
+                raise ValueError("albedo capture expects opaque materials")
+            color = shader.inputs['Base Color']
+            em = tree.nodes.new('ShaderNodeEmission')
+            if color.is_linked:
+                tree.links.new(color.links[0].from_socket, em.inputs[0])
+            else:
+                em.inputs[0].default_value = color.default_value
+            tree.links.new(em.outputs[0], output.inputs['Surface'])
+
+
 def run(root, job):
     scene = base["setup"]()
     config = job["recipe"]
@@ -53,6 +83,8 @@ def run(root, job):
         names = sorted(o.name for o in meshes)
         report["models"][model["id"]] = dict(nodes=names, scale=scale,
             dimensions_mm=[round(v*1000, 3) for v in (size.x, size.z, size.y)])
+    if config.get("capture") == "albedo":
+        unlit(scene, objects)
     walls = set(config.get("cutaway_nodes", []))
     if not walls.issubset(report["models"]["room"]["nodes"]):
         raise ValueError("unknown room wall node")

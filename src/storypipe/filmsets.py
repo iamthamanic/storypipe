@@ -33,6 +33,7 @@ def point(coords):
 def plan(recipe):
     require(recipe["schema"] == "storypipe.filmset/1", "unknown version")
     check_id(recipe["id"])
+    require(recipe.get("capture", "lit") in ("lit", "albedo"), "unknown capture mode")
     w, h = recipe["resolution"]
     require(all(type(v) is int and 64 <= v <= 4096 for v in (w,h)), "invalid size")
     require(recipe.get("look", "natural") in ("natural", "toon", "cel"), "unknown look")
