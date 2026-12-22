@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image, ImageFilter
 
+from .cel.plate import settings, shade
 from .library import Library
 from .models3d import validate
 from .util import check_id, inside, load_json, save_json, sha_file
@@ -34,7 +35,11 @@ def plan(recipe):
     check_id(recipe["id"])
     w, h = recipe["resolution"]
     require(all(type(v) is int and 64 <= v <= 4096 for v in (w,h)), "invalid size")
-    require(recipe.get("look", "natural") in ("natural", "toon"), "unknown look")
+    require(recipe.get("look", "natural") in ("natural", "toon", "cel"), "unknown look")
+    if recipe.get("look") == "cel":
+        settings(recipe.get("cel", {}))
+    else:
+        require("cel" not in recipe, "cel options require cel look")
     require(all(numeric(recipe.get(k,1), 0, 20) for k in ("ambient","sun")), "invalid light")
     samples = recipe.get("samples",8)
     require(type(samples) is int and 1 <= samples <= 256, "invalid samples")
@@ -94,7 +99,7 @@ def stage(recipe, source, output):
     return models
 
 
-def layers(image, depth, plane, look):
+def layers(image, depth, plane, look, options=None):
     """Cycles Z is camera-axis distance in metres. Only nearer opaque pixels cover a sprite."""
     z = np.asarray(depth, dtype=np.float32)*(100000/65535)
     require(z.shape == (image.height,image.width) and (z < 99999).any(), "empty camera view")
@@ -111,6 +116,8 @@ def layers(image, depth, plane, look):
                 outline[:,:-1] |= dif
         colors[outline] = (34,36,49)
         rgb = Image.fromarray(colors.astype("uint8"))
+    elif look == "cel":
+        rgb = shade(rgb, z, options)
     front = rgb.copy()
     front.putalpha(Image.fromarray(np.where(z < plane-2,255,0).astype("uint8")))
     return rgb, front
@@ -134,7 +141,7 @@ def build(path, output):
         depth = output/(key+"-depth-0001.png")
         with Image.open(source) as image, Image.open(depth) as z:
             require(list(image.size)==recipe["resolution"] and z.mode in ("I;16","I"), "invalid buffers")
-            back, front = layers(image,z,row["plane_mm"],recipe.get("look","natural"))
+            back, front = layers(image,z,row["plane_mm"],recipe.get("look","natural"), recipe.get("cel"))
             z.save(output/(key+"-depth.png"))
         source.unlink()
         depth.unlink()
