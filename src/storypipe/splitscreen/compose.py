@@ -18,7 +18,7 @@ def cartoon_raster(svg: bytes, w: int, h: int):
     import cairosvg
     from PIL import Image
     png = cairosvg.svg2png(bytestring=svg, output_width=w, output_height=h)
-    return Image.open(io.BytesIO(png)).convert("RGB")
+    return Image.open(io.BytesIO(png)).convert("RGBA")
 
 
 def paste_regions(canvas, cartoon, live, layout: dict):
@@ -45,17 +45,36 @@ def render_split_frame(job: dict) -> None:
     canvas = Image.new("RGB", (layout["width"], layout["height"]), (0, 0, 0))
     top = region_of(layout, "cartoon")
     bot = region_of(layout, "source_video")
-    cartoon = cartoon_raster(job["svg"], top["w"], top["h"]) if job.get("svg") else Image.new("RGB", (top["w"], top["h"]), (0, 0, 0))
+    cw, ch = job.get("canvas") or (top["w"], top["h"])
+    cartoon = cartoon_raster(job["svg"], cw, ch) if job.get("svg") else Image.new("RGBA", (cw, ch), (0, 0, 0, 255))
+    if job.get("overlays"):
+        cartoon = cartoon.convert("RGBA")
+        for ov in job["overlays"]:
+            cartoon = __import__("storypipe.splitscreen.fx", fromlist=["paste_overlay"]).paste_overlay(
+                cartoon, ov["image"], ov["xy"], ov.get("scale", 1.0))
+    cartoon = cartoon.convert("RGB")
+    if job.get("shimmer") is not None:
+        from .fx import apply_shimmer
+        cartoon = apply_shimmer(cartoon, float(job["shimmer"]))
+    from .camera import apply_region_camera
+    cartoon = apply_region_camera(cartoon, job.get("region_cam"), top["w"], top["h"])
     live, src_idx, crop = live_image(job["frames"], job["block"], job["t_in_block"], job["fps"], bot["w"], bot["h"])
     paste_regions(canvas, cartoon, live, layout)
     prev = job.get("prev")
     fade = float(job.get("fade") or 0)
+    cartoon_fade = float(job.get("cartoon_fade") or 0)
     if prev and fade > 0:
         older = Image.new("RGB", canvas.size, (0, 0, 0))
-        pc = cartoon_raster(prev["svg"], top["w"], top["h"]) if prev.get("svg") else Image.new("RGB", (top["w"], top["h"]), (0, 0, 0))
+        pc = cartoon_raster(prev["svg"], cw, ch) if prev.get("svg") else Image.new("RGBA", (cw, ch), (0, 0, 0, 255))
+        pc = apply_region_camera(pc.convert("RGB"), prev.get("region_cam"), top["w"], top["h"])
         pl, _, _ = live_image(job["frames"], prev["block"], prev["t_in_block"], job["fps"], bot["w"], bot["h"])
         paste_regions(older, pc, pl, layout)
         canvas = blend(older, canvas, fade)
+    elif job.get("prev_cartoon_svg") and cartoon_fade > 0:
+        older_c = cartoon_raster(job["prev_cartoon_svg"], cw, ch).convert("RGB")
+        older_c = apply_region_camera(older_c, job.get("prev_region_cam"), top["w"], top["h"])
+        mixed = blend(older_c, cartoon, cartoon_fade)
+        canvas.paste(mixed, (top["x"], top["y"]))
     if job.get("cap"):
         if job["cap"].get("style") == "speaker_badge":
             canvas = draw_badge_caption(canvas, job["cap"])

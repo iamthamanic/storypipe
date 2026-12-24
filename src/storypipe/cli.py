@@ -224,6 +224,18 @@ def cmd_review(args):
     return emit(args, {"status": "ok", **load_json(rp)})
 
 
+def cmd_compare_video(args):
+    from .splitscreen.deliver import side_by_side
+    a = Path(args.a)
+    b = Path(args.b)
+    if not a.exists():
+        a = _resolve_run(args, args.a)
+    if not b.exists():
+        b = _resolve_run(args, args.b)
+    info = side_by_side(a, b, Path(args.out))
+    return emit(args, {"status": "ok", **info})
+
+
 def cmd_animqa(args):
     """(0.5.1) Animation Quality Suite — evidence only, never artistic approval."""
     from .animqa import analyze_run, regression_compare
@@ -622,6 +634,8 @@ def build_parser():
         s = sub.add_parser(nm, parents=[common], help=hlp); s.add_argument("run"); s.set_defaults(fn=fn)
     s = sub.add_parser("compare", parents=[common], help="diff two runs (versions, voices, assets, timing, frames, outputs)")
     s.add_argument("run_a"); s.add_argument("run_b"); s.set_defaults(fn=cmd_compare)
+    s = sub.add_parser("compare-video", parents=[common], help="(0.9) side-by-side video of two runs or a run and a reference file")
+    s.add_argument("a"); s.add_argument("b"); s.add_argument("--out", required=True); s.set_defaults(fn=cmd_compare_video)
     s = sub.add_parser("replay", parents=[common], help="re-execute a run from its input snapshot with a cold cache and verify output hashes")
     s.add_argument("run"); s.add_argument("--keep-cache", action="store_true"); s.set_defaults(fn=cmd_replay)
     s = sub.add_parser("rerender", parents=[common], help="new run (lineage) re-rendering selected shots/stages; everything else from cache")

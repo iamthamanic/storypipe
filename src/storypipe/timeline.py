@@ -198,7 +198,7 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
                 row["intensity"] = ev["intensity"]
             for k in ("action", "index", "keys", "loop", "requested", "ease_frames", "end", "persist", "curve",
                       "contact_anchor", "contact_target", "target_xy", "tolerance_px", "kind",
-                      "seat_local", "contact_role"):
+                      "seat_local", "contact_role", "anchor", "sfx"):
                 if ev.get(k) is not None:
                     row[k] = ev[k]
             events.append(row)
@@ -210,8 +210,12 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
             a = max(ts["start_frame"], min(resolve_anchor(c["at"], ln, sh, sr, step), ts["end_frame"] - 1))
             if a < prev:
                 raise StoryPipeError("CUT_ORDER", f"{sh['shot_id']}: cut {i} starts before the previous set-up", stage="compile")
-            cuts.append({"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
-                         "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"})
+            cut_row = {"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
+                       "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"}
+            for k in ("background", "actors", "hide_actors", "props", "region_camera", "transition", "transition_ms"):
+                if c.get(k) is not None:
+                    cut_row[k] = c[k]
+            cuts.append(cut_row)
             prev = a
     for e in events:
         if e["channel"] == "cut_to_black" and e["shot_id"] == shots[-1]["shot_id"]:
@@ -507,8 +511,17 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
         Ff = sample("face", F, iid)
         c = Ff * step + step // 2
         vis = "X"
+        role = a.get("role")
         for ln in tl["lines"]:
-            if ln["speaker"] == iid and ln["start_sample"] <= c < ln["end_sample"] and ln["shot_id"] == sh["shot_id"]:
+            if ln["shot_id"] != sh["shot_id"] or not (ln["start_sample"] <= c < ln["end_sample"]):
+                continue
+            turns = ln.get("speaker_turns") or []
+            if turns:
+                turn = next((t for t in turns if t["start_sample"] <= c < t["end_sample"]), None)
+                speaking = bool(turn) and turn.get("role") == role
+            else:
+                speaking = ln["speaker"] == iid
+            if speaking:
                 for cu in ln["mouth_cues"]:
                     if cu["start_sample"] <= c < cu["end_sample"]:
                         vis = cu["viseme"]
@@ -533,6 +546,11 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
             row["exposed_from"] = Fb
         return row
     actors = [actor_row(a, f, active) for a in sh["actors"]]
+    seq = {}
+    for e in tl.get("events", []):
+        if e["channel"] == "sequence" and e["start_frame"] <= f:
+            seq[str(e.get("target") or e["value"])] = e["start_frame"]
+    rhythm = [e for e in tl.get("events", []) if e["channel"] == "rhythm" and e["start_frame"] <= f < e["end_frame"]]
     cap = next((c for c in tl["captions"] if c["start_frame"] <= f < c["end_frame"]), None)
     zoom = 1.0
     Fc = sample("camera", f)
@@ -554,7 +572,11 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
         zoom = zoom + (float(e["value"]) - zoom) * k
     out = {"frame": f, "black": False, "shot_index": si, "shot_id": sh["shot_id"], "shot_frame": f - ts["start_frame"],
            "actors": actors, "caption": cap, "zoom": zoom,
-           "effects": [e["value"] for e in active if e["channel"] == "effect"]}
+           "effects": [e["value"] for e in active if e["channel"] == "effect"],
+           **({"sequence_starts": seq} if seq else {}),
+           **({"rhythm": rhythm} if rhythm else {}),
+           **({"overlays": [e for e in active if e["channel"] == "overlay"]} if any(e["channel"] == "overlay" for e in active) else {}),
+           **({"shimmer": [e for e in active if e["channel"] == "shimmer"]} if any(e["channel"] == "shimmer" for e in active) else {})}
     cut = None
     for c in tl.get("cuts", []):
         if c["shot_id"] == sh["shot_id"] and c["start_frame"] <= f:

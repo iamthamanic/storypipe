@@ -18,11 +18,17 @@ def engine_identity() -> dict:
     except ImportError:
         pass
     here = Path(__file__).resolve().parent
-    try:
-        c = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
-        if c.returncode == 0:
-            d = subprocess.run(["git", "-C", str(here), "status", "--porcelain", "--", "."], capture_output=True, text=True, timeout=5)
-            info.update(git_commit=c.stdout.strip(), git_dirty=bool(d.stdout.strip()), source="git-checkout")
-    except (OSError, subprocess.SubprocessError):
-        pass
+    roots = [here, *here.parents]
+    for root in roots:
+        if not (root / ".git").exists() and root != here:
+            continue
+        try:
+            c = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
+            if c.returncode == 0 and c.stdout.strip():
+                d = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "src/storypipe"],
+                                   capture_output=True, text=True, timeout=5)
+                info.update(git_commit=c.stdout.strip(), git_dirty=bool(d.stdout.strip()), source="git-checkout")
+                break
+        except (OSError, subprocess.SubprocessError):
+            continue
     return info

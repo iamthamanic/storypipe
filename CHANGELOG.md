@@ -16,9 +16,16 @@ Contract **3.8** (optional fields only). Series content is not hardcoded.
 - Format time-base checks at validate (25/25 fps allowed; delivery_fps must be a multiple of animation_fps).
 - Usage: `docs/SPLITSCREEN.md`. Tests use synthetic FFmpeg media.
 
-### Not in 0.9.0
-- Region camera push-in / Dutch (E6), composition cuts (E7), cartoon-only shot crossfades (E8), painted PNG rigs (E10),
-  anchored overlays / shimmer (E11), event-started sequences (E12), phone encode and side-by-side video (E14).
+- Region camera (E6): `layout.regions.<cartoon>.canvas` plus shot/cut `region_camera` `{from, to, curve}` for zoom, pan,
+  push-in and Dutch rotation. Dutch frames are scaled so the crop stays filled.
+- Composition cuts (E7): `shot.cuts[]` may change `background`, visible `actors` / `hide_actors`, `props`, and `region_camera`.
+- Cartoon crossfades (E8): `transition: crossfade` and `transition_ms` (defaults 160 ms / insert 60 ms via the plan). Duration unchanged.
+- Speaker turns (E9): `lines[].speaker_turns [{speaker, word_start, word_end}]`; only the active turn's character lip-syncs.
+- Painted PNG rigs (E10): rig base, eyes, mouths, layers and part variants may be RGBA PNG; SVG rigs unchanged.
+- Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
+- Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
+- Phone output and compare video (E14): optional `encode.phone`; `storypipe compare-video <a> <b> --out file.mp4`.
+- E1: `storypipe version` reports the git commit from a source checkout; project `format` fields are schema-checked.
 
 ## [0.8.1] - unreleased (feat/animation-quality-foundation)
 

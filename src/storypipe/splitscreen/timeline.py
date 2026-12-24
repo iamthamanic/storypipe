@@ -49,9 +49,20 @@ def compile_source_timeline(plan: dict, utts: dict, aligns: dict, project, episo
             cues = [dict(c, start_sample=c["start_sample"] + origin, end_sample=c["end_sample"] + origin)
                     for c in cues_all if c["end_sample"] + origin > t0 and c["start_sample"] + origin < t1]
             sh = shots_by_line[ln["id"]]
-            lines_out.append({"line_id": ln["id"], "shot_id": sh["shot_id"], "speaker": sh["speaker"],
-                              "role": ln["speaker"], "text": ln["text"], "block_id": blk["id"],
-                              "start_sample": t0, "end_sample": t1, "words": words, "mouth_cues": cues})
+            row = {"line_id": ln["id"], "shot_id": sh["shot_id"], "speaker": sh["speaker"],
+                   "role": ln["speaker"], "text": ln["text"], "block_id": blk["id"],
+                   "start_sample": t0, "end_sample": t1, "words": words, "mouth_cues": cues}
+            turns = ln.get("speaker_turns") or sh.get("speaker_turns")
+            if turns:
+                resolved = []
+                for t in turns:
+                    a_i, b_i = int(t["word_start"]), int(t["word_end"])
+                    if not (0 <= a_i < b_i <= len(words)):
+                        raise StoryPipeError("SPEAKER_TURN", f"{ln['id']}: speaker turn word range {t} out of range", stage="compile")
+                    resolved.append({"role": t["speaker"], "word_start": a_i, "word_end": b_i,
+                                     "start_sample": words[a_i]["start_sample"], "end_sample": words[b_i - 1]["end_sample"]})
+                row["speaker_turns"] = resolved
+            lines_out.append(row)
     order = [s["line_id"] for s in shots_src]
     lines_out.sort(key=lambda ln: order.index(ln["line_id"]))
     speech_end = placed[-1]["start_sample"] + placed[-1]["samples"]
@@ -118,10 +129,29 @@ def compile_source_timeline(plan: dict, utts: dict, aligns: dict, project, episo
                 row["intensity"] = ev["intensity"]
             for k in ("action", "index", "keys", "loop", "requested", "ease_frames", "end", "persist", "curve",
                       "contact_anchor", "contact_target", "target_xy", "tolerance_px", "kind",
-                      "seat_local", "contact_role"):
+                      "seat_local", "contact_role", "anchor", "sfx"):
                 if ev.get(k) is not None:
                     row[k] = ev[k]
             events.append(row)
+            if ev["channel"] == "rhythm":
+                hz = float(ev["value"])
+                if hz <= 0:
+                    raise StoryPipeError("RHYTHM", f"{sh['shot_id']}: rhythm value must be Hz > 0", stage="compile")
+                period = max(1, int(round(fps / hz)))
+                f0, f1 = row["start_frame"], row["end_frame"]
+                peak = f0
+                n = 0
+                while peak < f1:
+                    if ev.get("sfx"):
+                        events.append({"shot_id": sh["shot_id"], "channel": "sfx", "target": None, "value": ev["sfx"],
+                                       "start_frame": peak, "end_frame": min(f1, peak + 1), "anchor": ev["at"],
+                                       "index": 1000 + n, "intensity": ev.get("intensity", 1.0)})
+                    if ev.get("target"):
+                        events.append({"shot_id": sh["shot_id"], "channel": "body", "target": ev["target"], "value": "bounce",
+                                       "start_frame": peak, "end_frame": min(f1, peak + max(1, period // 3)),
+                                       "anchor": ev["at"], "index": 2000 + n, "intensity": ev.get("intensity", 1.0)})
+                    peak += period
+                    n += 1
     cuts = []
     for sh in shots_src:
         ln, ts = line_by_id[sh["line_id"]], shot_t[sh["shot_id"]]
@@ -130,8 +160,12 @@ def compile_source_timeline(plan: dict, utts: dict, aligns: dict, project, episo
             a = max(ts["start_frame"], min(resolve_anchor(c["at"], ln, sh, sr, step), ts["end_frame"] - 1))
             if a < prev:
                 raise StoryPipeError("CUT_ORDER", f"{sh['shot_id']}: cut {i} starts before the previous set-up", stage="compile")
-            cuts.append({"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
-                         "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"})
+            cut_row = {"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
+                       "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"}
+            for k in ("background", "actors", "hide_actors", "props", "region_camera", "transition", "transition_ms"):
+                if c.get(k) is not None:
+                    cut_row[k] = c[k]
+            cuts.append(cut_row)
             prev = a
     bl = d["blink"]
     no_blink = set(bl.get("skip_expressions", []))

@@ -859,6 +859,15 @@ class Production:
                 r["result"] = {"command": " ".join(info["command"][:6]) + " ...", "frames_in": info["frames_in"]}
             r["outputs"] = [out]
         self.state["mp4"] = out
+        phone = (self.project.data.get("encode") or {}).get("phone")
+        if phone:
+            from .splitscreen.deliver import encode_phone
+            pout = self.deliverable("mp4").with_name(self.deliverable("mp4").stem + "_phone.mp4")
+            with self.tr.step("encode", "phone_h264_faststart", encode_phone, params=phone) as r:
+                info = encode_phone(out, pout, self.project)
+                r["outputs"] = [pout]
+                r["result"] = {k: info[k] for k in ("crf", "faststart", "bytes")}
+            self.state["phone_mp4"] = pout
 
     def s_verify(self):
         tl, fm = self.state["tl"], self.project.fmt

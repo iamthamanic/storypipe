@@ -11,7 +11,7 @@ Machine-readable sources:
 
 ## Versioning
 Every document carries `schema_version` as MAJOR.MINOR. The engine rejects majors it does not know. A minor version only
-adds optional fields. episode_plan is major **3** (current minor **3.8**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
+adds optional fields. episode_plan is major **3** (current minor **3.9**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
 project, voices (legacy), substitutions, library_manifest, **voice** and **character** are major **1**.
 
 ## Three stages
@@ -224,6 +224,12 @@ KEY = { "pose", "frames"?: 4, "kind"?: key|start|anticipation|breakdown|switch|i
   `cache/frames_diverged/` (reported).
 - **Review profiles:** `produce --draft` (Production `review_profile="draft"`) skips the visibility counterfactual and
   Whisper; those checks and a `review_profile` check are `not_evaluated`, so a draft is never a final candidate.
+
+## Contract 3.9 additions (0.9.0; optional, backwards compatible)
+
+- `lines[].speaker_turns`, `shots[].region_camera` / `transition_ms`, composition fields on `shot.cuts`.
+- Channels `overlay`, `shimmer`, `sequence`, `rhythm`.
+- Painted rig art may be PNG. See `docs/SPLITSCREEN.md`.
 
 ## Contract 3.8 additions (0.9.0; optional, backwards compatible)
 

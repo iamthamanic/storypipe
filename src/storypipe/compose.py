@@ -270,7 +270,8 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             used.add(aid)
         g = ET.SubElement(parent, tag("g"), {"transform": transform} if transform else {})
         if e.get("raster"):  # (0.8) typed raster layer / prop: engine-made <image> of the verified PNG (sequence frame)
-            g.append(raster.image_element(library, e, int(state.get("frame", 0)), prefix))
+            start = (state.get("sequence_starts") or {}).get(aid) or (state.get("sequence_starts") or {}).get(aid.split("/")[1] if "/" in aid else aid)
+            g.append(raster.image_element(library, e, int(state.get("frame", 0)), prefix, start))
         else:
             append_parts(g, p, prefix)
         return g
@@ -316,6 +317,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             if i not in managed and m[0] == "world" and attach(p) and p["layout"].get("z", "front") == "behind":
                 add(world, p["asset_id"], f"p{n}_{i}", f"translate({m[2]:.2f} {m[3]:.2f}) scale({m[1]:.4f})")
         sa = next(x for x in state["actors"] if x["instance_id"] == a["instance_id"])
+        sa = {**sa, "frame": int(state.get("frame", 0))}
         before = {id(c) for c in world}
         posed[a["instance_id"]] = pose_actor(world, a, sa, f"a{n}", project, library, used, talk_cfg)
         for anchor, indices in held_by.get(a["instance_id"], {}).items():
@@ -434,6 +436,8 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
     e, pth = library.resolve(a["base"])
     if used is not None:
         used.add(a["base"])
+    if e.get("raster"):  # (0.9) painted PNG rig: layered rasters, viseme/blink swaps, whole-figure motion
+        return _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig, s, tx, ty)
     gb = ET.SubElement(inner, tag("g"))
     append_parts(gb, pth, f"{pre}b")
     Wm = rm.file_wrapper(read_svg(pth))
@@ -561,6 +565,74 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
                 eg.set("transform", f"translate({gz['dx'] * fx * 1.3:.2f} {gz['dy'] * fy * 1.3:.2f})")
             mg.set("transform", f"translate({gz['dx'] * fx * 0.6:.2f} {gz['dy'] * fy * 0.4:.2f})")
     return {"group": g, "A": (s, tx, ty), "W": Wm, "res": res, "rig": rig, "angle": a["angle"], "head_view": head_view}
+
+
+def _place_raster(parent, library, aid, prefix, used, frame=0):
+    e, _p = library.resolve(aid)
+    if used is not None:
+        used.add(aid)
+    if e.get("raster"):
+        parent.append(raster.image_element(library, e, frame, prefix))
+        return e
+    append_parts(parent, library.resolve(aid)[1], prefix)
+    return e
+
+
+def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig, s, tx, ty) -> dict:
+    """(0.9 / E10) painted multi-layer rig: PNG base + optional named layers, PNG eyes/mouths, pose part swaps,
+    whole-figure procedural motion. SVG skeleton posing is not applied (no part ids)."""
+    frame = int((sa or {}).get("frame") or 0)
+    gb = ET.SubElement(inner, tag("g"))
+    _place_raster(gb, library, a["base"], f"{pre}b", used, frame)
+    view = a["angle"]
+    layers = ((rig.get("angles") or {}).get(view) or {}).get("layers") or rig.get("layers") or []
+    pz = sa.get("pose") or {}
+    spec = {}
+    try:
+        from . import rigmotion as _rm
+        spec = _rm.pose_spec(rig, pz.get("to", a.get("pose")), view) or {}
+    except Exception:
+        spec = {}
+    swaps = spec.get("parts") or {}
+    for i, layer in enumerate(layers):
+        name = layer.get("name") or f"layer{i}"
+        art = layer.get("art")
+        if name in swaps and swaps[name]:
+            art = swaps[name] if str(swaps[name]).endswith(".png") else art
+            aid_try = f"character/{a['rig']}/{view}/part/{name}/{swaps[name]}"
+            if library.has(aid_try):
+                _place_raster(gb, library, aid_try, f"{pre}p{i}", used, frame)
+                continue
+        if not art:
+            continue
+        aid = f"character/{a['rig']}/{view}/layer/{name}"
+        if library.has(aid):
+            _place_raster(gb, library, aid, f"{pre}p{i}", used, frame)
+    gx, gy = rig.get("ground", [150, 434])
+    res = {"root": rm.I, "head": rm.I, "upper": rm.I, "hands": {}, "wrists": {}}
+    if sa.get("body"):
+        mot = rm.motion(sa["body"], 0, walk_cfg=(rig.get("cycles") or {}).get("walk"))
+        m = rm.mul(rm.motion_matrix(mot, gx, gy), rm.R(mot["torso"] + 0.5 * mot["head"], gx, gy))
+        res = {**res, "root": m, "head": m, "upper": m}
+        if not rm.is_identity(m):
+            inner.set("transform", rm.svg(m))
+    if view != "back":
+        pre_id = f"character/{a['rig']}/{view}"
+        eyes = sa.get("eyes") or a.get("expression") or "neutral"
+        if eyes == "blink" and not library.has(f"{pre_id}/eyes/blink"):
+            eyes = a.get("expression") or "neutral"
+        if library.has(f"{pre_id}/eyes/{eyes}"):
+            eg = ET.SubElement(inner, tag("g"))
+            _place_raster(eg, library, f"{pre_id}/eyes/{eyes}", f"{pre}e", used, frame)
+        mouth_id = mouth_asset_id(rig, pre_id, sa.get("mood") or a.get("expression") or "neutral", sa.get("viseme") or "X", library)
+        if library.has(mouth_id):
+            mg = ET.SubElement(inner, tag("g"))
+            _place_raster(mg, library, mouth_id, f"{pre}m", used, frame)
+    e = library.get(a["base"])
+    vb = e.get("viewBox") or [0, 0, 300, 460]
+    Wm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    return {"group": g, "A": (s, tx, ty), "W": Wm, "res": res, "rig": rig, "angle": view, "head_view": view, "raster": True,
+            "viewBox": vb}
 
 
 def apply_drift_secondary(spec: dict, drift: dict | None, secondary: dict | None) -> dict:
@@ -874,7 +946,25 @@ def effective_shot(sh: dict, st: dict) -> dict:
     if c is None or not sh.get("cuts"):
         return sh
     cut = sh["cuts"][c]
-    return {**sh, "camera": cut["camera"], "focus": cut.get("focus") or sh["focus"], "cut_id": cut.get("id")}
+    out = {**sh, "camera": cut["camera"], "focus": cut.get("focus") or sh["focus"], "cut_id": cut.get("id")}
+    if cut.get("background"):
+        out["background"] = cut["background"]
+    if cut.get("actors") is not None:
+        want = set(cut["actors"])
+        out["actors"] = [a for a in sh["actors"] if a["instance_id"] in want or a.get("role") in want]
+    if cut.get("hide_actors"):
+        hide = set(cut["hide_actors"])
+        out["actors"] = [a for a in out["actors"] if a["instance_id"] not in hide and a.get("role") not in hide]
+    if cut.get("props") is not None:
+        wantp = set(cut["props"])
+        out["props"] = [p for p in sh.get("props", []) if (p.get("prop_id") or p.get("requested")) in wantp]
+    if cut.get("region_camera"):
+        out["region_camera"] = cut["region_camera"]
+    if cut.get("transition"):
+        out["transition"] = cut["transition"]
+    if cut.get("transition_ms") is not None:
+        out["transition_ms"] = cut["transition_ms"]
+    return out
 
 
 def live_prop_focus(es: dict, st: dict, project, library) -> dict | None:

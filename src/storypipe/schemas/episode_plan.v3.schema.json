@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0-3.8 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.9 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -362,6 +362,20 @@
           }
          }
         },
+        "speaker_turns": {
+         "type": "array",
+         "description": "(3.9) speaker changes inside this line; lip-sync follows the turn whose word range is active",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["speaker", "word_start", "word_end"],
+          "properties": {
+           "speaker": {"type": "string"},
+           "word_start": {"type": "integer", "minimum": 0},
+           "word_end": {"type": "integer", "minimum": 1}
+          }
+         }
+        },
         "action": {
          "type": "string",
          "description": "(3.2) action id realised by this line's pose"
@@ -407,6 +421,16 @@
         "transition": {
          "type": "string",
          "default": "hard_cut"
+        },
+        "transition_ms": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 2000,
+         "description": "(3.9) cartoon crossfade duration; 0 or hard_cut keeps a hard cut; total duration unchanged"
+        },
+        "region_camera": {
+         "type": "object",
+         "description": "(3.9) cartoon region camera: canvas, from/to {zoom, cx, cy, rot}, curve"
         },
         "emotion": {
          "type": "string"
@@ -545,7 +569,11 @@
              "pose",
              "prop",
              "sfx",
-             "view"
+             "view",
+             "overlay",
+             "shimmer",
+             "sequence",
+             "rhythm"
             ]
            },
            "target": {
@@ -564,6 +592,14 @@
             "minimum": 0,
             "maximum": 3,
             "description": "(3.2) body motion amplitude multiplier (default 1)"
+           },
+           "anchor": {
+            "type": "string",
+            "description": "(3.9) overlay anchor on the target actor: hip | head | ground | neck | rig anchor name"
+           },
+           "sfx": {
+            "type": "string",
+            "description": "(3.9) rhythm: library sfx id repeated on each peak"
            },
            "action": {
             "type": "string",
@@ -774,6 +810,35 @@
            },
            "action": {
             "type": "string"
+           },
+           "background": {
+            "type": "object",
+            "description": "(3.9) composition cut: replace the block background"
+           },
+           "actors": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "(3.9) visible actor instance ids or roles for this set-up"
+           },
+           "hide_actors": {
+            "type": "array",
+            "items": {"type": "string"}
+           },
+           "props": {
+            "type": "array",
+            "items": {"type": "string"}
+           },
+           "region_camera": {
+            "type": "object",
+            "description": "(3.9) region camera from/to zoom, centre, rotation"
+           },
+           "transition": {
+            "type": "string"
+           },
+           "transition_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
            }
           },
           "additionalProperties": false

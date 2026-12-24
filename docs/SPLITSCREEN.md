@@ -1,9 +1,9 @@
 # Split-screen productions (engine 0.9, optional)
 
-The split-screen feature is off unless a series project or plan turns it on. Existing full-frame plans keep the 0.8 path.
+The split-screen feature is off unless a series project or plan turns it on. Existing full-frame plans keep the previous path.
 
-Series content (characters, badge colours, block lists, crop positions) stays in the series project. The engine only
-registers source media, cuts in source time, composites named regions, and draws speaker badges.
+Series content (characters, badge colours, block lists, crop positions) stays in the series project. The engine registers
+source media, cuts in source time, composites named regions, and draws speaker badges.
 
 ## Enable it
 
@@ -16,12 +16,14 @@ registers source media, cuts in source time, composites named regions, and draws
   "layout": {
     "id": "split_vertical",
     "regions": {
-      "top": {"x": 0, "y": 0, "w": 1080, "h": 960, "kind": "cartoon"},
+      "top": {"x": 0, "y": 0, "w": 1080, "h": 960, "kind": "cartoon", "canvas": [1240, 1100]},
       "bottom": {"x": 0, "y": 960, "w": 1080, "h": 960, "kind": "source_video"}
     },
     "seam": {"y": 958, "height": 4, "color": "#E6B84C"}
   },
-  "source_edit": {"crossfade_ms": 180, "crossfade_curve": "triangle", "hold_ms": 600},
+  "source_edit": {"crossfade_ms": 180, "crossfade_curve": "triangle", "hold_ms": 600, "cartoon_crossfade_ms": 160},
+  "encode": {"crf": 18, "preset": "medium", "audio_bitrate": "192k",
+             "phone": {"crf": 23, "audio_bitrate": "128k"}},
   "captions": {
     "style": "speaker_badge",
     "speakers": {
@@ -42,11 +44,13 @@ Library manifest:
 
 Then `storypipe assets index`. Paths must stay inside the library root. A missing or changed file fails preflight.
 
-## Plan (contract 3.8)
+Painted characters may use RGBA PNG for `angles.<view>.base`, `eyes`, `mouths`, and optional `layers`.
+
+## Plan (contract 3.9)
 
 ```json
 {
-  "schema_version": "3.8",
+  "schema_version": "3.9",
   "cast": {
     "HOST": {"rig": "host", "species": "human", "voice_profile": "host.en", "character": "host"},
     "GM": {"rig": "host", "species": "human", "voice_profile": "gm.en", "character": "host", "offscreen": true}
@@ -57,20 +61,45 @@ Then `storypipe assets index`. Paths must stay inside the library root. A missin
     "hold_ms": 400,
     "blocks": [
       {"id": "B1", "source_in_s": 0.4, "source_out_s": 2.0,
-       "crops": [{"at_s": 0.0, "x": 420, "y": 40, "w": 1080, "h": 960}]},
-      {"id": "B2", "source_in_s": 3.0, "source_out_s": 4.6,
-       "crops": [{"at_s": 0.0, "x": 200, "y": 40, "w": 1080, "h": 960},
-                 {"at_s": 0.8, "x": 0, "y": 40, "w": 1080, "h": 960}]}
+       "crops": [{"at_s": 0.0, "x": 420, "y": 40, "w": 1080, "h": 960}]}
     ]
-  }
+  },
+  "blocks": [{
+    "lines": [{
+      "id": "L1", "speaker": "HOST", "text": "Look at this.",
+      "speaker_turns": [
+        {"speaker": "GM", "word_start": 0, "word_end": 1},
+        {"speaker": "HOST", "word_start": 1, "word_end": 3}
+      ]
+    }],
+    "shots": [{
+      "id": "S1", "line_id": "L1", "camera": "wide",
+      "transition": "crossfade", "transition_ms": 160,
+      "region_camera": {
+        "from": {"zoom": 1.04, "cx": 620, "cy": 550, "rot": -2.4},
+        "to": {"zoom": 1.10, "cx": 620, "cy": 540, "rot": -0.8},
+        "curve": "ease_in_out"
+      },
+      "cuts": [{"at": {"line_id": "L1", "edge": "word_start", "word_index": 1},
+                "camera": "cu", "actors": ["h"], "transition_ms": 60}],
+      "events": [
+        {"at": {"line_id": "L1", "edge": "start"}, "channel": "overlay", "target": "h",
+         "value": "mosaic", "anchor": "hip"},
+        {"at": {"line_id": "L1", "edge": "start"}, "channel": "shimmer", "target": "h", "value": "streak",
+         "duration_frames": 12},
+        {"at": {"line_id": "L1", "edge": "start"}, "channel": "sequence", "target": "drip", "value": "start"},
+        {"at": {"line_id": "L1", "edge": "start"}, "channel": "rhythm", "target": "h", "value": 1.75,
+         "sfx": "heartbeat", "duration_frames": 40}
+      ]
+    }]
+  }]
 }
 ```
 
 `source_in_s` / `source_out_s` are authored timestamps in the source media, not output-time estimates. Blocks whose
-source ranges touch (`out` of one equals `in` of the next) play through with no crossfade. Other joins use the configured
-crossfade (default 180 ms) on both the original stereo audio and the live picture.
+source ranges touch play through with no crossfade. Other joins use the configured audio/live crossfade.
 
-An `offscreen` role needs no actor in the block. On-screen mouths stay closed while that role speaks.
+An `offscreen` role needs no actor in the block. `speaker_turns` keep every other on-screen mouth closed.
 
 ## Run
 
@@ -78,12 +107,13 @@ An `offscreen` role needs no actor in the block. On-screen mouths stay closed wh
 storypipe contract validate episodes/split.plan.json --project <series>
 storypipe preflight episodes/split.plan.json --project <series>
 storypipe produce episodes/split.plan.json --project <series> --local-only
+storypipe compare-video <runA> <runB-or-reference.mp4> --out review/sbs.mp4
 ```
 
 The tests build a synthetic source clip with FFmpeg; real series media is not required to exercise the feature.
 
-## Not in this release
+## Limits
 
-Region camera push-in / Dutch (E6), composition cuts inside a line (E7), cartoon-only shot crossfades (E8), painted PNG
-rigs (E10), anchored mosaic / shimmer (E11), event-started sequences and rhythm coupling (E12), phone encode + side-by-side
-video (E14).
+- Painted PNG rigs get whole-figure procedural motion and viseme/blink swaps. SVG skeleton joint posing still needs SVG part ids.
+- Shimmer uses the cartoon figure against its corner background as the silhouette unless a later mask asset is added.
+- Phone size depends on duration and CRF; the 20 MB / 62 s figure is a target, not a hard encode cap.

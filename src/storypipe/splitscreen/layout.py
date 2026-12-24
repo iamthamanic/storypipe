@@ -46,6 +46,10 @@ def load_layout(project) -> dict:
                 "color": s.get("color") or DEFAULT_SEAM_COLOR}
         if seam["height"] <= 0:
             raise StoryPipeError("LAYOUT_INVALID", "seam height must be positive", stage="validate")
+    cartoon = next(r for r in regions.values() if r["kind"] == "cartoon")
+    src_reg = next((regions_in[n] for n, r in regions.items() if r["kind"] == "cartoon"), {})
+    if src_reg.get("canvas"):
+        cartoon["canvas"] = [int(src_reg["canvas"][0]), int(src_reg["canvas"][1])]
     return {"id": raw.get("id") or "split", "regions": regions, "seam": seam,
             "width": W, "height": H}
 
@@ -57,6 +61,8 @@ def scale_layout(layout: dict, scale: float) -> dict:
     for name, r in layout["regions"].items():
         regions[name] = {**r, "x": int(round(r["x"] * scale)), "y": int(round(r["y"] * scale)),
                          "w": max(1, int(round(r["w"] * scale))), "h": max(1, int(round(r["h"] * scale)))}
+        if r.get("canvas"):
+            regions[name]["canvas"] = [max(1, int(round(r["canvas"][0] * scale))), max(1, int(round(r["canvas"][1] * scale)))]
     seam = None
     if layout.get("seam"):
         s = layout["seam"]

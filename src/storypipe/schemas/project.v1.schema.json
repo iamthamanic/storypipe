@@ -44,7 +44,16 @@
       }
     },
     "format": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "animation_fps": {"type": "integer", "minimum": 1},
+        "delivery_fps": {"type": "integer", "minimum": 1},
+        "sample_rate": {"type": "integer", "minimum": 1},
+        "preview_width": {"type": "integer", "minimum": 1},
+        "audio_channels": {"type": "integer", "minimum": 1}
+      }
     },
     "captions": {
       "type": "object"
