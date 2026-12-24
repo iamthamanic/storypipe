@@ -104,6 +104,15 @@ class Library:
                                 viewBox=r.get("canvas", [0, 0, 300, 460]),
                                 status=o.get("status", r.get("status", "draft")),
                                 source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
+            for view, table in (r.get("painted_parts") or {}).items():  # (0.9) painted PNG parts with pivot/parent
+                if not isinstance(table, dict):
+                    continue
+                for part, spec in table.items():
+                    if isinstance(spec, dict) and spec.get("art"):
+                        add(f"character/{rig}/{view}/painted/{part}", spec["art"], "part",
+                            f"{rig} painted part {part} at {view}", layer=10, rig=rig, angle=view,
+                            viewBox=r.get("canvas", [0, 0, 300, 460]), status=r.get("status", "draft"),
+                            source=r.get("source", m.get("default_source", "unspecified")))
             for part, variants in (r.get("parts") or {}).items():  # (0.4) drawing variants of a part (pose/cycle swaps)
                 for variant, by_angle in variants.items():
                     for angle, rel in (by_angle.items() if isinstance(by_angle, dict) else [("*", by_angle)]):

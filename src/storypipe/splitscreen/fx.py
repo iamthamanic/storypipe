@@ -7,6 +7,14 @@ def actor_anchor(shot: dict, state: dict, actor_id: str, anchor: str, W: int, H:
     if not a:
         return None
     rig = library.rig(a["rig"])
+    painted = ((state or {}).get("painted") or {}).get(actor_id)
+    if painted:
+        from ..painted import anchor_rig
+        hit = anchor_rig(painted, rig, a["angle"], anchor)
+        if hit:
+            from ..compose import actor_matrix
+            s, tx, ty = actor_matrix(a, rig, W, H)
+            return tx + hit[0] * s, ty + hit[1] * s
     anchors = rig.get("anchors") or {}
     if anchor in anchors:
         at = (anchors[anchor].get("at") or {}).get(a["angle"]) or anchors[anchor].get("at")

@@ -249,7 +249,11 @@ def render_feature_frames(prod, frames: list[int]) -> tuple[dict, dict]:
             return svg_memo[f]
         sh0 = plan["shots"][st["shot_index"]]
         sh, cam = frame_camera(sh0, st, rproj, prod.library, cams, tl=tl, plan=plan)
-        svg = compose_svg(sh, st, cam, rproj, prod.library, prod.state.setdefault("used_assets", set()))
+        posed = {}
+        svg = compose_svg(sh, st, cam, rproj, prod.library, prod.state.setdefault("used_assets", set()), posed_out=posed)
+        painted = {iid: info.get("painted") for iid, info in posed.items() if info.get("painted")}
+        if painted:
+            st = {**st, "painted": painted}
         svg_memo[f] = (svg, st, sh, cam)
         return svg_memo[f]
 

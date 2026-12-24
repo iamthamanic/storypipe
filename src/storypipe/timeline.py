@@ -544,6 +544,9 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
                 row["secondary"] = sec
         if Fb != F:
             row["exposed_from"] = Fb
+        for e in active:
+            if e["channel"] == "clip" and e.get("target") == iid and e.get("keys") and any(k.get("painted") for k in e["keys"]):
+                row["painted_clip"] = {"keys": e["keys"], "t": f - e["start_frame"], "loop": bool(e.get("loop"))}
         return row
     actors = [actor_row(a, f, active) for a in sh["actors"]]
     seq = {}

@@ -623,6 +623,10 @@
               "pose": {
                "type": "string"
               },
+              "painted": {
+               "type": "object",
+               "description": "(3.9) painted PNG part transforms for this key: {part: {dx, dy, rot, sx, sy, opacity, detach}}"
+              },
               "frames": {
                "type": "integer",
                "minimum": 1

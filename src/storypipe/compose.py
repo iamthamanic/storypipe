@@ -436,7 +436,8 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
     e, pth = library.resolve(a["base"])
     if used is not None:
         used.add(a["base"])
-    if e.get("raster"):  # (0.9) painted PNG rig: layered rasters, viseme/blink swaps, whole-figure motion
+    if e.get("raster") or __import__("storypipe.painted", fromlist=["is_painted"]).is_painted(rig, a["angle"]):
+        # (0.9) painted PNG rig: layered rasters, or named parts with pivot/parent transforms
         return _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig, s, tx, ty)
     gb = ET.SubElement(inner, tag("g"))
     append_parts(gb, pth, f"{pre}b")
@@ -582,9 +583,12 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
     """(0.9 / E10) painted multi-layer rig: PNG base + optional named layers, PNG eyes/mouths, pose part swaps,
     whole-figure procedural motion. SVG skeleton posing is not applied (no part ids)."""
     frame = int((sa or {}).get("frame") or 0)
+    view = a["angle"]
+    from .painted import is_painted, resolve as resolve_painted
+    if is_painted(rig, view):
+        return _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view)
     gb = ET.SubElement(inner, tag("g"))
     _place_raster(gb, library, a["base"], f"{pre}b", used, frame)
-    view = a["angle"]
     layers = ((rig.get("angles") or {}).get(view) or {}).get("layers") or rig.get("layers") or []
     pz = sa.get("pose") or {}
     spec = {}
@@ -633,6 +637,36 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
     Wm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     return {"group": g, "A": (s, tx, ty), "W": Wm, "res": res, "rig": rig, "angle": view, "head_view": view, "raster": True,
             "viewBox": vb}
+
+
+def _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view) -> dict:
+    """Draw a painted part tree. Each part is placed by its parent-chain matrix (pivot, rotate, scale, opacity)."""
+    from .painted import resolve as resolve_painted
+    pz = sa.get("pose") or {}
+    clip = sa.get("painted_clip") or {}
+    resolved = resolve_painted(rig, view, pz.get("from"), pz.get("to", a.get("pose")), float(pz.get("w", 1.0)),
+                               clip.get("keys"), int(clip.get("t", 0)), frame, (pz.get("parts") if isinstance(pz.get("parts"), dict) else None))
+    # viseme / blink swap mouth and eye parts when those parts exist
+    if view != "back":
+        eyes = sa.get("eyes") or "neutral"
+        mouth = sa.get("viseme") or "X"
+        for role, variant in (("eyes", eyes), ("mouth", mouth)):
+            if role in resolved:
+                aid = f"character/{a['rig']}/{view}/{role}/{variant}"
+                if library.has(aid):
+                    resolved[role]["art_id"] = aid
+    for i, (name, part) in enumerate(resolved.items()):
+        if part["opacity"] <= 0.001:
+            continue
+        aid = part.get("art_id") or f"character/{a['rig']}/{view}/painted/{name}"
+        if not library.has(aid):
+            continue
+        pg = ET.SubElement(inner, tag("g"), {"transform": rm.svg(part["matrix"]),
+                                             "opacity": f"{part['opacity']:.3f}"})
+        _place_raster(pg, library, aid, f"{pre}{name}", used, frame)
+    res = {"root": rm.I, "head": rm.I, "upper": rm.I, "hands": {}, "wrists": {}, "painted": resolved}
+    return {"group": g, "A": (s, tx, ty), "W": rm.I, "res": res, "rig": rig, "angle": view, "head_view": view,
+            "raster": True, "painted": resolved}
 
 
 def apply_drift_secondary(spec: dict, drift: dict | None, secondary: dict | None) -> dict:

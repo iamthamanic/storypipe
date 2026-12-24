@@ -22,6 +22,10 @@ Contract **3.8** (optional fields only). Series content is not hardcoded.
 - Cartoon crossfades (E8): `transition: crossfade` and `transition_ms` (defaults 160 ms / insert 60 ms via the plan). Duration unchanged.
 - Speaker turns (E9): `lines[].speaker_turns [{speaker, word_start, word_end}]`; only the active turn's character lip-syncs.
 - Painted PNG rigs (E10): rig base, eyes, mouths, layers and part variants may be RGBA PNG; SVG rigs unchanged.
+- Painted part trees: `painted_parts.<view>.<part>` with art, pivot, parent, draw order, and per-part
+  translate/rotate/scale/opacity. Poses and clip keys may carry `painted` transforms. `painted_motion` applies
+  breathing, sway, tremble and delayed follow-through through the parent chain. Detached parts animate away
+  on their own path. Anchored overlays follow the transformed part anchor.
 - Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
 - Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
 - Phone output and compare video (E14): optional `encode.phone`; `storypipe compare-video <a> <b> --out file.mp4`.

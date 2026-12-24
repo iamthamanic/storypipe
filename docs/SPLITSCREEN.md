@@ -45,6 +45,26 @@ Library manifest:
 Then `storypipe assets index`. Paths must stay inside the library root. A missing or changed file fails preflight.
 
 Painted characters may use RGBA PNG for `angles.<view>.base`, `eyes`, `mouths`, and optional `layers`.
+A multi-part painted rig sets `painted_parts.<view>.<part>`:
+
+```json
+"painted_parts": {
+  "front": {
+    "torso": {"art": "rigs/fig/torso.png", "pivot": [18, 46], "at": [100, 180], "z": 10},
+    "arm": {"art": "rigs/fig/arm.png", "pivot": [2, 6], "at": [16, -20], "parent": "torso", "z": 20},
+    "vest": {"art": "rigs/fig/vest.png", "pivot": [14, 12], "at": [0, -16], "parent": "torso", "z": 15, "detachable": true}
+  }
+},
+"poses": {"arm_up": {"painted": {"arm": {"rot": -90}}}},
+"painted_motion": {
+  "torso": {"breathe_px": 3, "breathe_period": 20, "sway_deg": 2, "sway_period": 36},
+  "arm": {"follow": "torso", "delay": 2, "gain": 0.5}
+}
+```
+
+`at` is the rest position of the part pivot in the parent part's space. A clip key may include
+`painted.<part> {dx, dy, rot, sx, sy, opacity, detach}`. When `detach` is true the part leaves the parent
+and follows that path. Anchors `{part, at}` follow the posed part matrix.
 
 ## Plan (contract 3.9)
 
@@ -114,6 +134,7 @@ The tests build a synthetic source clip with FFmpeg; real series media is not re
 
 ## Limits
 
-- Painted PNG rigs get whole-figure procedural motion and viseme/blink swaps. SVG skeleton joint posing still needs SVG part ids.
+- Painted part trees cover pivot, parent follow, detach flight and overlay anchors. SVG skeleton joint posing still needs SVG part ids.
+- The older stacked-layer PNG path remains for rigs that only set `layers` and no `painted_parts`.
 - Shimmer uses the cartoon figure against its corner background as the silhouette unless a later mask asset is added.
 - Phone size depends on duration and CRF; the 20 MB / 62 s figure is a target, not a hard encode cap.
