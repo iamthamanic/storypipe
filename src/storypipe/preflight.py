@@ -158,6 +158,23 @@ def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -
             for e in shot.get("events", []):
                 if e["channel"] == "effect":
                     add(f"effect/{e['value']}", "effect", str(e["value"]), sid, f"effect/{e['value']}")
+    from .splitscreen.detect import active as _split_active
+    if _split_active(project, ep):
+        edit = ep.get("source_edit") or {}
+        mid = edit.get("media")
+        key = f"source/{mid or '?'}"
+        row = {"requirement": key, "kind": "source_media", "requested": mid, "shots": [], "optional": False}
+        try:
+            from .splitscreen.source import load_media
+            if not mid:
+                raise StoryPipeError("EDIT_INVALID", "source_edit.media is required")
+            entry, _p = load_media(library, mid)
+            row.update(status="approved" if entry.get("status") == "approved" else "present",
+                       asset_id=entry["id"], sha256=entry["sha256"], version=entry["version"],
+                       reason="source media present, hash verified")
+        except StoryPipeError as e:
+            row.update(status="missing", reason=e.message)
+        rows[key] = row
     items = sorted(rows.values(), key=lambda r: r["requirement"]) + voice_rows(ep, project, local_only, allow_remote)
     counts = {}
     for r in items:

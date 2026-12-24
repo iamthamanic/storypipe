@@ -110,6 +110,11 @@ def make_plan(ep: dict, project, library) -> dict:
     shots = []
     st_cfg = {**STAGING_DEFAULTS, **(d.get("staging") or {})}
     W, H = project.fmt["width"], project.fmt["height"]
+    from .splitscreen.detect import active as _split_active, cartoon_size as _cartoon_size
+    if _split_active(project, ep):
+        cs = _cartoon_size(project)
+        if cs:
+            W, H = cs
     corrections = []
     anim = resolve_animation(ep, project)
     for role, c in cast.items():  # retired rigs still render (old plans replay) but are flagged with their successor
@@ -124,8 +129,18 @@ def make_plan(ep: dict, project, library) -> dict:
         roles = {a["role"]: a for a in b["actors"]}
         for line, shot in zip(b["lines"], b["shots"]):
             where = shot["id"]
-            speaker = roles[line["speaker"]]
-            focus = roles.get(shot.get("focus"), speaker)
+            if line["speaker"] not in roles:
+                if not cast.get(line["speaker"], {}).get("offscreen"):
+                    raise StoryPipeError("SPEAKER_UNSTAGED", f"{where}: speaker {line['speaker']} not staged in block {b['id']}")
+                speaker = {"id": f"off_{line['speaker']}", "role": line["speaker"], "offscreen": True}
+            else:
+                speaker = roles[line["speaker"]]
+            if shot.get("focus") and shot["focus"] in roles:
+                focus = roles[shot["focus"]]
+            elif speaker.get("offscreen"):
+                focus = next(iter(roles.values()))
+            else:
+                focus = speaker
             cam_req = shot.get("camera") or d["default_camera"]
             cam = cov.need("camera", cam_req, cam_req in cams, where)
             actors = []

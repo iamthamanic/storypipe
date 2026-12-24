@@ -11,7 +11,7 @@ Machine-readable sources:
 
 ## Versioning
 Every document carries `schema_version` as MAJOR.MINOR. The engine rejects majors it does not know. A minor version only
-adds optional fields. episode_plan is major **3** (current minor **3.7**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
+adds optional fields. episode_plan is major **3** (current minor **3.8**). Major 2 is the StoryPipe v4 handoff draft, which must go through `storypipe import`.
 project, voices (legacy), substitutions, library_manifest, **voice** and **character** are major **1**.
 
 ## Three stages
@@ -224,6 +224,15 @@ KEY = { "pose", "frames"?: 4, "kind"?: key|start|anticipation|breakdown|switch|i
   `cache/frames_diverged/` (reported).
 - **Review profiles:** `produce --draft` (Production `review_profile="draft"`) skips the visibility counterfactual and
   Whisper; those checks and a `review_profile` check are `not_evaluated`, so a draft is never a final candidate.
+
+## Contract 3.8 additions (0.9.0; optional, backwards compatible)
+
+Split-screen is off unless the project or plan enables it. Details: `docs/SPLITSCREEN.md`.
+- `cast.<role>.offscreen`: the role may speak without a staged actor.
+- Plan `source_edit {media, blocks[{id, source_in_s, source_out_s, crops?}], crossfade_ms?, hold_ms?}`: authored
+  source-media timestamps, not output-time estimates.
+- Library `source_media.<id> {path}`: hashed local picture and sound.
+- Project `layout`, `features.splitscreen`, `captions.style=speaker_badge`.
 
 ## Registries (series data, engine schemas)
 - `registry/characters/<id>.json` (character.v1): `character_id, version, rig, species, views, expressions, poses, costumes,

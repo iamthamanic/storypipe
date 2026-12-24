@@ -9,7 +9,7 @@ from . import __version__
 from .errors import StoryPipeError
 
 SCHEMAS = {
-    "episode_plan": ("episode_plan.v3.schema.json", "3.7", "the one production input (authored episode/director plan + localization layer)"),
+    "episode_plan": ("episode_plan.v3.schema.json", "3.8", "the one production input (authored episode/director plan + localization layer)"),
     "project": ("project.v1.schema.json", "1.0", "series project config storypipe.project.json"),
     "voices": ("voices.v1.schema.json", "1.0", "LEGACY 0.1 speaker voice profiles; migrate with 'storypipe registry migrate-voices'"),
     "voice": ("voice.v1.schema.json", "1.0", "voice registry entry (registry/voices/<id>.json)"),
@@ -135,6 +135,14 @@ def capabilities(project=None, library=None) -> dict:
         "preflight_statuses": ["approved", "present", "compatible", "missing", "optional_absent", "blocked"],
         "asset_statuses": ["draft", "candidate", "approved"],
         "determinism": "same plan + project + library + voices + engine version + model hashes -> same frames/audio hashes (content-addressed caches)",
+        "splitscreen": {
+            "optional": "(0.9) inactive unless project features.splitscreen / layout.regions or plan source_edit is set",
+            "source_media": "library source_media.<id> {path, status}: hashed local picture+sound, fail closed on missing/changed files",
+            "source_edit": "plan source_edit {media, blocks[{id, source_in_s, source_out_s, crops?}], crossfade_ms, hold_ms}: original stereo kept, no per-line trim/normalize",
+            "layout": "project layout.regions {name: {x,y,w,h,kind: cartoon|source_video}} + seam {y, height, color}",
+            "offscreen": "cast.<role>.offscreen: speaker needs no staged actor; on-screen mouths stay closed",
+            "captions": "project captions.style=speaker_badge + captions.speakers.<ROLE> {label, color}: pill + badge above the seam",
+            "series_data": "characters, colours, block lists and crop positions stay in the series project"},
         "not_supported": ["limb poses on rigs without a skeleton (they get whole-body motion only)",
                           "lip-sync for overlapping speakers", "music bus (only sfx)", "multiple lines per shot (use cuts for several set-ups per line)",
                           "camera moves other than eased camera_zoom", "true 3D head turns (gaze = pupils/face shift; head_view swaps drawings)",

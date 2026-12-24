@@ -16,7 +16,7 @@
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",
-   "description": "major 3 (3.0-3.7 accepted); engines reject unknown majors"
+   "description": "major 3 (3.0-3.8 accepted); engines reject unknown majors"
   },
   "kind": {
    "const": "storypipe.episode_plan"
@@ -89,6 +89,10 @@
      "outfit": {
       "type": "string",
       "description": "(3.3) default outfit (wardrobe layer of the base rig) for this role"
+     },
+     "offscreen": {
+      "type": "boolean",
+      "description": "(3.8) speaker has no on-screen actor; lines of this role need not stage the role in the block"
      }
     }
    }
@@ -1055,6 +1059,47 @@
      },
      "note": {
       "type": "string"
+     }
+    }
+   }
+  },
+  "source_edit": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "(3.8) optional split-screen source-time edit list; absent = legacy per-line voice path",
+   "required": ["media", "blocks"],
+   "properties": {
+    "media": {"type": "string", "description": "library source_media id"},
+    "crossfade_ms": {"type": "integer", "minimum": 0, "maximum": 2000},
+    "crossfade_curve": {"enum": ["triangle", "linear"]},
+    "hold_ms": {"type": "integer", "minimum": 0},
+    "blocks": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source_in_s", "source_out_s"],
+      "properties": {
+       "id": {"type": "string"},
+       "source_in_s": {"type": "number", "minimum": 0, "description": "authored source-media timestamp, not an output-time estimate"},
+       "source_out_s": {"type": "number", "exclusiveMinimum": 0},
+       "crops": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": ["x"],
+         "properties": {
+          "at_s": {"type": "number", "minimum": 0, "description": "seconds from the start of this source block"},
+          "x": {"type": "integer"},
+          "y": {"type": "integer"},
+          "w": {"type": "integer", "minimum": 1},
+          "h": {"type": "integer", "minimum": 1}
+         }
+        }
+       }
+      }
      }
     }
    }

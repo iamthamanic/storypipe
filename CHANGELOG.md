@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.9.0] - unreleased (feat/animation-quality-foundation)
+
+Optional split-screen production feature. Plans and projects that do not enable it stay on the 0.8 path.
+Contract **3.8** (optional fields only). Series content is not hardcoded.
+
+### Added
+- Self-contained `storypipe.splitscreen` package: source-media registration, source-time edit list with original
+  stereo audio and crossfades, live video layer locked to the same source range, named layout regions with a
+  dividing seam, off-screen speakers, speaker-badge captions.
+- Library `source_media`, project `features.splitscreen` / `layout` / `source_edit` / `captions.style=speaker_badge`,
+  plan `source_edit` and `cast.<role>.offscreen`.
+- Format time-base checks at validate (25/25 fps allowed; delivery_fps must be a multiple of animation_fps).
+- Usage: `docs/SPLITSCREEN.md`. Tests use synthetic FFmpeg media.
+
+### Not in 0.9.0
+- Region camera push-in / Dutch (E6), composition cuts (E7), cartoon-only shot crossfades (E8), painted PNG rigs (E10),
+  anchored overlays / shimmer (E11), event-started sequences (E12), phone encode and side-by-side video (E14).
+
 ## [0.8.1] - unreleased (feat/animation-quality-foundation)
 
 Rig 2.0 native contract close-out + GrokBot v2.17 alignment (SPX-19/20/21). No PyPI / no main merge.

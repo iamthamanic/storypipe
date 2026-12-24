@@ -146,6 +146,10 @@ class Library:
         for oid, o in m.get("overlays", {}).items():
             add(f"overlay/{oid}", o["path"], "overlay", o.get("description", oid), viewBox=o.get("viewBox", [0, 0, 1080, 1920]),
                 qa_only=True, status=o.get("status", "draft"))
+        from .splitscreen.source import index_entry as _source_index
+        for mid, spec in (m.get("source_media") or {}).items():  # (0.9) hashed local episode picture+sound
+            ent = _source_index(self, mid, spec)
+            entries[ent["id"]] = ent
         return {"schema_version": "1.0", "library_id": m.get("library_id"), "built_utc": utc_now(),
                 "manifest_sha256": sha_file(self.manifest_path), "entries": dict(sorted(entries.items()))}
 
@@ -325,6 +329,8 @@ class Library:
             for expr, mset in (r.get("mouth_set_for") or {}).items():  # (0.4.5)
                 if mset not in sets_seen:
                     errors.append(f"{rig}: mouth_set_for '{expr}' -> '{mset}' but no view defines mouth set '{mset}'")
+        from .splitscreen.source import validate_library_sources
+        errors += validate_library_sources(self)
         return {"status": "pass" if not errors else "fail", "asset_count": len(fresh),
                 "approved_count": sum(e["status"] == "approved" for e in fresh.values()), "errors": errors,
                 "warnings": warnings, "note": "Technical validation only; not visual approval."}
