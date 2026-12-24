@@ -1,0 +1,18 @@
+{
+  "name": "@storypipe/procedural-hand-three",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Experimental StoryPipe Three.js hand+bottle renderer (shared scene CRS). Gated — not on produce. No private series assets.",
+  "scripts": {
+    "render": "node src/render.mjs",
+    "postinstall": "node -e \"console.log('optional: set PLAYWRIGHT_BROWSERS_PATH or use private PoC browsers')\""
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.0",
+    "three": "^0.187.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

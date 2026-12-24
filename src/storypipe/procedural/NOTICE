@@ -1,0 +1,13 @@
+StoryPipe procedural hand PoC
+=============================
+
+This directory is original StoryPipe code (MIT), gated behind
+`storypipe procedural-hand --experimental`.
+
+Behavioural inspiration (no source copied):
+- Handhold — MIT License, Copyright (c) 2026 Handhold contributors
+  https://github.com/Ozbrett/handhold
+- procedural-arm-rig — no public license at review time; clean-room from README only
+  https://github.com/apekshik/procedural-arm-rig
+
+See docs/reports/PROCEDURAL_HAND_LICENSES.md.

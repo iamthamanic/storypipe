@@ -679,9 +679,20 @@ def actor_landmarks(info: dict) -> dict:
         out["hip"] = world(root, sk.get("hip", [150, 290]))
         out["neck"] = world(rm.mul(root, res.get("upper", rm.I)), (sk.get("necks") or {}).get(ang, sk.get("neck", [150, 170])))
     out["ground"] = world(root, rig.get("ground", [150, 434]))
-    for jn, (m, pv) in (res.get("joints") or {}).items():
+    joints_m = res.get("joints") or {}
+    sk_joints = sk.get("joints") or {}
+    for jn, (m, pv) in joints_m.items():
         if pv is not None:
             out[f"joint:{jn}"] = world(rm.mul(root, m), pv)
+            # Distal tip: child joint pivot if present, else a short offset past this pivot.
+            # Crops that track the moving end of a bone (elbow→wrist) use joint_tip:*, not the
+            # stationary pivot of the rotating joint itself (E-7 / RIG2-FINAL-03).
+            child = next((cn for cn, jd in sk_joints.items() if jd.get("parent") == jn), None)
+            if child and child in joints_m and joints_m[child][1] is not None:
+                cm, cpv = joints_m[child]
+                out[f"joint_tip:{jn}"] = world(rm.mul(root, cm), cpv)
+            else:
+                out[f"joint_tip:{jn}"] = world(rm.mul(root, m), (pv[0], pv[1] + 12.0))
     cyc = (rig.get("cycles") or {}).get("walk") or {}
     variant = (res.get("swapped") or {}).get(cyc.get("part", "legs"))
     for foot, xy in ((cyc.get("feet") or {}).get(variant) or {}).items():

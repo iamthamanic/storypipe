@@ -493,6 +493,69 @@ def cmd_character(args):
     raise StoryPipeError("USAGE", c)
 
 
+def cmd_procedural_hand(args):
+    """Isolated procedural hand PoC. Gated by --experimental; never called from produce."""
+    from .procedural.poc import require_experimental, run_poc
+    require_experimental(bool(getattr(args, "experimental", False)))
+    out = Path(args.out).expanduser() if getattr(args, "out", None) else None
+    man = run_poc(
+        out_dir=out,
+        n_frames=int(args.frames),
+        fps=int(args.fps),
+        side=args.side,
+        make_mp4=not bool(getattr(args, "no_mp4", False)),
+    )
+    return emit(args, {"status": "ok", "poc": man},
+                human=lambda p: f"procedural-hand PoC ok\n  run={p['poc'].get('frames_dir')}\n"
+                                f"  grasp_holds={p['poc']['acceptance'].get('grasp_holds')}\n"
+                                f"  mp4={p['poc'].get('mp4')}")
+
+
+def cmd_hand_gates(args):
+    """Fail-closed hand-integration gate checker (PH-G00…G07). Exit != 0 when not ok."""
+    from .procedural import gate_check as gc
+
+    gate = getattr(args, "gate", None)
+    mode = str(getattr(args, "mode", "ready") or "ready")
+    allow_dirty = bool(getattr(args, "allow_dirty", False))
+    if gate:
+        result = gc.run_gate(str(gate))
+        path = gc.write_gate_result(result, private=bool(getattr(args, "private", False)))
+        payload = {"status": "ok" if result.status == "PASS" else "failed", "gate": result.to_dict(),
+                   "result_path": str(path)}
+        # Propagate non-zero via StoryPipeError so CLI exit code is 1.
+        if result.status != "PASS":
+            from .errors import StoryPipeError
+            raise StoryPipeError(
+                "HAND_GATE_FAIL",
+                f"{result.gate}={result.status}: {'; '.join(result.reasons) or 'see evidence'}",
+                stage=result.gate,
+                details=result.reasons,
+            )
+        return emit(args, payload, human=lambda p: f"hand-gates {p['gate']['gate']} PASS\n")
+
+    agg = gc.aggregate(mode=mode, allow_dirty=allow_dirty)
+    out = getattr(args, "out", None)
+    if out:
+        outp = Path(out).expanduser()
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        outp.write_text(json.dumps(agg, indent=2), encoding="utf-8")
+        agg["written"] = str(outp)
+    if not agg["ok"]:
+        from .errors import StoryPipeError
+        raise StoryPipeError(
+            "HAND_GATES_NOT_READY",
+            f"{agg['status']}: {'; '.join(agg['blocking_reasons']) or 'see matrix'}",
+            stage="hand-gates",
+            details=agg["blocking_reasons"],
+        )
+    return emit(
+        args,
+        {"status": "ok", "aggregate": agg},
+        human=lambda p: f"hand-gates {p['aggregate']['status']} sha={p['aggregate']['engine_sha'][:12]}\n",
+    )
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="storypipe", description="Deterministic 2D episode production engine (data-driven).")
     ap.add_argument("--version", action="version", version=f"storypipe {__version__}")
@@ -629,6 +692,34 @@ def build_parser():
     s.add_argument("--all", action="store_true", help="all invocations in the trace, not just the last")
     s.add_argument("--write-md", action="store_true", help="regenerate production_log.md")
     s.set_defaults(fn=cmd_log)
+    # Gated PoC — not on produce path; requires --experimental
+    s = sub.add_parser(
+        "procedural-hand",
+        parents=[common],
+        help="(experimental PoC) procedural grasp+motion SVG evidence; OFF produce path",
+    )
+    s.add_argument("--experimental", action="store_true",
+                   help="required gate; without it the command fails closed")
+    s.add_argument("--out", help="evidence directory (default: ~/storypipe-private/evidence-procedural-hand)")
+    s.add_argument("--frames", type=int, default=48)
+    s.add_argument("--fps", type=int, default=24)
+    s.add_argument("--side", choices=["right", "left"], default="right")
+    s.add_argument("--no-mp4", action="store_true")
+    s.set_defaults(fn=cmd_procedural_hand)
+    # PH-G00…G07 fail-closed acceptance (issue #4); does not merge/release.
+    s = sub.add_parser(
+        "hand-gates",
+        parents=[common],
+        help="(hand integration) fail-closed G00–G07 gate checker; READY only with full evidence",
+    )
+    s.add_argument("--gate", choices=list("g00 g01 g02 g03 g04 g05 g06 g07".split()),
+                   help="run a single gate (writes .qa/evidence/hand-integration/<gate>/result.json)")
+    s.add_argument("--mode", choices=["ready", "production", "matrix"], default="ready",
+                   help="aggregate mode (default: ready = READY_FOR_REVIEW technical gates)")
+    s.add_argument("--allow-dirty", action="store_true", help="permit dirty tree (dev only)")
+    s.add_argument("--private", action="store_true", help="write single-gate result under private evidence")
+    s.add_argument("--out", help="write aggregate JSON to this path")
+    s.set_defaults(fn=cmd_hand_gates)
     return ap
 
 

@@ -1,0 +1,72 @@
+{
+  "gate": "g01",
+  "status": "PASS",
+  "reasons": [
+    "position+prop parity detectors clean"
+  ],
+  "evidence": {
+    "right": {
+      "side": "right",
+      "source_bones_with_position": 14,
+      "blended_bones": 14,
+      "missing_position_count": 0,
+      "missing_position_bones": [],
+      "samples": [],
+      "defect": false
+    },
+    "left": {
+      "side": "left",
+      "source_bones_with_position": 15,
+      "blended_bones": 15,
+      "missing_position_count": 0,
+      "missing_position_bones": [],
+      "samples": [],
+      "defect": false
+    },
+    "prop": {
+      "glb_height_m": 0.096,
+      "export_prop_height_m": 0.096,
+      "height_delta_m": 0.0,
+      "app_uses_buildBottleFromSpec": true,
+      "app_loads_prop_glb_mesh": true,
+      "allow_parametric": false,
+      "defect": false
+    }
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0",
+  "command": "pytest tests/test_hand_integration_gates_g01.py",
+  "pytest_nodeids": [
+    "tests/test_hand_integration_gates_g01.py"
+  ],
+  "raw_evidence": {
+    "right": {
+      "side": "right",
+      "source_bones_with_position": 14,
+      "blended_bones": 14,
+      "missing_position_count": 0,
+      "missing_position_bones": [],
+      "samples": [],
+      "defect": false
+    },
+    "left": {
+      "side": "left",
+      "source_bones_with_position": 15,
+      "blended_bones": 15,
+      "missing_position_count": 0,
+      "missing_position_bones": [],
+      "samples": [],
+      "defect": false
+    },
+    "prop": {
+      "glb_height_m": 0.096,
+      "export_prop_height_m": 0.096,
+      "height_delta_m": 0.0,
+      "app_uses_buildBottleFromSpec": true,
+      "app_loads_prop_glb_mesh": true,
+      "allow_parametric": false,
+      "defect": false
+    }
+  },
+  "engine_sha": "d460f7db8105394e00293efa4b8d0fc6713785ce"
+}

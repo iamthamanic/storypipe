@@ -112,7 +112,8 @@ class Library:
                     rm_ = _raster.index_meta(self.root, v, "prop")
                     f0 = rm_["frames"][0]
                     extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
-                             **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {})}
+                             **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {}),
+                             **({"hand_3d": v["hand_3d"]} if v.get("hand_3d") else {})}
                     add(f"prop/{pid}/{view}", f0["path"], "prop", pr.get("description", pid), angle=view, viewBox=[0, 0, f0["w"], f0["h"]],
                         pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
                         raster=rm_, **extra)
