@@ -812,6 +812,9 @@ def validate_rig(rig: dict) -> list[str]:
             for lay in (vs or {}).get("add") or []:
                 if not isinstance(lay, dict) or not lay.get("name") or not lay.get("art"):
                     errs.append(f"outfit {name}/{ang}: add layers need name and art")
+                elif lay.get("pivot") is not None and not (
+                        isinstance(lay.get("pivot"), (list, tuple)) and len(lay["pivot"]) == 2):
+                    errs.append(f"outfit {name}/{ang}: pivot must be [x, y]")
             for part, table in ((vs or {}).get("variants") or {}).items():
                 if not isinstance(table, dict):
                     errs.append(f"outfit {name}/{ang}: variants.{part} must be an object")

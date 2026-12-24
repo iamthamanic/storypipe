@@ -68,7 +68,10 @@ and follows that path. `detach: true` with `dx=dy=0` keeps the part at its worn 
 applied in rig space. Children of a detached part keep following it. The last flight stays in later shots and blocks
 until a later clip key sets `detach: false`. `end: hold` carries the painted state the same way.
 SVG skeleton rigs use clip key `detach` for outfit layers (`outfits.<name>.views.<view>.add[].name`) and named parts,
-with the same worn-position, flight, stagger and persist rules. Unused SVG posing is unchanged.
+with the same worn-position, flight, stagger and persist rules. The rotation pivot is the bounding-box centre of the
+part art, including `<path>` curves and arcs, or an explicit `pivot` on the outfit layer or `detach_pivots.<view>.<part>`.
+After detach, the worn pose and actor placement stay at the detach frame while the flight continues.
+Unused SVG posing is unchanged.
 Anchors `{part, at}` follow the posed part matrix.
 
 ## Plan (contract 3.9)

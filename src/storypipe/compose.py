@@ -507,7 +507,10 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
         res = rm.apply_pose(gb, f"{pre}b", rig, a["angle"], spec, mot, sa.get("hands"), glyph, part_art)
         if sa.get("part_flight"):
             from .painted import apply_svg_detach
-            apply_svg_detach(gb, f"{pre}b", sa["part_flight"])
+            worn = _frozen_svg_worn(a, sa, pre, project, library, rig)
+            root_tf = (worn or {}).pop("_root", None)
+            apply_svg_detach(gb, f"{pre}b", sa["part_flight"], rig, a["angle"], a.get("outfit"), worn)
+            _place_frozen_svg(parent, g, gb, a, sa, project, rig, root_tf)
         rm.apply_attachments(gb, f"{pre}b", rig, a["angle"], _att_loader(library, used, a["rig"]), head_angle=head_view)
         rt = rm.conj(Wm, res["root"])
         if not rm.is_identity(rt):
@@ -642,15 +645,84 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
             "viewBox": vb}
 
 
+def _freeze_of(flight: dict | None) -> dict | None:
+    for xf in (flight or {}).values():
+        if float(xf.get("detach") or 0) > 0 and xf.get("freeze"):
+            return xf["freeze"]
+    return None
+
+
+def _frozen_painted(rig, view, flight) -> dict | None:
+    snap = _freeze_of(flight)
+    if not snap:
+        return None
+    from .painted import resolve as resolve_painted
+    pz = snap.get("pose") or {}
+    worn = resolve_painted(rig, view, pz.get("from"), pz.get("to"), float(pz.get("w", 1.0)),
+                           None, 0, int(snap.get("frame", 0)), None, flight=None)
+    return {name: part["matrix"] for name, part in worn.items()}
+
+
+def _frozen_svg_worn(a, sa, pre, project, library, rig) -> dict | None:
+    flight = sa.get("part_flight") or {}
+    snap = _freeze_of(flight)
+    if not snap:
+        return None
+    scratch = ET.Element(tag("g"))
+    frozen_sa = {**sa, "pose": snap.get("pose") or sa.get("pose"), "body": snap.get("body") or [],
+                 "part_flight": None, "painted_clip": None}
+    pose_actor(scratch, a, frozen_sa, pre + "fz", project, library, None)
+    prefix = f"{pre}fzb"
+    from .painted import _composed_to
+    worn = {}
+    by_id = {el.get("id"): el for el in scratch.iter() if el.get("id")}
+    group = next((el for el in scratch.iter()
+                  if any((c.get("id") or "").startswith(prefix) for c in el)), None)
+    if group is None:
+        return None
+    inner = next((el for el in scratch.iter() if group in list(el)), None)
+    root_tf = inner.get("transform") if inner is not None else None
+    for name, xf in flight.items():
+        if float(xf.get("detach") or 0) <= 0:
+            continue
+        part = by_id.get(f"{prefix}_outfit_{name}")
+        if part is None:
+            part = by_id.get(f"{prefix}_{name}")
+        if part is not None:
+            worn[name] = _composed_to(part, group)
+    if root_tf:
+        worn["_root"] = root_tf
+    return worn or None
+
+
+def _place_frozen_svg(parent, g, gb, a, sa, project, rig, root_tf=None) -> None:
+    """Move detached layers onto the actor placement from the detach frame."""
+    snap = _freeze_of(sa.get("part_flight"))
+    if not snap or snap.get("x") is None:
+        return
+    W_, H_ = project.fmt["width"], project.fmt["height"]
+    frozen_actor = {**a, "x": snap["x"], "ground_y": snap.get("ground_y", a.get("ground_y")),
+                    "scale": snap.get("scale", a.get("scale"))}
+    s, tx, ty = actor_matrix(frozen_actor, rig, W_, H_)
+    hold = ET.SubElement(parent, tag("g"), {"transform": f"translate({tx:.2f} {ty:.2f}) scale({s:.4f})"})
+    inner = ET.SubElement(hold, tag("g"), {"transform": root_tf} if root_tf else {})
+    for el in list(gb):
+        if (el.get("id") or "").find("_detached_") >= 0:
+            gb.remove(el)
+            inner.append(el)
+
+
 def _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view) -> dict:
     """Draw a painted part tree. Each part is placed by its parent-chain matrix (pivot, rotate, scale, opacity)."""
     from .painted import resolve as resolve_painted
     pz = sa.get("pose") or {}
     clip = sa.get("painted_clip") or {}
+    flight = sa.get("part_flight") or clip.get("flight")
+    frozen = _frozen_painted(rig, view, flight)
     resolved = resolve_painted(rig, view, pz.get("from"), pz.get("to", a.get("pose")), float(pz.get("w", 1.0)),
                                clip.get("keys"), int(clip.get("t", 0)), frame,
                                (pz.get("parts") if isinstance(pz.get("parts"), dict) else None),
-                               flight=sa.get("part_flight") or clip.get("flight"))
+                               flight=flight, frozen=frozen)
     # viseme / blink swap mouth and eye parts when those parts exist
     if view != "back":
         eyes = sa.get("eyes") or "neutral"

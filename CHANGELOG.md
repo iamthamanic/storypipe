@@ -29,6 +29,8 @@ Contract **3.8** (optional fields only). Series content is not hardcoded.
   Anchored overlays follow the transformed part anchor.
   A detach, or a clip with `end: hold`, keeps the last part flight across later shots and blocks until a later key
   sets `detach: false`. SVG skeleton outfit layers and named parts use the same flight map on clip key `detach`.
+  SVG detach pivots use the path/polygon bounding-box centre, including curves, arcs, nested transforms and `<use>`,
+  or an explicit outfit-layer / `detach_pivots` value. After detach the worn pose and actor placement stay frozen.
 - Sequence events hold the first image until the start frame.
 - Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
 - Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
