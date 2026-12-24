@@ -64,7 +64,8 @@ A multi-part painted rig sets `painted_parts.<view>.<part>`:
 
 `at` is the rest position of the part pivot in the parent part's space. A clip key may include
 `painted.<part> {dx, dy, rot, sx, sy, opacity, detach}`. When `detach` is true the part leaves the parent
-and follows that path. Anchors `{part, at}` follow the posed part matrix.
+and follows that path. `detach: true` with `dx=dy=0` keeps the part at its worn position; the flight is then
+applied in rig space. Children of a detached part keep following it. Anchors `{part, at}` follow the posed part matrix.
 
 ## Plan (contract 3.9)
 

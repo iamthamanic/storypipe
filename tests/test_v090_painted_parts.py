@@ -133,23 +133,31 @@ def test_detach_flies_vest_and_overlay_follows_hip(tmp_path):
     root = _rig_project(tmp_path / "fig2")
     rig = Library(root / "library").rig("fig")
     keys = rig["clips"]["toss_vest"]["keys"]
-    start, _ = _render(root, "neutral", frame=0, clip={"keys": keys, "t": 0})
+    worn, worn_pose = _render(root, "neutral")
+    start, start_pose = _render(root, "neutral", frame=0, clip={"keys": keys, "t": 0})
+    mid, _ = _render(root, "neutral", frame=4, clip={"keys": keys, "t": 4})
     end, posed = _render(root, "neutral", frame=7, clip={"keys": keys, "t": 7})
+    gold_worn = _find(worn, (230, 200, 40), tol=50)
     gold0 = _find(start, (230, 200, 40), tol=50)
-    gold1 = _find(end, (230, 200, 40), tol=70)
-    assert gold0
-    # vest left its rest spot
-    if gold1:
-        assert abs(sum(x for x, _ in gold1) / len(gold1) - sum(x for x, _ in gold0) / len(gold0)) > 10
+    gold1 = _find(mid, (230, 200, 40), tol=80)
+    assert gold_worn and gold0
+    cx = lambda hits: sum(x for x, _ in hits) / len(hits)
+    cy = lambda hits: sum(y for _, y in hits) / len(hits)
+    # detach with dx=dy=0 must keep the vest where it was worn
+    assert abs(cx(gold0) - cx(gold_worn)) <= 3 and abs(cy(gold0) - cy(gold_worn)) <= 3
+    assert abs(start_pose["painted"]["vest"]["pivot_world"][0] - worn_pose["painted"]["vest"]["pivot_world"][0]) < 0.05
+    assert abs(start_pose["painted"]["vest"]["pivot_world"][1] - worn_pose["painted"]["vest"]["pivot_world"][1]) < 0.05
+    assert gold1
+    assert abs(cx(gold1) - cx(gold0)) > 10 or abs(cy(gold1) - cy(gold0)) > 10
+    assert posed["painted"]["vest"]["pivot_world"][0] > start_pose["painted"]["vest"]["pivot_world"][0] + 20
     p = Project.load(root)
     shot = {"actors": [{"instance_id": "f", "rig": "fig", "angle": "front", "x": 0.5, "ground_y": 0.85, "scale": 1.0}]}
     xy = actor_anchor(shot, {"painted": {"f": posed["painted"]}}, "f", "hip", 1080, 960, Library(root / "library"))
+    # actor matrix: x=0.5*1080-100, y=0.85*960-220; hip local on torso
+    from storypipe.painted import anchor_rig
+    rig_xy = anchor_rig(posed["painted"], Library(root / "library").rig("fig"), "front", "hip")
+    expect = (0.5 * 1080 - 100 + rig_xy[0], 0.85 * 960 - 220 + rig_xy[1])
     assert xy is not None
-    # hip is on the torso, below the figure centre
-    assert 400 < xy[0] < 700 and 500 < xy[1] < 900
-    art = Path("/opt/cursor/artifacts")
-    art.mkdir(parents=True, exist_ok=True)
-    start.save(art / "painted_rest.png")
-    end.save(art / "painted_detach.png")
-    up, _ = _render(root, "arm_up")
-    up.save(art / "painted_arm_up.png")
+    assert abs(xy[0] - expect[0]) < 0.05 and abs(xy[1] - expect[1]) < 0.05
+    start.save(tmp_path / "painted_rest.png")
+    end.save(tmp_path / "painted_detach.png")

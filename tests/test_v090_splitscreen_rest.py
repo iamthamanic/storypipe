@@ -174,6 +174,4 @@ def test_e8_e14_produce_phone_and_sbs(tmp_path, monkeypatch):
     assert sbs.is_file() and info["faststart"]
     # keep a review frame
     frames = json.loads((run / "frames.json").read_text())["frames"]
-    art = Path("/opt/cursor/artifacts")
-    art.mkdir(parents=True, exist_ok=True)
-    Image.open(root / "cache" / frames[len(frames) // 2]).save(art / "splitscreen_e6_frame.png")
+    Image.open(root / "cache" / frames[len(frames) // 2]).save(tmp_path / "splitscreen_e6_frame.png")

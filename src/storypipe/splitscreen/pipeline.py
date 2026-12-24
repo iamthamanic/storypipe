@@ -277,9 +277,9 @@ def render_feature_frames(prod, frames: list[int]) -> tuple[dict, dict]:
             from ..compose import effective_shot
             es = effective_shot(sh, st)
             rc = es.get("region_camera") or sh.get("region_camera")
+            ts = tl["shots"][st["shot_index"]]
             if rc:
                 from .camera import lerp_camera
-                ts = tl["shots"][st["shot_index"]]
                 span = max(1, ts["end_frame"] - ts["start_frame"] - 1)
                 region_cam = lerp_camera(rc, st.get("shot_frame", 0) / span, canvas)
             # E8 cartoon crossfade at shot/cut start; duration does not change the timeline

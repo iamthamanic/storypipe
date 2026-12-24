@@ -707,8 +707,8 @@ def facing_of(rig: dict, angle: str, W) -> int:
     return int(f)
 
 
-POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik"}
-KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold"}
+POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik", "painted"}
+KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold", "painted"}
 
 
 def validate_rig(rig: dict) -> list[str]:
@@ -766,7 +766,7 @@ def validate_rig(rig: dict) -> list[str]:
             if not isinstance(spec, dict):
                 errs.append(f"pose {name} must be an object")
                 continue
-            if spec and sk is None:
+            if spec and sk is None and set(spec) - {"painted", "angles"}:
                 errs.append(f"pose {name} has joint data but the rig has no skeleton")
             for k in sorted(set(spec) - POSE_KEYS):
                 errs.append(f"pose {name}: unknown key {k} (allowed: {', '.join(sorted(POSE_KEYS))})")

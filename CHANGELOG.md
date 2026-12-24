@@ -25,7 +25,8 @@ Contract **3.8** (optional fields only). Series content is not hardcoded.
 - Painted part trees: `painted_parts.<view>.<part>` with art, pivot, parent, draw order, and per-part
   translate/rotate/scale/opacity. Poses and clip keys may carry `painted` transforms. `painted_motion` applies
   breathing, sway, tremble and delayed follow-through through the parent chain. Detached parts animate away
-  on their own path. Anchored overlays follow the transformed part anchor.
+  on their own path. A detach with dx=dy=0 keeps the part where it was worn; children follow a detached parent.
+  Anchored overlays follow the transformed part anchor.
 - Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
 - Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
 - Phone output and compare video (E14): optional `encode.phone`; `storypipe compare-video <a> <b> --out file.mp4`.

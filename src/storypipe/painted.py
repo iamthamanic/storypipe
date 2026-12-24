@@ -28,14 +28,14 @@ def _xf(spec: dict | None) -> dict:
     spec = spec or {}
     return {"dx": float(spec.get("dx", 0)), "dy": float(spec.get("dy", 0)), "rot": float(spec.get("rot", 0)),
             "sx": float(spec.get("sx", 1)), "sy": float(spec.get("sy", 1)),
-            "opacity": float(spec.get("opacity", 1)), "detach": bool(spec.get("detach", False))}
+            "opacity": float(spec.get("opacity", 1)),
+            "detach": 1.0 if spec.get("detach") else 0.0}
 
 
 def _lerp(a: dict, b: dict, w: float) -> dict:
     out = {}
-    for k in ("dx", "dy", "rot", "sx", "sy", "opacity"):
+    for k in ("dx", "dy", "rot", "sx", "sy", "opacity", "detach"):
         out[k] = a[k] + (b[k] - a[k]) * w
-    out["detach"] = b["detach"] if w >= 0.5 else a["detach"]
     return out
 
 
@@ -94,9 +94,12 @@ def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w:
     a = pose_painted(rig, pose_from, view)
     b = pose_painted(rig, pose_to or pose_from, view)
     posed = {name: _lerp(a.get(name) or _xf({}), b.get(name) or _xf({}), w) for name in set(a) | set(b) | set(parts)}
+    flight = {}
     if clip_keys:
-        for name, xf in clip_painted(clip_keys, clip_t).items():
-            posed[name] = xf
+        flight = clip_painted(clip_keys, clip_t)
+        for name, xf in flight.items():
+            if xf["detach"] <= 0:
+                posed[name] = xf
     # procedural motion, parents first
     order = _draw_order(parts)
     world = {}
@@ -113,19 +116,31 @@ def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w:
         xf = {**xf, "dx": xf["dx"] + mot["dx"], "dy": xf["dy"] + mot["dy"], "rot": xf["rot"] + mot["rot"]}
         pivot = p.get("pivot") or [0, 0]
         at = p.get("at") or [0, 0]
+        fl = flight.get(name) or _xf({})
+        detach_w = float(fl.get("detach") or 0.0)
+        # Worn local pose stays on the parent chain. Clip dx/dy/rot are flight in rig space after detach.
         local = rm.mul(rm.T(float(at[0]) + xf["dx"], float(at[1]) + xf["dy"]),
                        rm.mul(rm.R(xf["rot"]), rm.mul(rm.S(xf["sx"], xf["sy"]), rm.T(-float(pivot[0]), -float(pivot[1])))))
-        if xf["detach"] or not parent:
-            mat = local
-        else:
+        if parent:
             if parent not in world:
                 raise StoryPipeError("PAINTED_PARENT", f"painted part {name}: parent {parent} missing or cyclic")
-            mat = rm.mul(world[parent], local)
+            attached = rm.mul(world[parent], local)
+        else:
+            attached = local
+        if detach_w > 0:
+            px, py = rm.apply(attached, float(pivot[0]), float(pivot[1]))
+            fly = rm.mul(rm.T(fl["dx"] * detach_w, fl["dy"] * detach_w),
+                         rm.mul(rm.R(fl["rot"] * detach_w, px, py),
+                                rm.S(1.0 + (fl["sx"] - 1.0) * detach_w, 1.0 + (fl["sy"] - 1.0) * detach_w, px, py)))
+            mat = rm.mul(fly, attached)
+            opacity = xf["opacity"] + (fl["opacity"] - xf["opacity"]) * detach_w
+        else:
+            mat = attached
+            opacity = xf["opacity"]
         world[name] = mat
         local_rot[name] = xf["rot"]
         art = (swaps or {}).get(name) or p.get("art")
-        world[name] = mat
-        parts[name] = {**p, "_art": art, "_opacity": max(0.0, min(1.0, xf["opacity"] * float(p.get("opacity", 1)))),
+        parts[name] = {**p, "_art": art, "_opacity": max(0.0, min(1.0, opacity * float(p.get("opacity", 1)))),
                        "_z": int(p.get("z", 10)), "_mat": mat}
     out = {}
     for name in sorted(parts, key=lambda n: (parts[n].get("_z", 10), n)):
