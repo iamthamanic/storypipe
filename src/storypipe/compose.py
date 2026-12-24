@@ -505,6 +505,9 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
                 used.add(aid)
             return list(read_svg(library.resolve(aid)[1]))
         res = rm.apply_pose(gb, f"{pre}b", rig, a["angle"], spec, mot, sa.get("hands"), glyph, part_art)
+        if sa.get("part_flight"):
+            from .painted import apply_svg_detach
+            apply_svg_detach(gb, f"{pre}b", sa["part_flight"])
         rm.apply_attachments(gb, f"{pre}b", rig, a["angle"], _att_loader(library, used, a["rig"]), head_angle=head_view)
         rt = rm.conj(Wm, res["root"])
         if not rm.is_identity(rt):
@@ -645,7 +648,9 @@ def _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, fra
     pz = sa.get("pose") or {}
     clip = sa.get("painted_clip") or {}
     resolved = resolve_painted(rig, view, pz.get("from"), pz.get("to", a.get("pose")), float(pz.get("w", 1.0)),
-                               clip.get("keys"), int(clip.get("t", 0)), frame, (pz.get("parts") if isinstance(pz.get("parts"), dict) else None))
+                               clip.get("keys"), int(clip.get("t", 0)), frame,
+                               (pz.get("parts") if isinstance(pz.get("parts"), dict) else None),
+                               flight=sa.get("part_flight") or clip.get("flight"))
     # viseme / blink swap mouth and eye parts when those parts exist
     if view != "back":
         eyes = sa.get("eyes") or "neutral"

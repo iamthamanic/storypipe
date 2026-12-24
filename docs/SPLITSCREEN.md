@@ -65,7 +65,11 @@ A multi-part painted rig sets `painted_parts.<view>.<part>`:
 `at` is the rest position of the part pivot in the parent part's space. A clip key may include
 `painted.<part> {dx, dy, rot, sx, sy, opacity, detach}`. When `detach` is true the part leaves the parent
 and follows that path. `detach: true` with `dx=dy=0` keeps the part at its worn position; the flight is then
-applied in rig space. Children of a detached part keep following it. Anchors `{part, at}` follow the posed part matrix.
+applied in rig space. Children of a detached part keep following it. The last flight stays in later shots and blocks
+until a later clip key sets `detach: false`. `end: hold` carries the painted state the same way.
+SVG skeleton rigs use clip key `detach` for outfit layers (`outfits.<name>.views.<view>.add[].name`) and named parts,
+with the same worn-position, flight, stagger and persist rules. Unused SVG posing is unchanged.
+Anchors `{part, at}` follow the posed part matrix.
 
 ## Plan (contract 3.9)
 

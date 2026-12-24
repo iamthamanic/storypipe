@@ -708,7 +708,7 @@ def facing_of(rig: dict, angle: str, W) -> int:
 
 
 POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik", "painted"}
-KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold", "painted"}
+KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold", "painted", "detach"}
 
 
 def validate_rig(rig: dict) -> list[str]:

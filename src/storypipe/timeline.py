@@ -244,6 +244,44 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
     return tl
 
 
+def _clip_parts(keys: list) -> bool:
+    return any((k.get("painted") or k.get("detach")) for k in keys or [])
+
+
+def part_flight_at(tl: dict, iid: str, f: int) -> dict:
+    """Part flight state at frame f. A detach, or a clip with end hold, stays until a later key reattaches it.
+
+    Clip events are shot-scoped, so the state is accumulated across earlier shots and blocks.
+    """
+    from .painted import clip_painted, key_parts
+    state = {}
+    clips = [e for e in tl.get("events", [])
+             if e.get("channel") == "clip" and e.get("target") == iid and e.get("keys") and _clip_parts(e["keys"])]
+    clips.sort(key=lambda e: (e["start_frame"], e.get("end_frame", 0)))
+    for e in clips:
+        if e["start_frame"] > f:
+            break
+        keys = e["keys"]
+        total = sum(max(1, int(k.get("frames", 1))) for k in keys)
+        t = f - e["start_frame"]
+        live = f < e["end_frame"] and t < total
+        if live:
+            state.update(clip_painted(keys, t, bool(e.get("loop"))))
+            continue
+        last = clip_painted(keys, total, False)
+        reattach = any(state.get(name, {}).get("detach", 0) > 0 and xf.get("detach", 0) <= 0 for name, xf in last.items())
+        if e.get("end") == "hold" or reattach or any(xf.get("detach", 0) > 0 for xf in last.values()):
+            state.update(last)
+            continue
+        owned = set()
+        for k in keys:
+            owned |= set(key_parts(k))
+        for name in owned:
+            if state.get(name, {}).get("detach", 0) <= 0:
+                state.pop(name, None)
+    return state
+
+
 def key_at(keys: list, t: int, loop: bool = False):
     """(0.6) which key of a key sequence is active t frames after its start: (index, frames into that key, wrapped)."""
     total = sum(max(1, k["frames"]) for k in keys)
@@ -544,15 +582,25 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
                 row["secondary"] = sec
         if Fb != F:
             row["exposed_from"] = Fb
-        for e in active:
-            if e["channel"] == "clip" and e.get("target") == iid and e.get("keys") and any(k.get("painted") for k in e["keys"]):
-                row["painted_clip"] = {"keys": e["keys"], "t": f - e["start_frame"], "loop": bool(e.get("loop"))}
+        flight = part_flight_at(tl, iid, f)
+        if flight:
+            row["part_flight"] = flight
+            row["painted_clip"] = {"flight": flight}
         return row
     actors = [actor_row(a, f, active) for a in sh["actors"]]
     seq = {}
+    pending = {}
     for e in tl.get("events", []):
-        if e["channel"] == "sequence" and e["start_frame"] <= f:
-            seq[str(e.get("target") or e["value"])] = e["start_frame"]
+        if e["channel"] != "sequence":
+            continue
+        key = str(e.get("target") or e["value"])
+        if e["start_frame"] <= f:
+            seq[key] = e["start_frame"]
+        elif key not in seq:
+            pending[key] = e["start_frame"]
+    # A sequence event holds the first image until its start frame. Without an event the sequence still starts at frame 0.
+    for key, start in pending.items():
+        seq.setdefault(key, start)
     rhythm = [e for e in tl.get("events", []) if e["channel"] == "rhythm" and e["start_frame"] <= f < e["end_frame"]]
     cap = next((c for c in tl["captions"] if c["start_frame"] <= f < c["end_frame"]), None)
     zoom = 1.0

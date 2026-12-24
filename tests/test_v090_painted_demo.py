@@ -63,7 +63,7 @@ def build_demo(root: Path) -> Path:
                 {"pose": "arm_up", "frames": 2, "tween": 0,
                  "painted": {"vest": {"detach": True, "dx": 0, "dy": 0, "rot": 0, "opacity": 1}}},
                 {"pose": "arm_up", "frames": 12, "tween": 12, "ease": "linear",
-                 "painted": {"vest": {"detach": True, "dx": 80, "dy": -55, "rot": 40, "opacity": 0.15}}},
+                 "painted": {"vest": {"detach": True, "dx": 80, "dy": -55, "rot": 40, "opacity": 0.85}}},
             ]},
         },
     }
@@ -148,8 +148,12 @@ def test_painted_splitscreen_produce_demo(tmp_path, monkeypatch):
     assert verify["status"] == "pass", verify["checks"]
     assert (verify["width"], verify["height"], verify["fps"]) == (1080, 1920, 25)
     frames = json.loads((run / "frames.json").read_text())["frames"]
+    tl = json.loads((run / "timeline.json").read_text())
+    shots = {s["shot_id"]: s for s in tl["shots"]}
     cache = root / "cache"
-    picks = {"start": 2, "arm_up": 12, "before_detach": 28, "flight": 40}
+    picks = {"start": 2, "arm_up": 12, "before_detach": max(0, shots["S2"]["start_frame"] - 1),
+             "flight": min(len(frames) - 1, shots["S2"]["start_frame"] + 8),
+             "after": min(len(frames) - 1, shots["S3"]["start_frame"] + 2)}
     saved = {}
     for name, idx in picks.items():
         idx = min(idx, len(frames) - 1)
@@ -176,3 +180,21 @@ def test_painted_splitscreen_produce_demo(tmp_path, monkeypatch):
             if r < 40 and g < 40 and b < 40:
                 dark += 1
     assert dark > 20
+    # vest stays off the body in the shot after the toss
+    after = Image.open(saved["after"]).convert("RGB")
+    def vest_hits(im):
+        hits = []
+        px = im.load()
+        for y in range(0, 900):  # stay above the gold seam and caption
+            for x in range(1080):
+                r, g, b = px[x, y]
+                if r > 170 and 120 < g < 210 and b < 90:
+                    hits.append((x, y))
+        return hits
+    before = vest_hits(Image.open(saved["before_detach"]).convert("RGB"))
+    gold = vest_hits(after)
+    assert before and gold, "detached vest should still be visible after the toss"
+    cx = lambda hits: sum(x for x, _ in hits) / len(hits)
+    cy = lambda hits: sum(y for _, y in hits) / len(hits)
+    # the following shot must not put the vest back on the torso
+    assert abs(cx(gold) - cx(before)) > 25 or abs(cy(gold) - cy(before)) > 25

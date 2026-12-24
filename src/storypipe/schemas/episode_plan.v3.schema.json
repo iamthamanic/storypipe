@@ -627,6 +627,10 @@
                "type": "object",
                "description": "(3.9) painted PNG part transforms for this key: {part: {dx, dy, rot, sx, sy, opacity, detach}}"
               },
+              "detach": {
+               "type": "object",
+               "description": "(3.9) SVG part or outfit-layer flight for this key, same fields as painted"
+              },
               "frames": {
                "type": "integer",
                "minimum": 1

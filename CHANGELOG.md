@@ -27,6 +27,9 @@ Contract **3.8** (optional fields only). Series content is not hardcoded.
   breathing, sway, tremble and delayed follow-through through the parent chain. Detached parts animate away
   on their own path. A detach with dx=dy=0 keeps the part where it was worn; children follow a detached parent.
   Anchored overlays follow the transformed part anchor.
+  A detach, or a clip with `end: hold`, keeps the last part flight across later shots and blocks until a later key
+  sets `detach: false`. SVG skeleton outfit layers and named parts use the same flight map on clip key `detach`.
+- Sequence events hold the first image until the start frame.
 - Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
 - Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
 - Phone output and compare video (E14): optional `encode.phone`; `storypipe compare-video <a> <b> --out file.mp4`.

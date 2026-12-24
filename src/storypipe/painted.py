@@ -10,6 +10,7 @@ through the parent chain: breathing and sway on a driver, delayed follow-through
 from __future__ import annotations
 
 import math
+import xml.etree.ElementTree as ET
 
 from . import rigmotion as rm
 from .errors import StoryPipeError
@@ -44,15 +45,22 @@ def pose_painted(rig: dict, pose_name: str | None, view: str) -> dict:
     return {k: _xf(v) for k, v in (spec.get("painted") or {}).items()}
 
 
+def key_parts(key: dict) -> dict:
+    """Part flight map on a clip key. `painted` is the PNG map; `detach` is the same map for SVG parts."""
+    out = dict(key.get("painted") or {})
+    out.update(key.get("detach") or {})
+    return out
+
+
 def clip_painted(keys: list, t: int, loop: bool = False) -> dict:
     """Interpolate painted transforms across clip keys at t frames after the clip start."""
     from .timeline import key_at
     if not keys:
         return {}
     ki, kt, _wrapped = key_at(keys, t, loop)
-    cur = {k: _xf(v) for k, v in ((keys[ki].get("painted") or {}).items())}
+    cur = {k: _xf(v) for k, v in key_parts(keys[ki]).items()}
     prev_key = keys[ki - 1] if ki > 0 else keys[ki]
-    prev = {k: _xf(v) for k, v in ((prev_key.get("painted") or {}).items())}
+    prev = {k: _xf(v) for k, v in key_parts(prev_key).items()}
     n = int(keys[ki].get("tween", 0) or 0)
     w = 1.0 if n <= 0 else min(1.0, (kt + 1) / (n + 1))
     names = set(prev) | set(cur)
@@ -86,7 +94,8 @@ def _driver_rot(rig: dict, driver: str, frame: int, posed: dict) -> float:
 
 
 def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w: float,
-            clip_keys: list | None, clip_t: int, frame: int, swaps: dict | None = None) -> dict:
+            clip_keys: list | None, clip_t: int, frame: int, swaps: dict | None = None,
+            flight: dict | None = None) -> dict:
     """Return {part: {matrix, opacity, art, z, pivot, world_pivot}} in rig space, parents before children."""
     parts = parts_of(rig, view)
     if not parts:
@@ -94,12 +103,12 @@ def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w:
     a = pose_painted(rig, pose_from, view)
     b = pose_painted(rig, pose_to or pose_from, view)
     posed = {name: _lerp(a.get(name) or _xf({}), b.get(name) or _xf({}), w) for name in set(a) | set(b) | set(parts)}
-    flight = {}
-    if clip_keys:
+    flight = dict(flight or {})
+    if not flight and clip_keys:
         flight = clip_painted(clip_keys, clip_t)
-        for name, xf in flight.items():
-            if xf["detach"] <= 0:
-                posed[name] = xf
+    for name, xf in flight.items():
+        if xf["detach"] <= 0:
+            posed[name] = xf
     # procedural motion, parents first
     order = _draw_order(parts)
     world = {}
@@ -170,6 +179,86 @@ def _draw_order(parts: dict) -> list[str]:
     for name in parts:
         walk(name, set())
     return order
+
+
+def _svg_parents(root):
+    return {c: p for p in root.iter() for c in p}
+
+
+def _composed_to(el, stop) -> tuple:
+    parents = _svg_parents(stop)
+    chain = []
+    node = el
+    while node is not None and node is not stop:
+        chain.append(node)
+        node = parents.get(node)
+    m = rm.I
+    for node in reversed(chain):
+        m = rm.mul(m, rm.parse_transform(node.get("transform")))
+    return m
+
+
+def _local_pivot(el) -> tuple[float, float]:
+    xs, ys = [], []
+    for node in el.iter():
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag == "rect":
+            x, y = float(node.get("x", 0)), float(node.get("y", 0))
+            xs += [x, x + float(node.get("width", 0))]
+            ys += [y, y + float(node.get("height", 0))]
+        elif tag in ("circle", "ellipse"):
+            cx, cy = float(node.get("cx", 0)), float(node.get("cy", 0))
+            rx = float(node.get("r", node.get("rx", 0)))
+            ry = float(node.get("r", node.get("ry", 0)))
+            xs += [cx - rx, cx + rx]
+            ys += [cy - ry, cy + ry]
+    if not xs:
+        return 0.0, 0.0
+    return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+
+
+def apply_svg_detach(group, prefix: str, flight: dict) -> None:
+    """Lift detached SVG parts / outfit layers out of the posed tree and fly them in rig space.
+
+    Until detach the part stays in the tree and follows the body. dx=dy=0 keeps the worn position.
+    Opacity at or below 0.02 hides the part. Unused when flight is empty.
+    """
+    if not flight:
+        return
+    by_id = {e.get("id"): e for e in group.iter() if e.get("id")}
+    for name, xf in flight.items():
+        detach_w = float(xf.get("detach") or 0.0)
+        if detach_w <= 0:
+            continue
+        el = by_id.get(f"{prefix}_outfit_{name}")
+        if el is None:
+            el = by_id.get(f"{prefix}_{name}")
+        if el is None:
+            continue
+        opacity = float(xf.get("opacity", 1))
+        parents = _svg_parents(group)
+        parent = parents.get(el)
+        if parent is None:
+            continue
+        if opacity <= 0.02:
+            parent.remove(el)
+            continue
+        worn = _composed_to(el, group)
+        px, py = _local_pivot(el)
+        wx, wy = rm.apply(worn, px, py)
+        fly = rm.mul(rm.T(float(xf["dx"]) * detach_w, float(xf["dy"]) * detach_w),
+                     rm.mul(rm.R(float(xf["rot"]) * detach_w, wx, wy),
+                            rm.S(1.0 + (float(xf["sx"]) - 1.0) * detach_w,
+                                 1.0 + (float(xf["sy"]) - 1.0) * detach_w, wx, wy)))
+        parent.remove(el)
+        # The element still applies its own transform, so the wrapper carries worn pose plus flight without it.
+        own = rm.parse_transform(el.get("transform"))
+        wrapper_m = rm.mul(rm.mul(fly, worn), rm.inv(own))
+        ns = el.tag.rsplit("}", 1)[0] + "}" if el.tag.startswith("{") else ""
+        wrap = ET.Element(f"{ns}g", {"transform": rm.svg(wrapper_m), "opacity": f"{max(0.0, min(1.0, opacity)):.3f}",
+                                     "id": f"{prefix}_detached_{name}"})
+        wrap.append(el)
+        group.append(wrap)
 
 
 def anchor_rig(resolved: dict, rig: dict, view: str, anchor: str) -> tuple[float, float] | None:

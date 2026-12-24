@@ -302,7 +302,7 @@ def make_plan(ep: dict, project, library) -> dict:
                         raise StoryPipeError("CLIP_KEYS", f"{where}: clip {ev['value']}: {'; '.join(kerr)}")
                     e.update(target=tgt["instance_id"], value=use.split(":")[-1], requested=str(ev["value"]),
                              keys=[{"pose": k["pose"], "frames": int(k.get("frames", 4)),
-                                    **{f: k[f] for f in ("kind", "tween", "ease", "via", "moving_hold", "painted") if k.get(f) is not None}}
+                                    **{f: k[f] for f in ("kind", "tween", "ease", "via", "moving_hold", "painted", "detach") if k.get(f) is not None}}
                                    for k in cl["keys"]], loop=bool(cl.get("loop")))
                     if ev.get("end") or cl.get("end"):
                         e["end"] = ev.get("end") or cl.get("end")
