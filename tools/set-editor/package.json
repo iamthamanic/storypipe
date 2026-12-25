@@ -1,0 +1,1 @@
+{"name":"storypipe-set-editor","private":true,"version":"0.1.0","scripts":{"build":"node build.cjs StoryPipe-Set.html"},"dependencies":{"three":"0.180.0","esbuild":"0.25.10"}}

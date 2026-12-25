@@ -2,6 +2,226 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.9.0] - unreleased (release/0.9.0-consolidated)
+
+Consolidated engine uniting AP2–AP5.7 (`integration/ap25`), optional Split-Screen 0.9.0 (PR #30),
+MotionLib WP12 inline FK pose specs (`integration/motionlib-wp12`), explicit production modes,
+and all 4 Codex P1/P2 fixes from PR #29.
+
+### Added
+- Explicit first-class production modes (`storypipe.modes`): `cartoon` (default, full-frame scripted 2D/hybrid)
+  and `splitscreen` (source media + synchronized cartoon, e.g. Podclip -> StoryPipe shorts).
+- Optional `"mode"` field on `storypipe.project.json` and `episode_plan` v3 schemas, `--mode` flag on
+  `produce`/`preflight`/stage commands, `storypipe modes [--json]` CLI subcommand, and `docs/MODES.md`.
+- MotionLib WP12 inline FK pose spec support (`pose.to.spec`) inside `compose.py`.
+
+### Fixed
+- **PR #29 Codex P1 (`runs.py`):** `rerender --current-inputs` now invalidates seeded `voice`/`align` when
+  dialogue lines, speakers, text, `registry`, or `substitutions` changed.
+- **PR #29 Codex P1 (`director.py`):** Overlapping `head:` + `body:` view events are now validated together
+  against `view_combinations` during planning.
+- **PR #29 Codex P2 (`review.py`):** `geometric_checks` compares head/body boxes against `design_w`/`design_h`
+  instead of half-resolution preview output dimensions.
+- **PR #29 Codex P2 (`library.py`):** `Library.resolve()` verifies full raster sequence hashes once per
+  `Library` instance instead of re-hashing every PNG on every rendered frame (selected frames remain verified on use).
+
+### Consolidated Split-Screen Feature
+
+Optional split-screen production feature. Plans and projects that do not enable it stay on the 0.8 path.
+Contract **3.8** (optional fields only). Series content is not hardcoded.
+
+### Added
+- Self-contained `storypipe.splitscreen` package: source-media registration, source-time edit list with original
+  stereo audio and crossfades, live video layer locked to the same source range, named layout regions with a
+  dividing seam, off-screen speakers, speaker-badge captions.
+- Library `source_media`, project `features.splitscreen` / `layout` / `source_edit` / `captions.style=speaker_badge`,
+  plan `source_edit` and `cast.<role>.offscreen`.
+- Format time-base checks at validate (25/25 fps allowed; delivery_fps must be a multiple of animation_fps).
+- Usage: `docs/SPLITSCREEN.md`. Tests use synthetic FFmpeg media.
+
+- Region camera (E6): `layout.regions.<cartoon>.canvas` plus shot/cut `region_camera` `{from, to, curve}` for zoom, pan,
+  push-in and Dutch rotation. Dutch frames are scaled so the crop stays filled.
+- Composition cuts (E7): `shot.cuts[]` may change `background`, visible `actors` / `hide_actors`, `props`, and `region_camera`.
+- Cartoon crossfades (E8): `transition: crossfade` and `transition_ms` (defaults 160 ms / insert 60 ms via the plan). Duration unchanged.
+- Speaker turns (E9): `lines[].speaker_turns [{speaker, word_start, word_end}]`; only the active turn's character lip-syncs.
+- Painted PNG rigs (E10): rig base, eyes, mouths, layers and part variants may be RGBA PNG; SVG rigs unchanged.
+- Painted part trees: `painted_parts.<view>.<part>` with art, pivot, parent, draw order, and per-part
+  translate/rotate/scale/opacity. Poses and clip keys may carry `painted` transforms. `painted_motion` applies
+  breathing, sway, tremble and delayed follow-through through the parent chain. Detached parts animate away
+  on their own path. A detach with dx=dy=0 keeps the part where it was worn; children follow a detached parent.
+  Anchored overlays follow the transformed part anchor.
+  A detach, or a clip with `end: hold`, keeps the last part flight across later shots and blocks until a later key
+  sets `detach: false`. SVG skeleton outfit layers and named parts use the same flight map on clip key `detach`.
+  SVG detach pivots use the path/polygon bounding-box centre, including curves, arcs, nested transforms and `<use>`,
+  or an explicit outfit-layer / `detach_pivots` value. After detach the worn pose and actor placement stay frozen.
+- Sequence events hold the first image until the start frame.
+- Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
+- Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
+- Phone output and compare video (E14): optional `encode.phone`; `storypipe compare-video <a> <b> --out file.mp4`.
+- E1: `storypipe version` reports the git commit from a source checkout; project `format` fields are schema-checked.
+
+## [0.8.1] - unreleased (feat/animation-quality-foundation)
+
+Rig 2.0 native contract close-out + GrokBot v2.17–v2.21 alignment (SPX-19/20/21). No PyPI / no main merge.
+
+### Fixed
+- **E-1**: `__version__` / `pyproject.toml` aligned to `0.8.1` (runtime was still reporting `0.8.0`).
+- **SPX-19**: anchors whose `part` is a `skeleton.joints` name follow the posed joint matrix; authored `at` preferred over bare wrist (series may drop world-coord grip workarounds).
+- **SPX-20**: hold tweens stay on the holder draw pass with hand `_over` lift; joint-path hands tag bare `over` → `{prefix}_hand_r|_l_over`; both-hand aliases for lift.
+- **IK**: fully folded equal-length limbs respect joint limits; `apply_ik_to_pose` preserves sx/sy/dx/dy when writing rot.
+- **E-6**: `frame_meta.part_variants` records bend/pose swaps actually applied; regressions prove bend135 changes fore_arm art.
+- **E-7**: `joint_tip:*` distal landmarks + `joint_angles` in frame_meta so pose changes are measurable when a pivot is stationary under pure local rotation.
+- **caption_bbox**: always persist design-space bbox when a caption is laid out; add `caption_bbox_screen` in output px; animation vs delivery FPS stay distinct.
+- **Grasp scoring**: signed tip distances (no false “contact” from clearance=0); wrap chords no longer count as digs; tighter tip penetration relax.
+- **Three.js PoC**: continuous palm+thenar, joint swell, Katulu bottle materials, grip-framed ortho; cylindrical cap no longer mushroom-scaled.
+
+### Added
+- **SPX-21**: `outfits.<id>.views.<view>.variants.<part>.<variant>` (empty string = hide); library index + preflight collect; no second outfit runtime.
+- Regression tests + series gate script `scripts/aqf_series_gates_v217.py`; SPX ID remap documented in `docs/reports/SPX_STATUS_0.8.1.md`.
+- **Procedural hand P2**: anatomical wrap_M gates — required thumb opposition, palm contact, ≥3 distinct fingers (not score bonuses).
+- **Procedural hand P1/P3**: `three_export.py` shared-CRS pose job; **in-repo** `experimental/procedural-hand-three/` (versioned; private series assets stay out); `VISUAL_COMPARE_THREEJS/` package beside intact SVG GrokBot inbox.
+- Docs: `E_FINDINGS_0.8.1.md`, `PROCEDURAL_HAND_INTEGRATION_PREP.md` (docs+tests only — produce untouched).
+- **E-5**: documented planar walk limit (no vertical bob expansion without reproducible series need).
+
+## [0.8.0] - 2026-12-12
+
+Hybrid raster / 3D layers and measured performance work (master brief FR-023 to FR-032). Plan contract unchanged (3.7);
+new library / project data only. Real EP001 r4 and Benchmark F plans compose byte-identical SVGs to 0.5.1 (512/512, 204/204).
+
+### Added
+- Typed raster assets: RGBA PNGs and PNG sequences (exposure, loop, per-frame grips) as prop views and background /
+  foreground layers; library-root bound, PNG / size / alpha checks, frame hashes re-verified, engine-made `<image>` with a
+  data URI (the SVG sanitizer still rejects images in authored art).
+- `render3d` adapter contract (job / output 1.0): hashed local GLB (embedded data only, uniform scale unless an approval is
+  recorded), explicit camera, sandboxed renderer subprocess (argv, scrubbed env, timeout), output validation, import as a
+  raster layer whose anchor and grips are the projected pivot / contact points. Reference renderer for the contract tests;
+  the KATULU Three.js PoC runs through a private bridge outside the repo.
+- QA cache for the visibility counterfactual (`cache/qa/visibility`), `produce --draft` review profile,
+  `scripts/bench_pipeline.py`, `scripts/bench_render.py`.
+
+### Changed
+- Encode feeds FFmpeg the PNG sequence (image2) instead of a Pillow rawvideo pipe: EP001 2.39 s vs 4.97 s, decoded frames
+  identical. Encode cache key versioned; cache copy atomic.
+- Render pool uses `forkserver` (renderer preloaded) instead of `fork`: a fork pool in a multi-threaded parent deadlocked in a
+  reproduction; wall time unchanged.
+
+### Fixed
+- A truncated / corrupt cached frame PNG was reused; now re-rendered. A forced re-render with different bytes for the same
+  key overwrote the cached reference (which older runs point at); the reference is kept and the new bytes are reported.
+
+### Measured (EP001 r4 package, model-free, 3 runs)
+- warm rerender 39.2 s (0.7) → 13.4 s (0.8); cold 39.5 s → 41.0–41.6 s. Details and every GO / NO-GO: `docs/reports/PERF_0.8.md`.
+
+## [0.7.0] - 2026-12-12
+
+Contacts, interactions and the completed animation quality suite (master brief FR-014 to FR-022). Contract **3.7**
+(optional). Plans without the new fields compose byte-identical SVGs to 0.6.0 / 0.5.1 (checked on the real EP001 r4 and
+Benchmark F plans: 512/512 and 204/204 frames).
+
+### Added
+- Named prop grips with rules (hand shapes, sides, rotation range), `hold:<actor>:<anchor>:<grip>`, `held_by.grip`.
+- Channel `contact` (declared contact phases measured per frame; background contact points in the library).
+- Stepped, stride-locked walk cycles with planted-foot landmarks (`cycles.walk.travel/stride_px/feet/plant`).
+- `review/frame_meta.json` 1.1: world and screen landmarks, prop states, hand shapes, planted foot, coordinate spec.
+- animqa: frame / shot / event selection, 3-frame onions that never cross a cut, flipbook loops, landmark-registered off-peg,
+  segmented spacing, per-frame grip checks, contact distances, foot slide, prop over face, laterality, side-by-side sheets of
+  two runs aligned on word anchors; CLI options `--shot --frames --event --flip --register --register2 --sbs --limit`.
+
+### Fixed
+- animqa looked for the project cache one directory too high (`<project>/runs/cache`), so production runs in the standard
+  layout resolved no frame PNGs from the project cache; it now also uses the cache recorded in the run's trace.
+- A finished stepped walk does not add a step after its last frame.
+
+### Real-data evidence
+- EP001 r4 frozen parent re-rendered model-free with 0.7 (`001/R20261212T012511Z-816928`) and compared with animqa
+  `--sbs` against the package run: B09 differs only in the finger over-layer frames, B11 identical, B02 = text raster drift.
+  Grips / laterality `not_evaluated` (no grip rules or side rules in the series data yet).
+
+## [0.6.0] - 2026-12-12
+
+Animation control and rig contract (master brief FR-006 to FR-013) on the `feat/animation-quality-foundation` draft line.
+Contract **3.6** (optional fields only). Plans without the new fields resolve and render exactly as in 0.5.1 (frame states
+compared frame by frame in tests; full 0.5.1 suite unchanged). No PyPI publish, no merge.
+
+### Added
+- `animation` block (plan; defaults from project `director.animation`): `exposure {body, face, camera}` (on ones / twos / n's,
+  cells restart at every camera set-up), `cut_policy` continue | snap, `key_swaps` blend_half | at_key, `channel_order`
+  list | start, `secondary`. Per-shot `exposure`.
+- Channel `hold` (body | face | camera | all): exact holds of a channel group for the event window.
+- Key-pose contract for clips: `kind`, per-key `tween` (0 = exact drawing change), `ease` (linear, overshoot, ease_in,
+  ease_out, ease_in_out), `via` (root arc), `moving_hold`; plan clip events may carry their own `keys`; clip `end: hold`.
+- Independent head / body views: `actors[].head_view`, channel `view` (`<view>`, `head:<view>`, `body:<view>`), rig
+  `view_combinations` and `skeleton.necks`; unlisted combinations and missing views fail at plan time.
+- Rig 2.0 joints: `skeleton.joints` with parents, per-view pivots, `rot/sx/sy/dx/dy` pose channels, nested parts transformed
+  once; pose `head_scale` (local head squash / stretch).
+- Secondary pass: joint `secondary {driver, gain, delay, decay, max_deg}`, follow-through from the driver's velocity, settles
+  to rest, never crosses a set-up start, primary pass unchanged; hands cannot be secondary.
+- camera_zoom `curve` and `persist`; validation warning for list-order shadowing of one channel (Benchmark F F02.a6 pattern).
+- 24 fps projects: `format.animation_fps: 24` on the same 48 kHz clock (2000 samples / frame); audio, captions and word
+  anchors unchanged (E2E test).
+
+### Fixed
+- Secret redaction no longer masks requirement pins such as `tokenizers==0.23.3` (handoff finding: `tokenizers=[REDACTED]`
+  in `environment.json`); `token=…`, `API_KEY: …` are still masked.
+- `contract capabilities` described the pre-consolidation hide → hold behaviour; it now states the 0.5.1 semantics.
+
+### Tests
+- `tests/test_v060.py` (26): exposure / cut restart / hold 10 frames / legacy equality, key landing / tween 0 / end hold /
+  swap at key / director key validation, arcs and easing, cut snap, hand landmark on an arc, head-view transplant (neck
+  registration, mirrored side, body unchanged), head lead + VIEW_COMBINATION / MISSING_VIEW, joint pivots and nested part
+  (no double transform), rigs without joints byte-identical, joint validation, secondary delay / settle / no cut leak /
+  compose, moving hold + head squash, zoom curve / snap / persist, contract 3.6 + resolution, list-order warning +
+  channel_order start, redaction, 24 fps E2E determinism, composition gate through `Production` with every 0.6 feature.
+
+## [0.5.1] - 2026-12-12
+
+Patch on the `feat/animation-quality-foundation` branch (engine stabilization + animation diagnostics). Contract unchanged (3.5). No PyPI publish from this milestone. No OpenToonz / Three.js integration.
+
+Consolidated with the independent `fix/0.5.1` branch (`f7682c0`, from the OpenToonz evaluation) after the architecture decision
+"StoryPipe stays primary, OpenToonz is reference only". Vetted ideas and tests were ported, not the branch; see
+`docs/reports/AQF_0.5.1.md` (section "Consolidation vs fix/0.5.1").
+
+### Fixed
+- **Prop hide → hold KeyError `'from'`** (EP001 r4 insert / `live_prop_focus`): a hidden prop has no on-screen origin, so
+  `hold` makes it appear in the hand without a tween (an earlier tip of this branch tweened it in from the layout spot, i.e. a
+  visible flight from an invisible place). A visible prop still tweens into the hand from where it is. `release` / `throw` /
+  `drop` / `place` of a hidden prop and any placement of a state without an origin now fail with a clear `PROP_STATE` error
+  (no silent layout-spot substitute).
+- **Target coverage (`correct_target`)**: the share of changed pixels that lie on the target's own visible figure in either
+  compared frame. The figure is cut from the already composed frame (no second pose compose) and rasterised on a transparent
+  canvas; its alpha is the mask, so black outlines / dark clothing count as geometry (a luminance mask on the black frame
+  rect would drop them). Actors drawn in front are subtracted (occlusion); the counterfactual frame's figure covers
+  background revealed by the motion. Fixes false `realized_off_target` for hands/arms outside the static body box (r4
+  Benchmark F pattern) and the box rule's 0.5 tie on overlapping actors. The posed-box exclusive share remains only as a
+  logged fallback (`COVERAGE_MASK_FALLBACK`); `event_visibility[].on_target_method` and `action_coverage.on_target_check`
+  (rasters, seconds, fallbacks) record which check ran and what it cost.
+- **Multi-held prop hand over-layer**: each held hand’s `_over` fingers are lifted after that hand’s props.
+- **animqa**: string-key landmarks no longer KeyError after int conversion; relative `frames.json` cache paths resolve against cache roots; FPS from real sources only; active cut among multiple inserts; staging uses actual resolution; missing frame_meta → not_evaluated; outputs outside immutable runs.
+- **construction**: removed dead `or True` laterality placeholder; fail-closed when listed joints are absent.
+
+### Added
+- **`storypipe animqa`**: frame inspector, real onion/diff PNGs, motion velocity/accel, contact derivation from holds, regression compare; default outputs under `runs/<ep>/annotations/<run_id>/animqa/`.
+- **Optional construction / hand–prop checks** wired into `review/construction.json`.
+- **Model-free rerender seed**: `rerender --stage render` hydrates voice/align/compile from parent artifacts when present; review Whisper skipped with transcript `not_evaluated`; voice refs expanded from registry for provenance; WAV missing/hash fail closed.
+- `--current-inputs` timeline reuse only when input hashes match; otherwise recompile.
+- `coverage.exclusive_on_target_share` — shared production path for correct_target (tests call this, not a reimplementation).
+- Persist `review/frame_meta.json` (+ fps on `frames.json`) at render for transferred packages.
+- Docs: `docs/ANIMATION_QUALITY.md`, `docs/CAPABILITY_MATRIX.md`, `docs/TEST_ENVIRONMENT.md`, `docs/reports/AQF_0.5.1.md` (honest gaps: prop landmarks, off-peg correction, contour spacing, dynamic hand–prop, side-by-side PNGs).
+
+### Tests
+- `tests/test_v051.py`: P0/animqa/construction plus model-free fixture E2E, hydration fail-closed, `--current-inputs` recompile; Tier-1 fixtures.
+- Prop semantics: visible prop grabbed tweens monotonically from its spot; hidden prop appears in the hand on the first held
+  frame; hide → release/throw/drop/place raise `PROP_STATE`; hide → show → hold tweens from the layout spot.
+- Coverage: black figure pixels are in the alpha mask; overlapping actors (own change on target, neighbour's change off
+  target); revealed background counted for the target. Ported from `f7682c0`: hide → hold at an insert cut through the full
+  production path, and a pointing arm outside a tight static body box (both via `Production`).
+
+### Roadmap after 0.5.1 (documented only)
+Variable exposures on a shared timeline, independent head/body views, per-part timing/overlap keys, motion arcs and breakdown
+poses, extended grip anchors and contact phases, improved character rigs, primary/secondary motion passes, Three.js raster
+integration after asset prototype acceptance. Each extends the existing pose/clip/timeline/review subsystems; see
+`docs/CAPABILITY_MATRIX.md`.
+
 ## [0.5.0] - 2026-12-11
 
 Minor release from the KATULU "Character Quality, Acting & Cinematography" milestone (hands, perspective, coverage honesty).

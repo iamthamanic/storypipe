@@ -71,7 +71,10 @@ def validate_plan_doc(ep: dict, project=None, library=None, registry=None, check
                 errs.append(f"duplicate line id {l['id']}")
             line_ids.add(l["id"])
             if l["speaker"] not in roles:
-                errs.append(f"{l['id']}: speaker {l['speaker']} not staged in block {b['id']}")
+                if not (cast.get(l["speaker"]) or {}).get("offscreen"):
+                    errs.append(f"{l['id']}: speaker {l['speaker']} not staged in block {b['id']}")
+                elif l["speaker"] not in cast:
+                    errs.append(f"{l['id']}: speaker {l['speaker']} not in cast")
             lines.append(l)
         for s in b["shots"]:
             if s["id"] in shot_ids:
@@ -81,7 +84,7 @@ def validate_plan_doc(ep: dict, project=None, library=None, registry=None, check
             if line is None:
                 errs.append(f"{s['id']}: line_id {s['line_id']} not in block")
                 continue
-            if s.get("focus") and s["focus"] not in roles:
+            if s.get("focus") and s["focus"] not in roles and s["focus"] not in cast:
                 errs.append(f"{s['id']}: focus {s['focus']} not staged in block")
             n = len(tokens(line["text"]))
             if s.get("captions"):

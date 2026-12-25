@@ -1,0 +1,17 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>StoryPipe · Kulisse</title>
+<style>
+*{box-sizing:border-box}body{background:#12171e;color:#edf2f6;margin:0;font:14px system-ui}main{display:grid;grid-template-columns:1fr 310px;min-height:100vh}section{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:20px}aside{background:#1b222d;padding:20px}canvas{width:100%;height:auto;touch-action:none}input,select,button{accent-color:#bae7bc;font:inherit;background:#283341;border:1px solid #485767;border-radius:6px;padding:8px;color:inherit;width:100%;margin:3px 0 7px}button{cursor:pointer}button:hover{border-color:white}button.primary{background:#bce6ad;color:#142619;font-weight:bold}h1{font-size:21px;margin:0 0 12px}h2{font-size:15px;margin:15px 0 6px}p,label{color:#bdcbd9;line-height:1.55}small{color:#9bc6df}div.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}#msg{color:#bce6ad;overflow-wrap:anywhere}input[type=checkbox]{width:auto}#view{line-height:0} @media(max-width:780px){main{grid-template-columns:1fr}section{padding:10px;position:sticky;top:0;background:#12171e;z-index:1}section p{display:none}}
+</style>
+<main><section><small>STORYPIPE &nbsp; / &nbsp; KULISSE</small><h1>Raum und Kamera</h1><div id="view"></div><p>Ziehen dreht die Kamera. Rechts ziehen verschiebt den Ausschnitt. Mausrad zoomt. Die gelbe Linie markiert die Figur und bleibt beim Export unsichtbar.</p><span id="msg" role="status">Lokale GLBs auswählen. Das erste Modell wird als Raum geladen.</span></section>
+<aside><h2>Modelle</h2><input aria-label="GLB-Dateien" id="files" type="file" accept=".glb" multiple>
+<select id="object" aria-label="Modell"></select>
+<div class="grid"><label>Höhe · mm<input type="number" id="height" min="1" max="50000"></label><label>Drehung · °<input type="number" id="yaw"></label>
+<label>X · mm<input type="number" id="x"></label><label>Y · mm<input type="number" id="y"></label><label>Z · mm<input type="number" id="z"></label><label>Ebene<select id="role"><option value="static">Fest</option><option value="moving">Beweglich</option></select></label></div>
+<label><input id="drag" type="checkbox"> Möbel am Boden ziehen</label>
+<div class="grid"><button id="copy">Kopie</button><button id="remove">Entfernen</button></div>
+<h2>Kameras</h2><label>Brennweite · mm<input id="lens" type="number" value="40" min="8" max="200"></label>
+<button id="save">Blick speichern</button><select id="views" aria-label="Kamera"></select>
+<div class="grid"><button id="replace">Ersetzen</button><button id="forget">Löschen</button></div>
+<h2>Projekt</h2><button id="project">Anordnung sichern</button><label>Wiederherstellen nach GLB-Auswahl<input type="file" id="restore" accept=".json"></label><button class="primary" id="export">Alle Blicke exportieren</button>
+<p>Exportiert Grundfarben, Tiefendaten und bewegliche Objekte separat. Nach Änderungen aktualisiert der Export alle gespeicherten Ansichten. Ohne gespeicherten Blick gilt die aktuelle Kamera.</p></aside></main>
+<script>/*BUNDLE*/</script></html>

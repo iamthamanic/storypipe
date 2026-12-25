@@ -1,0 +1,622 @@
+{
+  "format": "handhold-pose",
+  "version": 3,
+  "skeleton": "original",
+  "handedness": "left",
+  "object": "medicine_bottle_calibrated",
+  "stable": true,
+  "gripForcePerWeight": 2.266,
+  "handBone": "wrist",
+  "objectAtRest": {
+    "position": [
+      0.063755,
+      0.000108,
+      0.006611
+    ],
+    "quaternion": [
+      -0.436115,
+      -0.329012,
+      0.835106,
+      0.064436
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "objectInHandBone": {
+    "position": [
+      0.001503,
+      -0.101079,
+      -0.055878
+    ],
+    "quaternion": [
+      -0.767899,
+      -0.39622,
+      0.002771,
+      0.503323
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "unreal": {
+    "socketBone": "wrist",
+    "location": [
+      0.1503,
+      -5.5878,
+      -10.1079
+    ],
+    "rotation": {
+      "roll": -103.0986,
+      "pitch": 37.6838,
+      "yaw": 29.9079
+    },
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "bones": [
+    {
+      "name": "pinky-finger-phalanx-distal",
+      "restQuaternion": [
+        -0.482037,
+        0.621573,
+        0.510483,
+        0.34741
+      ],
+      "quaternion": [
+        -0.632028,
+        0.121561,
+        0.731216,
+        -0.226023
+      ],
+      "delta": [
+        0.063925,
+        0.212555,
+        0.703667,
+        0.674972
+      ],
+      "position": [
+        0.031372,
+        -0.015384,
+        0.03611
+      ]
+    },
+    {
+      "name": "pinky-finger-phalanx-intermediate",
+      "restQuaternion": [
+        -0.518079,
+        0.627426,
+        0.497943,
+        0.299973
+      ],
+      "quaternion": [
+        -0.67213,
+        0.167811,
+        0.697569,
+        -0.182971
+      ],
+      "delta": [
+        0.057699,
+        0.191853,
+        0.635133,
+        0.745969
+      ],
+      "position": [
+        0.011486,
+        -0.019309,
+        0.037994
+      ]
+    },
+    {
+      "name": "pinky-finger-phalanx-proximal",
+      "restQuaternion": [
+        -0.52398,
+        0.587587,
+        0.516337,
+        0.33702
+      ],
+      "quaternion": [
+        -0.645562,
+        0.140391,
+        0.733654,
+        -0.159034
+      ],
+      "delta": [
+        0.057699,
+        0.191853,
+        0.635133,
+        0.745969
+      ],
+      "position": [
+        -0.022681,
+        -0.018503,
+        0.043261
+      ]
+    },
+    {
+      "name": "ring-finger-phalanx-distal",
+      "restQuaternion": [
+        -0.515743,
+        0.580167,
+        0.502349,
+        0.380869
+      ],
+      "quaternion": [
+        -0.524733,
+        -0.285466,
+        0.655524,
+        -0.46201
+      ],
+      "delta": [
+        0.085584,
+        0.2338,
+        0.933419,
+        0.258345
+      ],
+      "position": [
+        0.040719,
+        -0.03886,
+        0.021162
+      ]
+    },
+    {
+      "name": "ring-finger-phalanx-intermediate",
+      "restQuaternion": [
+        -0.541336,
+        0.576459,
+        0.496761,
+        0.357601
+      ],
+      "quaternion": [
+        -0.675911,
+        0.15553,
+        0.716705,
+        -0.072721
+      ],
+      "delta": [
+        0.054817,
+        0.14975,
+        0.597861,
+        0.785578
+      ],
+      "position": [
+        0.014398,
+        -0.036041,
+        0.022543
+      ]
+    },
+    {
+      "name": "ring-finger-phalanx-proximal",
+      "restQuaternion": [
+        -0.553353,
+        0.557948,
+        0.486226,
+        0.382204
+      ],
+      "quaternion": [
+        -0.674513,
+        0.138065,
+        0.723923,
+        -0.043664
+      ],
+      "delta": [
+        0.054817,
+        0.14975,
+        0.597861,
+        0.785578
+      ],
+      "position": [
+        -0.027857,
+        -0.029451,
+        0.025496
+      ]
+    },
+    {
+      "name": "middle-finger-phalanx-distal",
+      "restQuaternion": [
+        -0.492846,
+        0.586054,
+        0.454965,
+        0.454589
+      ],
+      "quaternion": [
+        -0.601996,
+        -0.306764,
+        0.659257,
+        -0.329966
+      ],
+      "delta": [
+        0.089643,
+        0.104952,
+        0.953803,
+        0.266851
+      ],
+      "position": [
+        0.04383,
+        -0.054335,
+        0.001037
+      ]
+    },
+    {
+      "name": "middle-finger-phalanx-intermediate",
+      "restQuaternion": [
+        -0.539428,
+        0.510322,
+        0.505816,
+        0.43902
+      ],
+      "quaternion": [
+        -0.675892,
+        0.126906,
+        0.721256,
+        0.082785
+      ],
+      "delta": [
+        -0.051808,
+        -0.060656,
+        -0.551238,
+        -0.830526
+      ],
+      "position": [
+        0.018379,
+        -0.048893,
+        0.002522
+      ]
+    },
+    {
+      "name": "middle-finger-phalanx-proximal",
+      "restQuaternion": [
+        -0.542233,
+        0.500071,
+        0.505933,
+        0.447152
+      ],
+      "quaternion": [
+        -0.672143,
+        0.117333,
+        0.725475,
+        0.090242
+      ],
+      "delta": [
+        -0.051808,
+        -0.060656,
+        -0.551238,
+        -0.830526
+      ],
+      "position": [
+        -0.02629,
+        -0.034959,
+        0.005513
+      ]
+    },
+    {
+      "name": "index-finger-phalanx-distal",
+      "restQuaternion": [
+        -0.513785,
+        0.540051,
+        0.461053,
+        0.481456
+      ],
+      "quaternion": [
+        -0.692941,
+        0.095023,
+        0.706859,
+        0.105615
+      ],
+      "delta": [
+        0.058572,
+        0.032403,
+        0.617029,
+        0.784088
+      ],
+      "position": [
+        0.039573,
+        -0.045519,
+        -0.021628
+      ]
+    },
+    {
+      "name": "index-finger-phalanx-intermediate",
+      "restQuaternion": [
+        -0.538231,
+        0.489196,
+        0.505236,
+        0.464469
+      ],
+      "quaternion": [
+        -0.680293,
+        0.036925,
+        0.728833,
+        0.068113
+      ],
+      "delta": [
+        -0.058572,
+        -0.032403,
+        -0.617029,
+        -0.784088
+      ],
+      "position": [
+        0.015594,
+        -0.042006,
+        -0.019808
+      ]
+    },
+    {
+      "name": "index-finger-phalanx-proximal",
+      "restQuaternion": [
+        -0.544424,
+        0.472279,
+        0.495467,
+        0.484839
+      ],
+      "quaternion": [
+        -0.673833,
+        0.021072,
+        0.732952,
+        0.091023
+      ],
+      "delta": [
+        -0.058572,
+        -0.032403,
+        -0.617029,
+        -0.784088
+      ],
+      "position": [
+        -0.025606,
+        -0.035393,
+        -0.015887
+      ]
+    },
+    {
+      "name": "thumb-phalanx-distal",
+      "restQuaternion": [
+        -0.341943,
+        -0.108182,
+        0.21152,
+        0.909193
+      ],
+      "quaternion": [
+        0.295553,
+        0.861913,
+        -0.389298,
+        -0.13491
+      ],
+      "delta": [
+        0.082386,
+        0.698448,
+        -0.588163,
+        -0.399309
+      ],
+      "position": [
+        0.038253,
+        0.055726,
+        0.02044
+      ]
+    },
+    {
+      "name": "thumb-phalanx-proximal",
+      "restQuaternion": [
+        -0.4189,
+        -0.03017,
+        0.255136,
+        0.87093
+      ],
+      "quaternion": [
+        0.430934,
+        0.571486,
+        -0.501373,
+        -0.486133
+      ],
+      "delta": [
+        0.040991,
+        0.382979,
+        -0.539024,
+        -0.749066
+      ],
+      "position": [
+        0.020983,
+        0.04136,
+        -0.003334
+      ]
+    },
+    {
+      "name": "thumb-metacarpal",
+      "restQuaternion": [
+        -0.470325,
+        -0.128226,
+        0.2413,
+        0.839123
+      ],
+      "quaternion": [
+        0.409997,
+        0.661041,
+        -0.458189,
+        -0.430105
+      ],
+      "delta": [
+        0.040991,
+        0.382979,
+        -0.539024,
+        -0.749066
+      ],
+      "position": [
+        -0.009433,
+        0.032367,
+        -0.010484
+      ]
+    }
+  ],
+  "restPoints": [
+    {
+      "name": "pinky-finger-phalanx-distal",
+      "position": [
+        -0.016352,
+        -0.070417,
+        0.057069
+      ]
+    },
+    {
+      "name": "pinky-finger-phalanx-intermediate",
+      "position": [
+        -0.019207,
+        -0.051417,
+        0.050481
+      ]
+    },
+    {
+      "name": "pinky-finger-phalanx-proximal",
+      "position": [
+        -0.023633,
+        -0.01791,
+        0.043168
+      ]
+    },
+    {
+      "name": "pinky-finger-metacarpal",
+      "position": [
+        -0.027904,
+        0.021913,
+        0.031113
+      ]
+    },
+    {
+      "name": "ring-finger-phalanx-distal",
+      "position": [
+        -0.023156,
+        -0.095902,
+        0.041306
+      ]
+    },
+    {
+      "name": "ring-finger-phalanx-intermediate",
+      "position": [
+        -0.026439,
+        -0.070328,
+        0.034875
+      ]
+    },
+    {
+      "name": "ring-finger-phalanx-proximal",
+      "position": [
+        -0.030795,
+        -0.028708,
+        0.025579
+      ]
+    },
+    {
+      "name": "ring-finger-metacarpal",
+      "position": [
+        -0.031618,
+        0.028996,
+        0.01638
+      ]
+    },
+    {
+      "name": "middle-finger-phalanx-distal",
+      "position": [
+        -0.027531,
+        -0.109369,
+        0.0138
+      ]
+    },
+    {
+      "name": "middle-finger-phalanx-intermediate",
+      "position": [
+        -0.030303,
+        -0.082129,
+        0.010754
+      ]
+    },
+    {
+      "name": "middle-finger-phalanx-proximal",
+      "position": [
+        -0.034781,
+        -0.03566,
+        0.006388
+      ]
+    },
+    {
+      "name": "middle-finger-metacarpal",
+      "position": [
+        -0.031618,
+        0.02688,
+        0.004855
+      ]
+    },
+    {
+      "name": "index-finger-phalanx-distal",
+      "position": [
+        -0.024555,
+        -0.101934,
+        -0.012578
+      ]
+    },
+    {
+      "name": "index-finger-phalanx-intermediate",
+      "position": [
+        -0.026774,
+        -0.077768,
+        -0.013908
+      ]
+    },
+    {
+      "name": "index-finger-phalanx-proximal",
+      "position": [
+        -0.030008,
+        -0.03601,
+        -0.015437
+      ]
+    },
+    {
+      "name": "index-finger-metacarpal",
+      "position": [
+        -0.031836,
+        0.019583,
+        -0.001378
+      ]
+    },
+    {
+      "name": "thumb-phalanx-distal",
+      "position": [
+        0.006388,
+        -0.027137,
+        -0.058799
+      ]
+    },
+    {
+      "name": "thumb-phalanx-proximal",
+      "position": [
+        -0.003017,
+        -0.003232,
+        -0.036842
+      ]
+    },
+    {
+      "name": "thumb-metacarpal",
+      "position": [
+        -0.018166,
+        0.020028,
+        -0.019915
+      ]
+    },
+    {
+      "name": "wrist",
+      "position": [
+        -0.037324,
+        0.055986,
+        0.008114
+      ]
+    }
+  ],
+  "arm": null,
+  "secondHand": null,
+  "fingerSegmentsTouching": 5,
+  "fingerSegments": 15
+}

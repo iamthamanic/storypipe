@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .errors import StoryPipeError
 from .svgsafe import NS, append_parts, read_svg, sanitize_text, svg_ids, tag
-from .util import check_id, inside, load_json, require_major, save_json, sha_bytes, sha_file, utc_now
+from .util import check_id, inside, load_json, require_major, save_json, sha_bytes, sha_file, sha_json, utc_now
 
 SUPPORTED_LIBRARY_MAJORS = {1}
 ANGLES = ("front", "three_quarter_left", "three_quarter_right", "profile_left", "profile_right", "back")
@@ -31,10 +31,16 @@ class Library:
         self.manifest = load_json(self.manifest_path)
         require_major(self.manifest, SUPPORTED_LIBRARY_MAJORS, "library manifest")
         self._index = None
+        self._verified_sequences: dict[str, str] = {}
 
     # ------------------------------------------------------------------ index
     def file(self, rel: str) -> Path:
         return inside(self.root, rel, "asset path")
+
+    def models3d(self, collection="models3d"):
+        """Read a verified draft collection separately from the approved raster/SVG index."""
+        from .models3d import catalog
+        return catalog(self.file(collection))
 
     def build_index(self) -> dict:
         m, entries = self.manifest, {}
@@ -43,9 +49,13 @@ class Library:
             p = self.file(rel)
             if kind == "sfx":
                 _check_wav(p)
-            else:
+            elif str(rel).lower().endswith(".png") and "raster" not in meta:
+                from . import raster as _raster
+                meta["raster"] = _raster.index_meta(self.root, rel, "background_back" if kind == "background" else "prop")
+                meta.setdefault("viewBox", [0, 0, meta["raster"]["frames"][0]["w"], meta["raster"]["frames"][0]["h"]])
+            elif "raster" not in meta:
                 read_svg(p)
-            h = sha_file(p)
+            h = sha_file(p) if "raster" not in meta else sha_json([f["sha256"] for f in meta["raster"]["frames"]])
             status = meta.pop("status", "draft")
             entries[aid] = {"id": aid, "kind": kind, "description": description, "path": rel, "sha256": h,
                             "version": f"{meta.pop('revision', 'r1')}+{h[:12]}", "status": status,
@@ -69,6 +79,11 @@ class Library:
                     for k, rel in vs.items():
                         add(f"{pre}/mouthset/{mset}/{k}", rel, "mouth", f"{rig} viseme {k} ({mset} mouth set) at {angle}",
                             layer=30, viseme=k, mouth_set=mset, compatible_base=pre + "/base", **common)
+                for layer in a.get("layers") or []:  # (0.9) painted PNG layer stack
+                    if layer.get("name") and layer.get("art"):
+                        add(f"{pre}/layer/{layer['name']}", layer["art"], "part", f"{rig} layer {layer['name']} at {angle}",
+                            layer=12, rig=rig, angle=angle, viewBox=r.get("canvas", [0, 0, 300, 460]),
+                            status=r.get("status", "draft"), source=r.get("source", m.get("default_source", "unspecified")))
             for k, att in (r.get("attachments") or {}).items():  # (0.3) anchored attachment art (origin = hang point)
                 if att.get("art"):
                     add(f"character/{rig}/attachment/{k}", att["art"], "attachment", f"{rig} attachment '{k}'", layer=12, rig=rig,
@@ -82,6 +97,28 @@ class Library:
                         add(f"character/{rig}/outfit/{oname}/{angle}/{nm}", rel, "outfit", f"{rig} outfit '{oname}' layer {nm} at {angle}",
                             layer=11, rig=rig, angle=angle, outfit=oname, viewBox=r.get("canvas", [0, 0, 300, 460]),
                             status=o.get("status", r.get("status", "draft")), source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
+                    # (0.8.1 / SPX-21) pose/sit/bend variants scoped to the selected outfit
+                    for part, table in (vs.get("variants") or {}).items():
+                        if not isinstance(table, dict):
+                            continue
+                        for variant, rel in table.items():
+                            if not rel:
+                                continue
+                            add(f"character/{rig}/outfit/{oname}/{angle}/variant/{part}/{variant}", rel, "outfit_variant",
+                                f"{rig} outfit '{oname}' {part}/{variant} at {angle}",
+                                layer=11, rig=rig, angle=angle, outfit=oname, part=part, variant=variant,
+                                viewBox=r.get("canvas", [0, 0, 300, 460]),
+                                status=o.get("status", r.get("status", "draft")),
+                                source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
+            for view, table in (r.get("painted_parts") or {}).items():  # (0.9) painted PNG parts with pivot/parent
+                if not isinstance(table, dict):
+                    continue
+                for part, spec in table.items():
+                    if isinstance(spec, dict) and spec.get("art"):
+                        add(f"character/{rig}/{view}/painted/{part}", spec["art"], "part",
+                            f"{rig} painted part {part} at {view}", layer=10, rig=rig, angle=view,
+                            viewBox=r.get("canvas", [0, 0, 300, 460]), status=r.get("status", "draft"),
+                            source=r.get("source", m.get("default_source", "unspecified")))
             for part, variants in (r.get("parts") or {}).items():  # (0.4) drawing variants of a part (pose/cycle swaps)
                 for variant, by_angle in variants.items():
                     for angle, rel in (by_angle.items() if isinstance(by_angle, dict) else [("*", by_angle)]):
@@ -92,16 +129,39 @@ class Library:
             for k, rel in (r.get("hands") or {}).items():  # (0.3) hand glyphs in hand-local coordinates
                 add(f"character/{rig}/hand/{k}", rel, "hand", f"{rig} hand shape '{k}'", layer=15, rig=rig, hand_shape=k,
                     viewBox=[-30, -30, 60, 60], status=r.get("status", "draft"), source=r.get("source", m.get("default_source", "unspecified")))
+        from . import raster as _raster
         for pid, pr in m.get("props", {}).items():
             for view, v in pr["views"].items():
+                if v.get("raster"):  # (0.8) typed raster prop: RGBA PNG or PNG sequence; viewBox = image px
+                    rm_ = _raster.index_meta(self.root, v, "prop")
+                    f0 = rm_["frames"][0]
+                    extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
+                             **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {}),
+                             **({"hand_3d": v["hand_3d"]} if v.get("hand_3d") else {})}
+                    add(f"prop/{pid}/{view}", f0["path"], "prop", pr.get("description", pid), angle=view, viewBox=[0, 0, f0["w"], f0["h"]],
+                        pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
+                        raster=rm_, **extra)
+                    continue
+                extra = {**({"grips": v["grips"]} if v.get("grips") else {}),
+                         **({"seat_surface": v["seat_surface"]} if v.get("seat_surface") else {})}
                 add(f"prop/{pid}/{view}", v["path"], "prop", pr.get("description", pid), angle=view, viewBox=v["viewBox"],
-                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")))
+                    pivot=v.get("anchor"), status=pr.get("status", "draft"), source=pr.get("source", m.get("default_source", "unspecified")),
+                    **extra)
         for bid, b in m.get("backgrounds", {}).items():
             for view, layers in b["views"].items():
                 for layer, rel in layers.items():
+                    if isinstance(rel, dict) or str(rel).lower().endswith(".png"):  # (0.8) raster background / foreground layer
+                        rm_ = _raster.index_meta(self.root, rel, "background_back" if layer == "back" else "foreground")
+                        f0 = rm_["frames"][0]
+                        add(f"background/{bid}/{view}/{layer}", f0["path"], "background", f"{b.get('description', bid)} {view} {layer}",
+                            angle=view, layer_name=layer, viewBox=[0, 0, f0["w"], f0["h"]], raster=rm_,
+                            status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")),
+                            **({"contacts": b["contacts"][view]} if (b.get("contacts") or {}).get(view) and layer == "back" else {}))
+                        continue
                     add(f"background/{bid}/{view}/{layer}", rel, "background", f"{b.get('description', bid)} {view} {layer}",
                         angle=view, layer_name=layer, viewBox=b.get("viewBox", [0, 0, 1080, 1920]),
-                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")))
+                        status=b.get("status", "draft"), source=b.get("source", m.get("default_source", "unspecified")),
+                        **({"contacts": b["contacts"][view]} if (b.get("contacts") or {}).get(view) and layer == "back" else {}))
         for fid, fx in m.get("effects", {}).items():
             add(f"effect/{fid}", fx["path"], "effect", fx.get("description", fid), viewBox=fx.get("viewBox", [0, 0, 1080, 1920]),
                 status=fx.get("status", "draft"), source=fx.get("source", m.get("default_source", "unspecified")))
@@ -111,6 +171,10 @@ class Library:
         for oid, o in m.get("overlays", {}).items():
             add(f"overlay/{oid}", o["path"], "overlay", o.get("description", oid), viewBox=o.get("viewBox", [0, 0, 1080, 1920]),
                 qa_only=True, status=o.get("status", "draft"))
+        from .splitscreen.source import index_entry as _source_index
+        for mid, spec in (m.get("source_media") or {}).items():  # (0.9) hashed local episode picture+sound
+            ent = _source_index(self, mid, spec)
+            entries[ent["id"]] = ent
         return {"schema_version": "1.0", "library_id": m.get("library_id"), "built_utc": utc_now(),
                 "manifest_sha256": sha_file(self.manifest_path), "entries": dict(sorted(entries.items()))}
 
@@ -141,6 +205,12 @@ class Library:
         """Return (entry, path) after verifying the on-disk hash equals the indexed version (immutability)."""
         e = self.get(aid)
         p = self.file(e["path"])
+        if e.get("raster"):  # (0.8) verify full sequence once per Library instance; selected frame is re-verified on use
+            if self._verified_sequences.get(aid) != e["sha256"]:
+                if sha_json([sha_file(self.file(f["path"])) for f in e["raster"]["frames"]]) != e["sha256"]:
+                    raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
+                self._verified_sequences[aid] = e["sha256"]
+            return e, p
         if sha_file(p) != e["sha256"]:
             raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
         return e, p
@@ -234,8 +304,34 @@ class Library:
         visible = set(fr.get("fang_visible_visemes", "BCDEGH"))
         from . import rigmotion
         for rig, r in self.manifest.get("rigs", {}).items():
-            errors += [f"{rig}: {e}" for e in rigmotion.validate_rig(r)]
-            if r.get("attachments"):
+            status = r.get("status") or "draft"
+            candidate = status in ("draft", "candidate")
+            # (0.8.1) incomplete candidates may diagnose; missing joint art / hand glyphs are warnings that
+            # keep status≠approved (final blocked) but do not hard-fail preview validation.
+            buck = warnings if candidate else errors
+            for e in rigmotion.validate_rig(r):
+                # Hand-shape gaps on candidate poses are warnings; structural skeleton errors stay hard.
+                if candidate and ("hand shape" in e or "not in rig hands" in e):
+                    warnings.append(f"{rig}: {e}")
+                else:
+                    errors.append(f"{rig}: {e}")
+            joints = ((r.get("skeleton") or {}).get("joints") or {}) if isinstance(r.get("skeleton"), dict) else {}
+            if joints:  # (0.6) a joint's part must exist in every view that gives it a pivot
+                for ang, av in r["angles"].items():
+                    if str(av["base"]).lower().endswith(".png"):
+                        continue  # (0.9) painted PNG rigs have no SVG part ids
+                    ids = set(svg_ids(self.file(av["base"])))
+                    al = ((r["skeleton"].get("aliases") or {}).get(ang) or {})
+                    for jn, jd in joints.items():
+                        part = al.get(jd.get("part", jn), jd.get("part", jn))
+                        if rigmotion.joint_pivot(jd, ang) is not None and part not in ids:
+                            msg = f"{rig}/{ang}: joint {jn} part {part} missing in base art"
+                            buck.append(msg)
+            for body_v, heads in (r.get("view_combinations") or {}).items():  # (0.6) independent head / body views
+                for hv in [body_v] + list(heads or []):
+                    if hv not in r["angles"]:
+                        errors.append(f"{rig}: view_combinations uses unknown view {hv}")
+            if r.get("attachments") and not any(str(av["base"]).lower().endswith(".png") for av in r["angles"].values()):
                 roots = {ang: read_svg(self.file(av["base"])) for ang, av in r["angles"].items()}
                 errors += [f"{rig}: {e}" for e in rigmotion.validate_attachments(r, roots)]
             want = r.get("fang_count", 0)
@@ -252,6 +348,10 @@ class Library:
                         errors.append(f"{rig}/{angle}: mouth set '{mset}' misses visemes {gap}")
                 mouth_items = list(a.get("mouths", {}).items()) + [(v, rel) for vs in (a.get("mouth_sets") or {}).values() for v, rel in vs.items()]
                 for v, rel in mouth_items:
+                    if str(rel).lower().endswith(".png"):
+                        from .raster import inspect_png
+                        inspect_png(self.root, rel, True)
+                        continue
                     f = {i for i in svg_ids(self.file(rel)) if i.startswith("fang_")}
                     if want == 0 and f:
                         errors.append(f"{rig}/{angle}/{v}: non-fanged rig contains fang geometry {sorted(f)}")
@@ -262,6 +362,8 @@ class Library:
             for expr, mset in (r.get("mouth_set_for") or {}).items():  # (0.4.5)
                 if mset not in sets_seen:
                     errors.append(f"{rig}: mouth_set_for '{expr}' -> '{mset}' but no view defines mouth set '{mset}'")
+        from .splitscreen.source import validate_library_sources
+        errors += validate_library_sources(self)
         return {"status": "pass" if not errors else "fail", "asset_count": len(fresh),
                 "approved_count": sum(e["status"] == "approved" for e in fresh.values()), "errors": errors,
                 "warnings": warnings, "note": "Technical validation only; not visual approval."}

@@ -160,6 +160,21 @@
     }
    },
    "description": "(0.4) sound effects (PCM WAV) for the sfx channel"
+  },
+  "source_media": {
+   "type": "object",
+   "description": "(0.9) hashed local episode picture+sound for the optional split-screen feature",
+   "additionalProperties": {
+    "type": "object",
+    "required": ["path"],
+    "properties": {
+     "path": {"type": "string"},
+     "description": {"type": "string"},
+     "status": {"type": "string"},
+     "source": {"type": "string"},
+     "revision": {"type": "string"}
+    }
+   }
   }
  }
 }

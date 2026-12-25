@@ -62,15 +62,35 @@ def cmd_version(args):
 
 
 def cmd_doctor(args):
+    import os
+    import sys
+
+    if sys.platform == "darwin" and not os.environ.get("DYLD_FALLBACK_LIBRARY_PATH"):
+        brew_lib = Path("/opt/homebrew/lib")
+        if (brew_lib / "libcairo.2.dylib").is_file():
+            os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = str(brew_lib)
     checks = {}
     for tool in ("ffmpeg", "ffprobe"):
         checks[tool] = bool(shutil.which(tool))
+    cairo_hint = None
     for mod in ("cairosvg", "PIL", "numpy", "soundfile"):
         try:
-            __import__(mod)
+            if mod == "cairosvg":
+                import cairosvg
+
+                cairosvg.svg2png(bytestring=b'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+            else:
+                __import__(mod)
             checks[mod] = True
-        except Exception:
+        except Exception as exc:
             checks[mod] = False
+            if mod == "cairosvg" and sys.platform == "darwin":
+                cairo_hint = (
+                    "cairosvg needs Homebrew cairo: brew install cairo; "
+                    "export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib (see docs/TEST_ENVIRONMENT.md)"
+                )
+                if "cairo" in str(exc).lower():
+                    cairo_hint += f" ({exc.__class__.__name__})"
     opt = {}
     for pkg in ("kokoro-onnx", "faster-whisper"):
         try:
@@ -86,7 +106,10 @@ def cmd_doctor(args):
     except StoryPipeError as e:
         proj = {"error": e.message}
     status = "ok" if all(checks.values()) else "fail"
-    return emit(args, {"status": status, "engine": engine_identity(), "required": checks, "optional": opt, "project": proj})
+    out = {"status": status, "engine": engine_identity(), "required": checks, "optional": opt, "project": proj}
+    if cairo_hint:
+        out["hints"] = {"cairosvg": cairo_hint}
+    return emit(args, out)
 
 
 def cmd_assets(args):
@@ -127,7 +150,9 @@ def _production(args, until=None, preview=False):
     from .produce import Production
     allow = getattr(args, "allow_remote", False)
     pr = Production(getattr(args, "project", "."), Path(args.episode), local_only=not allow, preview=preview,
-                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow)
+                    argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow,
+                    review_profile="draft" if getattr(args, "draft", False) else "final",
+                    mode=getattr(args, "mode", None))
     res = pr.run(until=until)
     return emit(args, res, lambda r: "\n".join(f"{k}: {v}" for k, v in r.items() if v is not None))
 
@@ -180,9 +205,14 @@ def cmd_contract(args):
 
 
 def cmd_import(args):
+    from .util import load_json, save_json
+    out = Path(args.out)
+    if args.format == "katulu-rig2-library":
+        from .rig2import import from_katulu_rig2_library
+        report, notes = from_katulu_rig2_library(Path(args.source), out, rig_id=getattr(args, "rig_id", None))
+        return emit(args, {"status": "ok", "out": str(out), "import_report": report, "notes": notes})
     from .episode import validate_plan_doc
     from .importers import from_episode_v2, from_katulu_authoring_v1
-    from .util import load_json, save_json
     src = load_json(Path(args.source))
     if args.format == "episode-v2":
         plan, report = from_episode_v2(src)
@@ -191,10 +221,20 @@ def cmd_import(args):
             raise StoryPipeError("USAGE", "katulu-authoring-v1 needs --episode <episode.json> for the dialogue")
         plan, report = from_katulu_authoring_v1(src, load_json(Path(args.episode)))
     errs, _ = validate_plan_doc(plan)
-    out = Path(args.out)
     if not errs:
         save_json(out, plan)
     return emit(args, {"status": "fail" if errs else "ok", "out": str(out) if not errs else None, "errors": errs, "import_report": report})
+
+
+def cmd_modes(args):
+    from .modes import list_modes
+    info = list_modes()
+    def _human(d):
+        lines = [f"Default mode: {d['default']}"]
+        for mid, spec in d["modes"].items():
+            lines.append(f"  {mid}: {spec['label']} — {spec['description']}")
+        return "\n".join(lines)
+    return emit(args, {"status": "ok", **info}, _human)
 
 
 def cmd_preflight(args):
@@ -203,7 +243,8 @@ def cmd_preflight(args):
     from .util import save_json
     p, lib = _library(args)
     ep, warns = load_episode(Path(args.plan), p, lib, lang=args.lang)
-    res = preflight(ep, p, lib, local_only=not args.allow_remote, allow_remote=args.allow_remote)
+    res = preflight(ep, p, lib, local_only=not args.allow_remote, allow_remote=args.allow_remote,
+                    mode=getattr(args, "mode", None))
     res["plan_warnings"] = warns
     if args.out:
         save_json(Path(args.out), res)
@@ -217,6 +258,41 @@ def cmd_review(args):
     if not rp.is_file():
         raise StoryPipeError("NO_REVIEW", f"{rp} missing; run 'storypipe produce' first")
     return emit(args, {"status": "ok", **load_json(rp)})
+
+
+def cmd_compare_video(args):
+    from .splitscreen.deliver import side_by_side
+    a = Path(args.a)
+    b = Path(args.b)
+    if not a.exists():
+        a = _resolve_run(args, args.a)
+    if not b.exists():
+        b = _resolve_run(args, args.b)
+    info = side_by_side(a, b, Path(args.out))
+    return emit(args, {"status": "ok", **info})
+
+
+def cmd_animqa(args):
+    """(0.5.1) Animation Quality Suite — evidence only, never artistic approval."""
+    from .animqa import analyze_run, regression_compare
+    from .util import load_json
+    if args.compare:
+        other = _resolve_run(args, args.compare)
+        out = regression_compare(_resolve_run(args, args.run), other)
+        return emit(args, {"status": "ok", **out})
+    landmarks = load_json(args.landmarks) if args.landmarks else None
+    contacts = load_json(args.contacts) if args.contacts else None
+    fr = tuple(int(x) for x in args.frames.split(":")) if args.frames else None
+    rep = analyze_run(_resolve_run(args, args.run), landmarks=landmarks, contacts=contacts,
+                      out_dir=Path(args.out) if args.out else None, contact_sheet=args.contact_sheet,
+                      shot=args.shot, frames=fr, event=args.event, onion_before=args.onion_before, onion_after=args.onion_after,
+                      onion_limit=args.limit, flip=args.flip, register=args.register, register2=args.register2,
+                      compare_with=_resolve_run(args, args.sbs) if args.sbs else None)
+    return emit(args, {"status": "ok", "animqa": {k: rep[k] for k in ("schema_version", "run", "disclaimer", "outputs",
+                                                                        "frames", "onion", "motion", "contact", "staging", "selection",
+                                                                        "grips", "contacts", "foot_slide", "laterality")
+                                                   if k in rep}},
+                lambda p: f"animqa written: {rep['outputs'].get('json')} (+ {rep['outputs'].get('md')})")
 
 
 def cmd_log(args):
@@ -465,6 +541,69 @@ def cmd_character(args):
     raise StoryPipeError("USAGE", c)
 
 
+def cmd_procedural_hand(args):
+    """Isolated procedural hand PoC. Gated by --experimental; never called from produce."""
+    from .procedural.poc import require_experimental, run_poc
+    require_experimental(bool(getattr(args, "experimental", False)))
+    out = Path(args.out).expanduser() if getattr(args, "out", None) else None
+    man = run_poc(
+        out_dir=out,
+        n_frames=int(args.frames),
+        fps=int(args.fps),
+        side=args.side,
+        make_mp4=not bool(getattr(args, "no_mp4", False)),
+    )
+    return emit(args, {"status": "ok", "poc": man},
+                human=lambda p: f"procedural-hand PoC ok\n  run={p['poc'].get('frames_dir')}\n"
+                                f"  grasp_holds={p['poc']['acceptance'].get('grasp_holds')}\n"
+                                f"  mp4={p['poc'].get('mp4')}")
+
+
+def cmd_hand_gates(args):
+    """Fail-closed hand-integration gate checker (PH-G00…G07). Exit != 0 when not ok."""
+    from .procedural import gate_check as gc
+
+    gate = getattr(args, "gate", None)
+    mode = str(getattr(args, "mode", "ready") or "ready")
+    allow_dirty = bool(getattr(args, "allow_dirty", False))
+    if gate:
+        result = gc.run_gate(str(gate))
+        path = gc.write_gate_result(result, private=bool(getattr(args, "private", False)))
+        payload = {"status": "ok" if result.status == "PASS" else "failed", "gate": result.to_dict(),
+                   "result_path": str(path)}
+        # Propagate non-zero via StoryPipeError so CLI exit code is 1.
+        if result.status != "PASS":
+            from .errors import StoryPipeError
+            raise StoryPipeError(
+                "HAND_GATE_FAIL",
+                f"{result.gate}={result.status}: {'; '.join(result.reasons) or 'see evidence'}",
+                stage=result.gate,
+                details=result.reasons,
+            )
+        return emit(args, payload, human=lambda p: f"hand-gates {p['gate']['gate']} PASS\n")
+
+    agg = gc.aggregate(mode=mode, allow_dirty=allow_dirty)
+    out = getattr(args, "out", None)
+    if out:
+        outp = Path(out).expanduser()
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        outp.write_text(json.dumps(agg, indent=2), encoding="utf-8")
+        agg["written"] = str(outp)
+    if not agg["ok"]:
+        from .errors import StoryPipeError
+        raise StoryPipeError(
+            "HAND_GATES_NOT_READY",
+            f"{agg['status']}: {'; '.join(agg['blocking_reasons']) or 'see matrix'}",
+            stage="hand-gates",
+            details=agg["blocking_reasons"],
+        )
+    return emit(
+        args,
+        {"status": "ok", "aggregate": agg},
+        human=lambda p: f"hand-gates {p['aggregate']['status']} sha={p['aggregate']['engine_sha'][:12]}\n",
+    )
+
+
 def build_parser():
     ap = argparse.ArgumentParser(prog="storypipe", description="Deterministic 2D episode production engine (data-driven).")
     ap.add_argument("--version", action="version", version=f"storypipe {__version__}")
@@ -506,27 +645,37 @@ def build_parser():
         s.add_argument("episode")
         s.add_argument("--local-only", action="store_true", default=True, help="block remote/paid providers (default and enforced)")
         s.add_argument("--preview", action="store_true", help="half-resolution render")
+        s.add_argument("--draft", action="store_true", help="(0.8) draft review profile: skip the visibility counterfactual and Whisper (not_evaluated, never final)")
         s.add_argument("--lang", help="produce this language from the plan's localization layer (default: base language)")
         s.add_argument("--allow-remote", action="store_true", help="explicitly allow remote/paid providers (also needs project voice_policy.allow_remote)")
+        s.add_argument("--mode", choices=["cartoon", "splitscreen"], help="override production mode (cartoon | splitscreen)")
         s.set_defaults(fn=cmd_validate if name == "validate" else cmd_stage(until))
+    c = sub.add_parser("modes", parents=[common], help="list available production modes (cartoon | splitscreen)")
+    c.set_defaults(fn=cmd_modes)
     c = sub.add_parser("contract", parents=[common], help="production data contract: schemas, capabilities, validation")
     csub = c.add_subparsers(dest="contract_cmd", required=True)
     x = csub.add_parser("schema", parents=[nested]); x.add_argument("name", nargs="?")
     csub.add_parser("capabilities", parents=[nested])
     x = csub.add_parser("validate", parents=[nested]); x.add_argument("plan")
     c.set_defaults(fn=cmd_contract)
-    x = sub.add_parser("import", parents=[common], help="convert an older/authoring format into an episode_plan v3")
-    x.add_argument("source"); x.add_argument("--format", required=True, choices=["episode-v2", "katulu-authoring-v1"])
-    x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1"); x.add_argument("--out", "-o", required=True)
+    x = sub.add_parser("import", parents=[common], help="convert an older/authoring format into an episode_plan v3 (or rig2 → native library)")
+    x.add_argument("source")
+    x.add_argument("--format", required=True, choices=["episode-v2", "katulu-authoring-v1", "katulu-rig2-library"])
+    x.add_argument("--episode", help="episode.json (v2) holding dialogue, for katulu-authoring-v1")
+    x.add_argument("--rig-id", help="native rig id for katulu-rig2-library (default katulu_rig2)")
+    x.add_argument("--out", "-o", required=True, help="episode plan path, or library/ directory for katulu-rig2-library")
     x.set_defaults(fn=cmd_import)
     x = sub.add_parser("preflight", parents=[common], help="per-asset readiness: approved|present|compatible|missing")
     x.add_argument("plan"); x.add_argument("--out"); x.add_argument("--lang"); x.add_argument("--allow-remote", action="store_true")
+    x.add_argument("--mode", choices=["cartoon", "splitscreen"], help="override production mode (cartoon | splitscreen)")
     x.set_defaults(fn=cmd_preflight)
     for nm, fn, hlp in (("inspect", cmd_inspect, "summary of a run (ids, lineage, stages, versions, outputs)"),
                         ("diagnose", cmd_diagnose, "rule-based diagnosis of a (failed) run")):
         s = sub.add_parser(nm, parents=[common], help=hlp); s.add_argument("run"); s.set_defaults(fn=fn)
     s = sub.add_parser("compare", parents=[common], help="diff two runs (versions, voices, assets, timing, frames, outputs)")
     s.add_argument("run_a"); s.add_argument("run_b"); s.set_defaults(fn=cmd_compare)
+    s = sub.add_parser("compare-video", parents=[common], help="(0.9) side-by-side video of two runs or a run and a reference file")
+    s.add_argument("a"); s.add_argument("b"); s.add_argument("--out", required=True); s.set_defaults(fn=cmd_compare_video)
     s = sub.add_parser("replay", parents=[common], help="re-execute a run from its input snapshot with a cold cache and verify output hashes")
     s.add_argument("run"); s.add_argument("--keep-cache", action="store_true"); s.set_defaults(fn=cmd_replay)
     s = sub.add_parser("rerender", parents=[common], help="new run (lineage) re-rendering selected shots/stages; everything else from cache")
@@ -576,11 +725,55 @@ def build_parser():
     chs.add_parser("list", parents=[nested])
     ch.set_defaults(fn=cmd_character)
     s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
+    s = sub.add_parser("animqa", parents=[common], help="(0.5.1/0.7) animation quality diagnostics (JSON+MD; never artistic approval)")
+    s.add_argument("run"); s.add_argument("--out", help="output directory (default: runs/<episode>/annotations/<run_id>/animqa)")
+    s.add_argument("--landmarks", help="optional landmarks JSON {frame:{name:[x,y]}}")
+    s.add_argument("--contacts", help="optional contact phases JSON")
+    s.add_argument("--compare", help="second run for regression comparison")
+    s.add_argument("--contact-sheet", action="store_true", help="also write a keyframe contact sheet when PNGs exist")
+    s.add_argument("--shot", help="(0.7) select one shot")
+    s.add_argument("--frames", help="(0.7) select a frame range a:b (inclusive)")
+    s.add_argument("--event", help="(0.7) select an event window <shot>#<index>")
+    s.add_argument("--onion-before", type=int, default=1); s.add_argument("--onion-after", type=int, default=1)
+    s.add_argument("--limit", type=int, default=24, help="max onion / off-peg images")
+    s.add_argument("--flip", action="store_true", help="(0.7) ordered PNG sequence + looping GIF per set-up")
+    s.add_argument("--register", help="(0.7) off-peg: register frames on this landmark (e.g. h:hip)")
+    s.add_argument("--register2", help="second landmark (adds rotation + scale to the registration)")
+    s.add_argument("--sbs", help="(0.7) second run: side-by-side sheets aligned on word anchors")
+    s.set_defaults(fn=cmd_animqa)
     s = sub.add_parser("log", parents=[common], help="execution log of a run"); s.add_argument("run")
     s.add_argument("--steps", action="store_true", help="include every step event"); s.add_argument("--stage")
     s.add_argument("--all", action="store_true", help="all invocations in the trace, not just the last")
     s.add_argument("--write-md", action="store_true", help="regenerate production_log.md")
     s.set_defaults(fn=cmd_log)
+    # Gated PoC — not on produce path; requires --experimental
+    s = sub.add_parser(
+        "procedural-hand",
+        parents=[common],
+        help="(experimental PoC) procedural grasp+motion SVG evidence; OFF produce path",
+    )
+    s.add_argument("--experimental", action="store_true",
+                   help="required gate; without it the command fails closed")
+    s.add_argument("--out", help="evidence directory (default: ~/storypipe-private/evidence-procedural-hand)")
+    s.add_argument("--frames", type=int, default=48)
+    s.add_argument("--fps", type=int, default=24)
+    s.add_argument("--side", choices=["right", "left"], default="right")
+    s.add_argument("--no-mp4", action="store_true")
+    s.set_defaults(fn=cmd_procedural_hand)
+    # PH-G00…G07 fail-closed acceptance (issue #4); does not merge/release.
+    s = sub.add_parser(
+        "hand-gates",
+        parents=[common],
+        help="(hand integration) fail-closed G00–G07 gate checker; READY only with full evidence",
+    )
+    s.add_argument("--gate", choices=list("g00 g01 g02 g03 g04 g05 g06 g07".split()),
+                   help="run a single gate (writes .qa/evidence/hand-integration/<gate>/result.json)")
+    s.add_argument("--mode", choices=["ready", "production", "matrix"], default="ready",
+                   help="aggregate mode (default: ready = READY_FOR_REVIEW technical gates)")
+    s.add_argument("--allow-dirty", action="store_true", help="permit dirty tree (dev only)")
+    s.add_argument("--private", action="store_true", help="write single-gate result under private evidence")
+    s.add_argument("--out", help="write aggregate JSON to this path")
+    s.set_defaults(fn=cmd_hand_gates)
     return ap
 
 

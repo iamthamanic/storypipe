@@ -1,0 +1,26 @@
+{
+  "gate": "g03",
+  "status": "PASS",
+  "reasons": [
+    "Katulu palette + outline + label + forearm + grip-first prop verified"
+  ],
+  "evidence": {
+    "materials": {
+      "profile": "katulu_flat_toon",
+      "fill": "#aab494",
+      "stroke": "#302c32",
+      "stroke_width_px": 2.5,
+      "bottle_body": "#c98e4d",
+      "bottle_cap": "#ede5d7",
+      "bottle_label": "#f3eddf",
+      "bottle_cross": "#ab4545",
+      "sleeve": "#556e76",
+      "forearm": true
+    },
+    "prop_diameter_mm": 49.1,
+    "phr03_ok": true,
+    "bundle_dir": "/Users/halteverbotsocialmacpro/storypipe-private/evidence-hand-integration/g02v2_gripfirst/g02cd_work"
+  },
+  "exit_code": 0,
+  "schema": "storypipe.hand_integration.gate_result/1.0"
+}

@@ -19,7 +19,8 @@ PATTERNS = [
     re.compile(r"hf_[A-Za-z0-9]{30,}"),                            # Hugging Face
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{12,}"),
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
-    re.compile(r"(?i)\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_]*)\s*[=:]\s*([^\s,;\"']{4,})"),
+    # key=value with a secret-ish name; not a requirement pin such as "tokenizers==0.23.3" (== / >= / <= / ~= / !=)
+    re.compile(r"(?i)\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd)[A-Za-z0-9_]*)\s*(?<![<>=!~])[=:](?!=)\s*([^\s,;\"']{4,})"),
 ]
 
 
