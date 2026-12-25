@@ -156,7 +156,7 @@ def preflight(ep: dict, project, library, local_only=True, allow_remote=False, m
                         want = shot["emotion"]
                     else:
                         want = d["listener_expression"].get(rig_id, "neutral")
-                    wants = [want] + [str(e["value"]) for e in shot.get("events", []) if e["channel"] == "expression" and e.get("target", speaker["id"]) == a["id"]]
+                    wants = [want] + [str(e["value"]) for e in shot.get("events", []) if e["channel"] == "expression" and (e.get("target") or (speaker["id"] if speaker else None)) == a["id"]]
                     for w in wants:
                         def ex_compat(use, pre=pre):
                             u = (use or "").split(":")[-1]
@@ -164,7 +164,7 @@ def preflight(ep: dict, project, library, local_only=True, allow_remote=False, m
                         add(f"{pre}/eyes/{w}", "expression", {"rig": rig_id, "view": v, "expression": w}, sid, f"{pre}/eyes/{w}",
                             sub_key=f"{rig_id}:{w}", compat_check=ex_compat)
                 poses = [((line.get("pose") if a is speaker else None) or a.get("pose") or "neutral")]
-                poses += [str(e["value"]) for e in shot.get("events", []) if e["channel"] == "pose" and e.get("target", speaker["id"]) == a["id"]]
+                poses += [str(e["value"]) for e in shot.get("events", []) if e["channel"] == "pose" and (e.get("target") or (speaker["id"] if speaker else None)) == a["id"]]
                 for p in poses:
                     ok = p in rig.get("poses", ["neutral"])
                     add(f"pose/{rig_id}/{v}/{p}", "pose", p, sid, available=ok, sub_key=p,

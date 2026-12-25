@@ -71,3 +71,27 @@ def test_cli_modes_json():
     assert payload["default"] == "cartoon"
     assert set(payload["modes"]) == {"cartoon", "splitscreen"}
     assert set(list_modes()["modes"]) == {"cartoon", "splitscreen"}
+
+
+def test_preflight_allows_offscreen_speaker_with_pose_and_expression_events(tmp_path: Path):
+    from test_v090_splitscreen import make_split_project
+    from storypipe.episode import load_episode
+    from storypipe.library import Library
+    from storypipe.preflight import preflight
+    from storypipe.project import Project
+
+    root = make_split_project(tmp_path / "split_off")
+    ep_path = root / "episodes" / "SP01.json"
+    ep_data = json.loads(ep_path.read_text(encoding="utf-8"))
+    ep_data["blocks"][0]["shots"][0]["events"] = [
+        {"at": {"line_id": "L1", "edge": "start"}, "channel": "pose", "target": "h", "value": "neutral"},
+        {"at": {"line_id": "L1", "edge": "start"}, "channel": "expression", "target": "h", "value": "neutral"},
+    ]
+    ep_path.write_text(json.dumps(ep_data), encoding="utf-8")
+
+    proj = Project.load(root)
+    lib = Library(proj.path("library"), proj)
+    ep, _ = load_episode(ep_path, proj, lib)
+    res = preflight(ep, proj, lib, mode="splitscreen")
+    assert res["mode"] == "splitscreen"
+    assert res["episode_id"] == "SP01"
