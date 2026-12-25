@@ -69,3 +69,76 @@ def test_validate_still_detects_modified_file_and_unsafe_path(tmp_path: Path):
     with pytest.raises(StoryPipeError) as exc:
         lib.file("../escape.svg")
     assert exc.value.code == "UNSAFE_PATH"
+
+
+def test_symlink_escape_inside_cached_parent_dir_raises_unsafe_path(tmp_path: Path):
+    outside = tmp_path / "outside.svg"
+    outside.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    lib = _make_shared_svg_library(tmp_path)
+    sub = lib.root / "parts"
+    sub.mkdir()
+    good = sub / "ok.svg"
+    good.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+    # Warm _resolved_dirs cache for "parts"
+    assert lib.file("parts/ok.svg") == good.resolve()
+    link = sub / "escape.svg"
+    link.symlink_to(outside)
+    with pytest.raises(StoryPipeError) as exc:
+        lib.file("parts/escape.svg")
+    assert exc.value.code == "UNSAFE_PATH"
+
+
+def test_stat_cache_hits_when_unchanged_and_invalidates_on_change(tmp_path: Path):
+    class _Proj:
+        def __init__(self, cache_dir: Path):
+            self._c = cache_dir
+
+        def path(self, name: str) -> Path:
+            assert name == "cache"
+            return self._c
+
+    lib = _make_shared_svg_library(tmp_path)
+    cache_dir = tmp_path / "proj_cache"
+    proj = _Proj(cache_dir)
+
+    lib_cold = Library(lib.root, project=proj)
+    idx1 = lib_cold.build_index()
+    assert (cache_dir / "library_stat_v1.json").is_file()
+    # Stat cache must never live inside library/
+    assert not (lib.root / "library_stat_v1.json").exists()
+
+    with patch("storypipe.library.inspect_svg_file", side_effect=AssertionError("should hit stat cache")):
+        lib_warm = Library(lib.root, project=proj)
+        idx2 = lib_warm.build_index()
+    assert idx1["entries"] == idx2["entries"]
+
+    # Modify file -> stat cache invalidates -> validate detects hash mismatch fail-closed
+    eye = lib.root / "eye.svg"
+    eye.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle cx="7" cy="7" r="3"/></svg>')
+    res = Library(lib.root, project=proj).validate()
+    assert res["status"] == "fail"
+    assert any("hash mismatch" in e for e in res["errors"])
+
+
+def test_single_pass_inspect_png_parity_and_corrupt_fails_closed(tmp_path: Path):
+    from PIL import Image
+    from storypipe.raster import inspect_png
+
+    rgba = tmp_path / "ok_rgba.png"
+    Image.new("RGBA", (8, 8), (10, 20, 30, 255)).save(rgba)
+    info = inspect_png(tmp_path, "ok_rgba.png", True)
+    assert info["w"] == 8 and info["h"] == 8 and info["mode"] == "RGBA" and info["has_alpha"] is True
+    assert len(info["sha256"]) == 64
+
+    rgb = tmp_path / "ok_rgb.png"
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(rgb)
+    assert inspect_png(tmp_path, "ok_rgb.png", False)["has_alpha"] is False
+    with pytest.raises(StoryPipeError) as exc:
+        inspect_png(tmp_path, "ok_rgb.png", True)
+    assert exc.value.code == "RASTER_ALPHA"
+
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not-a-png")
+    with pytest.raises(StoryPipeError) as exc2:
+        inspect_png(tmp_path, "bad.png", True)
+    assert exc2.value.code == "RASTER_INVALID"
