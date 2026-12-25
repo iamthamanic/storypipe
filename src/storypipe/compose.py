@@ -1,210 +1,40 @@
 """Deterministic scene composition: plan shot + frame state -> SVG. Camera presets come from the series project."""
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
-
 import math
+import xml.etree.ElementTree as ET
 
 from . import raster
 from . import rigmotion as rm
 from .errors import StoryPipeError
 from .svgsafe import append_parts, read_svg, tag
 
-DEFAULT_HEAD_BOX = [60, 10, 240, 200]
-
-
-def actor_matrix(a: dict, rig: dict, W: int, H: int):
-    gx, gy = rig.get("ground", [150, 434])
-    s = a["scale"]
-    return (s, a["x"] * W - gx * s, a["ground_y"] * H - gy * s)  # world = s*p + (tx,ty)
-
-
-def head_box(a: dict, rig: dict, W: int, H: int):
-    hb = rig["angles"][a["angle"]].get("head_box") or rig.get("head_box") or DEFAULT_HEAD_BOX
-    s, tx, ty = actor_matrix(a, rig, W, H)
-    return [hb[0] * s + tx, hb[1] * s + ty, hb[2] * s + tx, hb[3] * s + ty]
-
-
-def body_box(a: dict, rig: dict, W: int, H: int):
-    """World-space body extent of an actor (rig 'body_box' in rig px, else canvas inset by 18% each side)."""
-    cv = rig.get("canvas", [0, 0, 300, 460])
-    gx, gy = rig.get("ground", [150, 434])
-    bb = rig.get("body_box") or [cv[0] + 0.18 * (cv[2] - cv[0]), cv[1] + 0.02 * (cv[3] - cv[1]), cv[2] - 0.18 * (cv[2] - cv[0]), gy]
-    s, tx, ty = actor_matrix(a, rig, W, H)
-    return [bb[0] * s + tx, bb[1] * s + ty, bb[2] * s + tx, bb[3] * s + ty]
-
-
-def prop_matrix(p: dict, shot: dict, library, W, H, actors_by_id):
-    lay = p["layout"]
-    e = library.get(p["asset_id"])
-    ax, ay = e.get("pivot") or [0, 0]
-    # attach "screen" (project prop_layout) must not fall through as a fake actor id
-    if lay.get("space") == "screen" or lay.get("attach") == "screen":
-        sc = lay.get("scale", 1.0)
-        return ("screen", sc, lay["at"][0] - ax * sc, lay["at"][1] - ay * sc)
-    who = lay.get("attach", "speaker")
-    iid = shot["speaker"] if who == "speaker" else shot["focus"] if who == "focus" else who
-    a = actors_by_id.get(iid) or actors_by_id[shot["speaker"]]
-    rig = library.rig(a["rig"])
-    s, tx, ty = actor_matrix(a, rig, W, H)
-    at = lay.get("at_by_angle", {}).get(a["angle"], lay.get("at", [235, 300]))
-    sc = lay.get("scale", 0.6) * s
-    return ("world", sc, s * at[0] + tx - ax * sc, s * at[1] + ty - ay * sc)
-
-
-def camera(shot: dict, project, library) -> dict:
-    """Return {zoom, tx, ty} mapping world px -> screen px. Fully determined by preset + staging."""
-    fm = project.fmt
-    W, H = fm["width"], fm["height"]
-    preset = project.data["director"]["cameras"].get(shot["camera"])
-    if preset is None:
-        raise StoryPipeError("UNKNOWN_CAMERA", f"camera preset {shot['camera']} not in project", stage="compose")
-    mode = preset.get("mode", "world")
-    by_id = {a["instance_id"]: a for a in shot["actors"]}
-    head_top = preset.get("head_top", project.data["director"].get("head_top", 600))
-    cx_screen = preset.get("center_x", project.data["director"].get("center_x", W / 2))
-    if mode == "world":
-        z, fx, fy, sy = preset.get("zoom", 1.0), W / 2, H / 2, H / 2
-        cx_screen = W / 2
-    elif mode in ("head", "group"):
-        ids = [shot["focus"]] if mode == "head" else [a["instance_id"] for a in shot["actors"]]
-        boxes = [head_box(by_id[i], library.rig(by_id[i]["rig"]), W, H) for i in ids]
-        x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-        x1 = max(b[2] for b in boxes)
-        hh = max(b[3] - b[1] for b in boxes)
-        z = preset.get("head_height", 400) / hh
-        if mode == "group":
-            z = min(z, preset.get("max_width", W - 160) / max(1.0, x1 - x0))
-            if preset.get("fit") == "bodies":  # (0.3) keep every body inside the frame width
-                bbs = [body_box(by_id[i], library.rig(by_id[i]["rig"]), W, H) for i in ids]
-                bx0, bx1 = min(b[0] for b in bbs), max(b[2] for b in bbs)
-                z = min(z, (W - 2 * preset.get("margin_px", 24)) / max(1.0, bx1 - bx0))
-                fx = (bx0 + bx1) / 2
-        fx, fy, sy = ((x0 + x1) / 2 if not (mode == "group" and preset.get("fit") == "bodies") else fx), y0, head_top
-    elif mode == "prop":
-        ps = [p for p in shot["props"] if p["layout"].get("space") != "screen"]
-        if not ps:
-            raise StoryPipeError("CAMERA_NO_PROP", f"{shot['shot_id']}: insert camera needs a world prop", stage="compose")
-        p = ps[0]
-        _, sc, tx, ty = prop_matrix(p, shot, library, W, H, by_id)
-        vb = library.get(p["asset_id"])["viewBox"]
-        fx, fy = tx + vb[2] * sc / 2, ty + vb[3] * sc / 2
-        live = shot.get("prop_focus")  # (0.4.6) a held / thrown / placed prop is framed where it actually is
-        if live:
-            fx, fy, sc = live["cx"], live["cy"], live["sc"]
-        z = preset.get("prop_height", 700) / (vb[3] * sc)
-        sy = preset.get("prop_center_y", 900)
-    else:
-        raise StoryPipeError("UNKNOWN_CAMERA_MODE", mode, stage="compose")
-    z = max(1.0, min(z, preset.get("max_zoom", 6.0)))
-    tx, ty = cx_screen - fx * z, sy - fy * z
-    tx = min(0.0, max(W - W * z, tx))
-    ty = min(0.0, max(H - H * z, ty))
-    cam = {"zoom": round(z, 5), "tx": round(tx, 3), "ty": round(ty, 3), "preset": shot["camera"], "mode": mode}
-    tilt = float(preset.get("tilt_deg", 0) or 0)
-    if tilt:
-        cam["tilt_deg"] = tilt
-    vert = preset.get("vertical")
-    if vert and vert.get("angle") in ("low", "high"):
-        cam["vertical"] = {"angle": vert["angle"], "strength": float(vert.get("strength", 0.14)),
-                           "parallax": float(vert.get("parallax", 0.0))}
-    return cam
-
-
-def tilt_matrix(cam: dict, W: int, H: int):
-    """(0.3) dutch tilt about the screen centre, scaled so the rotated world still covers the frame."""
-    t = cam.get("tilt_deg", 0.0)
-    if not t:
-        return rm.I
-    r = abs(math.radians(t))
-    k = math.cos(r) + max(W / H, H / W) * math.sin(r)
-    return rm.mul(rm.R(t, W / 2, H / 2), rm.S(k, k, W / 2, H / 2))
-
-
-def warp_quad(cam: dict, W: int, H: int):
-    """(0.3) low/high camera: input-space quad sampled for the output frame corners (TL, TR, BR, BL) or None.
-    low  = bottom of the frame magnified (feet near the lens, verticals converge upwards);
-    high = top magnified (heads near the lens, verticals converge downwards). No pixels outside the frame are sampled."""
-    v = cam.get("vertical")
-    if not v:
-        return None
-    s = v["strength"] * W / 2
-    if v["angle"] == "low":
-        return [(0, 0), (W, 0), (W - s, H), (s, H)]
-    return [(s, 0), (W - s, 0), (W, H), (0, H)]
-
-
-def homography(src, dst):
-    """3x3 H with dst ~ H.src for 4 point pairs (pure python Gaussian elimination)."""
-    A, bv = [], []
-    for (x, y), (u, v) in zip(src, dst):
-        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); bv.append(u)
-        A.append([0, 0, 0, x, y, 1, -v * x, -v * y]); bv.append(v)
-    n = 8
-    M = [row[:] + [bv[i]] for i, row in enumerate(A)]
-    for c in range(n):
-        p = max(range(c, n), key=lambda r_: abs(M[r_][c]))
-        M[c], M[p] = M[p], M[c]
-        for r_ in range(n):
-            if r_ != c and M[r_][c]:
-                k = M[r_][c] / M[c][c]
-                M[r_] = [a - k * b for a, b in zip(M[r_], M[c])]
-    h = [M[i][n] / M[i][i] for i in range(n)]
-    return [[h[0], h[1], h[2]], [h[3], h[4], h[5]], [h[6], h[7], 1.0]]
-
-
-def warp_coeffs(cam: dict, W: int, H: int):
-    """PIL PERSPECTIVE coefficients (output -> input) or None."""
-    q = warp_quad(cam, W, H)
-    if q is None:
-        return None
-    Hm = homography([(0, 0), (W, 0), (W, H), (0, H)], q)
-    return [Hm[0][0], Hm[0][1], Hm[0][2], Hm[1][0], Hm[1][1], Hm[1][2], Hm[2][0], Hm[2][1]]
-
-
-def post_ops(cam: dict, W: int, H: int):
-    """Raster post-ops recorded in the frame key (resolution independent: given as normalised warp)."""
-    v = cam.get("vertical")
-    return {"warp": {"angle": v["angle"], "strength": v["strength"]}} if v else None
-
-
-def to_screen(cam: dict, W: int, H: int, x: float, y: float):
-    """World px -> final screen px (camera, tilt, perspective warp)."""
-    x, y = x * cam["zoom"] + cam["tx"], y * cam["zoom"] + cam["ty"]
-    x, y = rm.apply(tilt_matrix(cam, W, H), x, y)
-    q = warp_quad(cam, W, H)
-    if q is not None:
-        Hm = homography(q, [(0, 0), (W, 0), (W, H), (0, H)])
-        d = Hm[2][0] * x + Hm[2][1] * y + 1.0
-        x, y = (Hm[0][0] * x + Hm[0][1] * y + Hm[0][2]) / d, (Hm[1][0] * x + Hm[1][1] * y + Hm[1][2]) / d
-    return x, y
-
-
-def box_to_screen(cam, W, H, b):
-    pts = [to_screen(cam, W, H, x, y) for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3]))]
-    return [round(min(p[0] for p in pts), 1), round(min(p[1] for p in pts), 1), round(max(p[0] for p in pts), 1), round(max(p[1] for p in pts), 1)]
-
-
-def zoom_camera(cam: dict, m: float, W: int, H: int) -> dict:
-    """camera_zoom event: scale the shot camera about the screen centre (clamped so the world still covers the frame)."""
-    z = max(1.0, cam["zoom"] * m)
-    k = z / cam["zoom"]
-    tx = W / 2 - (W / 2 - cam["tx"]) * k
-    ty = H / 2 - (H / 2 - cam["ty"]) * k
-    tx = min(0.0, max(W - W * z, tx))
-    ty = min(0.0, max(H - H * z, ty))
-    return {**cam, "zoom": round(z, 5), "tx": round(tx, 3), "ty": round(ty, 3), "event_zoom": m}
-
-
-def screen_head_boxes(shot, cam, library, W, H):
-    out = {}
-    for a in shot["actors"]:
-        b = head_box(a, library.rig(a["rig"]), W, H)
-        if not cam.get("tilt_deg") and not cam.get("vertical"):
-            out[a["instance_id"]] = [round(v * cam["zoom"] + (cam["tx"] if i % 2 == 0 else cam["ty"]), 1) for i, v in enumerate(b)]
-        else:
-            out[a["instance_id"]] = box_to_screen(cam, W, H, b)
-    return out
+from .camera import (
+    DEFAULT_HEAD_BOX as DEFAULT_HEAD_BOX,
+    actor_matrix as actor_matrix,
+    body_box as body_box,
+    box_to_screen as box_to_screen,
+    camera as camera,
+    head_box as head_box,
+    homography as homography,
+    post_ops as post_ops,
+    prop_matrix as prop_matrix,
+    screen_head_boxes as screen_head_boxes,
+    tilt_matrix as tilt_matrix,
+    to_screen as to_screen,
+    warp_coeffs as warp_coeffs,
+    warp_quad as warp_quad,
+    zoom_camera as zoom_camera,
+)
+from .compose_raster import (
+    _freeze_of as _freeze_of,
+    _frozen_painted as _frozen_painted,
+    _frozen_svg_worn as _frozen_svg_worn,
+    _place_frozen_svg as _place_frozen_svg,
+    _place_raster as _place_raster,
+    _pose_painted_parts as _pose_painted_parts,
+    _pose_raster_actor as _pose_raster_actor,
+)
 
 
 def posed_body_box(a: dict, sa: dict | None, library, W: int, H: int, project=None, pose_info: dict | None = None):
@@ -590,178 +420,6 @@ def pose_actor(parent, a: dict, sa: dict, pre: str, project, library, used, talk
                 eg.set("transform", f"translate({gz['dx'] * fx * 1.3:.2f} {gz['dy'] * fy * 1.3:.2f})")
             mg.set("transform", f"translate({gz['dx'] * fx * 0.6:.2f} {gz['dy'] * fy * 0.4:.2f})")
     return {"group": g, "A": (s, tx, ty), "W": Wm, "res": res, "rig": rig, "angle": a["angle"], "head_view": head_view}
-
-
-def _place_raster(parent, library, aid, prefix, used, frame=0):
-    e, _p = library.resolve(aid)
-    if used is not None:
-        used.add(aid)
-    if e.get("raster"):
-        parent.append(raster.image_element(library, e, frame, prefix))
-        return e
-    append_parts(parent, library.resolve(aid)[1], prefix)
-    return e
-
-
-def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig, s, tx, ty) -> dict:
-    """(0.9 / E10) painted multi-layer rig: PNG base + optional named layers, PNG eyes/mouths, pose part swaps,
-    whole-figure procedural motion. SVG skeleton posing is not applied (no part ids)."""
-    frame = int((sa or {}).get("frame") or 0)
-    view = a["angle"]
-    from .painted import is_painted
-    if is_painted(rig, view):
-        return _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view)
-    gb = ET.SubElement(inner, tag("g"))
-    _place_raster(gb, library, a["base"], f"{pre}b", used, frame)
-    layers = ((rig.get("angles") or {}).get(view) or {}).get("layers") or rig.get("layers") or []
-    pz = sa.get("pose") or {}
-    spec = {}
-    try:
-        from . import rigmotion as _rm
-        spec = _rm.pose_spec(rig, pz.get("to", a.get("pose")), view) or {}
-    except (StoryPipeError, KeyError, ValueError):
-        spec = {}
-    swaps = spec.get("parts") or {}
-    for i, layer in enumerate(layers):
-        name = layer.get("name") or f"layer{i}"
-        art = layer.get("art")
-        if name in swaps and swaps[name]:
-            art = swaps[name] if str(swaps[name]).endswith(".png") else art
-            aid_try = f"character/{a['rig']}/{view}/part/{name}/{swaps[name]}"
-            if library.has(aid_try):
-                _place_raster(gb, library, aid_try, f"{pre}p{i}", used, frame)
-                continue
-        if not art:
-            continue
-        aid = f"character/{a['rig']}/{view}/layer/{name}"
-        if library.has(aid):
-            _place_raster(gb, library, aid, f"{pre}p{i}", used, frame)
-    gx, gy = rig.get("ground", [150, 434])
-    res = {"root": rm.I, "head": rm.I, "upper": rm.I, "hands": {}, "wrists": {}}
-    if sa.get("body"):
-        mot = rm.motion(sa["body"], 0, walk_cfg=(rig.get("cycles") or {}).get("walk"))
-        m = rm.mul(rm.motion_matrix(mot, gx, gy), rm.R(mot["torso"] + 0.5 * mot["head"], gx, gy))
-        res = {**res, "root": m, "head": m, "upper": m}
-        if not rm.is_identity(m):
-            inner.set("transform", rm.svg(m))
-    if view != "back":
-        pre_id = f"character/{a['rig']}/{view}"
-        eyes = sa.get("eyes") or a.get("expression") or "neutral"
-        if eyes == "blink" and not library.has(f"{pre_id}/eyes/blink"):
-            eyes = a.get("expression") or "neutral"
-        if library.has(f"{pre_id}/eyes/{eyes}"):
-            eg = ET.SubElement(inner, tag("g"))
-            _place_raster(eg, library, f"{pre_id}/eyes/{eyes}", f"{pre}e", used, frame)
-        mouth_id = mouth_asset_id(rig, pre_id, sa.get("mood") or a.get("expression") or "neutral", sa.get("viseme") or "X", library)
-        if library.has(mouth_id):
-            mg = ET.SubElement(inner, tag("g"))
-            _place_raster(mg, library, mouth_id, f"{pre}m", used, frame)
-    e = library.get(a["base"])
-    vb = e.get("viewBox") or [0, 0, 300, 460]
-    Wm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-    return {"group": g, "A": (s, tx, ty), "W": Wm, "res": res, "rig": rig, "angle": view, "head_view": view, "raster": True,
-            "viewBox": vb}
-
-
-def _freeze_of(flight: dict | None) -> dict | None:
-    for xf in (flight or {}).values():
-        if float(xf.get("detach") or 0) > 0 and xf.get("freeze"):
-            return xf["freeze"]
-    return None
-
-
-def _frozen_painted(rig, view, flight) -> dict | None:
-    snap = _freeze_of(flight)
-    if not snap:
-        return None
-    from .painted import resolve as resolve_painted
-    pz = snap.get("pose") or {}
-    worn = resolve_painted(rig, view, pz.get("from"), pz.get("to"), float(pz.get("w", 1.0)),
-                           None, 0, int(snap.get("frame", 0)), None, flight=None)
-    return {name: part["matrix"] for name, part in worn.items()}
-
-
-def _frozen_svg_worn(a, sa, pre, project, library, rig) -> dict | None:
-    flight = sa.get("part_flight") or {}
-    snap = _freeze_of(flight)
-    if not snap:
-        return None
-    scratch = ET.Element(tag("g"))
-    frozen_sa = {**sa, "pose": snap.get("pose") or sa.get("pose"), "body": snap.get("body") or [],
-                 "part_flight": None, "painted_clip": None}
-    pose_actor(scratch, a, frozen_sa, pre + "fz", project, library, None)
-    prefix = f"{pre}fzb"
-    from .painted import _composed_to
-    worn = {}
-    by_id = {el.get("id"): el for el in scratch.iter() if el.get("id")}
-    group = next((el for el in scratch.iter()
-                  if any((c.get("id") or "").startswith(prefix) for c in el)), None)
-    if group is None:
-        return None
-    inner = next((el for el in scratch.iter() if group in list(el)), None)
-    root_tf = inner.get("transform") if inner is not None else None
-    for name, xf in flight.items():
-        if float(xf.get("detach") or 0) <= 0:
-            continue
-        part = by_id.get(f"{prefix}_outfit_{name}")
-        if part is None:
-            part = by_id.get(f"{prefix}_{name}")
-        if part is not None:
-            worn[name] = _composed_to(part, group)
-    if root_tf:
-        worn["_root"] = root_tf
-    return worn or None
-
-
-def _place_frozen_svg(parent, g, gb, a, sa, project, rig, root_tf=None) -> None:
-    """Move detached layers onto the actor placement from the detach frame."""
-    snap = _freeze_of(sa.get("part_flight"))
-    if not snap or snap.get("x") is None:
-        return
-    W_, H_ = project.fmt["width"], project.fmt["height"]
-    frozen_actor = {**a, "x": snap["x"], "ground_y": snap.get("ground_y", a.get("ground_y")),
-                    "scale": snap.get("scale", a.get("scale"))}
-    s, tx, ty = actor_matrix(frozen_actor, rig, W_, H_)
-    hold = ET.SubElement(parent, tag("g"), {"transform": f"translate({tx:.2f} {ty:.2f}) scale({s:.4f})"})
-    inner = ET.SubElement(hold, tag("g"), {"transform": root_tf} if root_tf else {})
-    for el in list(gb):
-        if (el.get("id") or "").find("_detached_") >= 0:
-            gb.remove(el)
-            inner.append(el)
-
-
-def _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view) -> dict:
-    """Draw a painted part tree. Each part is placed by its parent-chain matrix (pivot, rotate, scale, opacity)."""
-    from .painted import resolve as resolve_painted
-    pz = sa.get("pose") or {}
-    clip = sa.get("painted_clip") or {}
-    flight = sa.get("part_flight") or clip.get("flight")
-    frozen = _frozen_painted(rig, view, flight)
-    resolved = resolve_painted(rig, view, pz.get("from"), pz.get("to", a.get("pose")), float(pz.get("w", 1.0)),
-                               clip.get("keys"), int(clip.get("t", 0)), frame,
-                               (pz.get("parts") if isinstance(pz.get("parts"), dict) else None),
-                               flight=flight, frozen=frozen)
-    # viseme / blink swap mouth and eye parts when those parts exist
-    if view != "back":
-        eyes = sa.get("eyes") or "neutral"
-        mouth = sa.get("viseme") or "X"
-        for role, variant in (("eyes", eyes), ("mouth", mouth)):
-            if role in resolved:
-                aid = f"character/{a['rig']}/{view}/{role}/{variant}"
-                if library.has(aid):
-                    resolved[role]["art_id"] = aid
-    for i, (name, part) in enumerate(resolved.items()):
-        if part["opacity"] <= 0.001:
-            continue
-        aid = part.get("art_id") or f"character/{a['rig']}/{view}/painted/{name}"
-        if not library.has(aid):
-            continue
-        pg = ET.SubElement(inner, tag("g"), {"transform": rm.svg(part["matrix"]),
-                                             "opacity": f"{part['opacity']:.3f}"})
-        _place_raster(pg, library, aid, f"{pre}{name}", used, frame)
-    res = {"root": rm.I, "head": rm.I, "upper": rm.I, "hands": {}, "wrists": {}, "painted": resolved}
-    return {"group": g, "A": (s, tx, ty), "W": rm.I, "res": res, "rig": rig, "angle": view, "head_view": view,
-            "raster": True, "painted": resolved}
 
 
 def apply_drift_secondary(spec: dict, drift: dict | None, secondary: dict | None) -> dict:
