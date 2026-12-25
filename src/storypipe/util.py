@@ -59,13 +59,14 @@ def save_json(p: Path, obj):
     atomic_write(p, dump_json(obj))
 
 
-def inside(root: Path, rel: str | Path, what="path") -> Path:
+def inside(root: Path, rel: str | Path, what="path", *, root_resolved: Path | None = None) -> Path:
     """Resolve rel under root; reject absolute paths and traversal."""
     rel = Path(rel)
     if rel.is_absolute() or ".." in rel.parts:
         raise StoryPipeError("UNSAFE_PATH", f"{what} must be relative without '..': {rel}")
-    p = (Path(root) / rel).resolve()
-    if not p.is_relative_to(Path(root).resolve()):
+    rr = root_resolved if root_resolved is not None else Path(root).resolve()
+    p = (rr / rel).resolve()
+    if not p.is_relative_to(rr):
         raise StoryPipeError("UNSAFE_PATH", f"{what} escapes {root}: {rel}")
     return p
 

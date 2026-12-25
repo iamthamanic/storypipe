@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import xml.etree.ElementTree as ET
 from functools import lru_cache
 from pathlib import Path
@@ -30,17 +31,55 @@ def sanitize_text(raw: str, name: str):
     except (ET.ParseError, DefusedXmlException) as e:
         raise StoryPipeError("UNSAFE_SVG", f"{name}: XML parse error {e}")
     for node in el.iter():
-        for key, val in node.attrib.items():
-            k = key.split("}")[-1].lower()
-            if k.startswith("on") or (k == "href" and not val.startswith("#")) or ("url(" in val and "url(#" not in val):
+        attrib = node.attrib
+        if not attrib:
+            continue
+        for key, val in attrib.items():
+            k = key.rsplit("}", 1)[-1].lower() if "}" in key else key.lower()
+            if (k.startswith("on")
+                    or (k == "href" and not val.startswith("#"))
+                    or ("url(" in val and "url(#" not in val)):
                 raise StoryPipeError("UNSAFE_SVG", f"{name}: unsafe attribute {k}")
     return el
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=32768)
 def _parse(path: str, mtime_ns: int):
     raw = Path(path).read_text(encoding="utf-8")
     return sanitize_text(raw, Path(path).name)
+
+
+@lru_cache(maxsize=32768)
+def _svg_ids_for(path: str, mtime_ns: int) -> frozenset[str]:
+    return frozenset(n.get("id") for n in _parse(path, mtime_ns).iter() if n.get("id"))
+
+
+@lru_cache(maxsize=32768)
+def _inspect_svg(path: str, mtime_ns: int, size: int) -> tuple[str, frozenset[str]]:
+    del size  # part of cache key to detect same-mtime replacements
+    p = Path(path)
+    data = p.read_bytes()
+    h = hashlib.sha256(data).hexdigest()
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise StoryPipeError("UNSAFE_SVG", f"{p.name}: invalid UTF-8 ({e})") from None
+    el = sanitize_text(raw, p.name)
+    return h, frozenset(n.get("id") for n in el.iter() if n.get("id"))
+
+
+def inspect_svg_file(path: Path, *, mtime_ns: int | None = None, size: int | None = None) -> tuple[str, frozenset[str]]:
+    """Single-pass read: validate SVG safety, hash bytes, and collect element IDs."""
+    p = Path(path)
+    if mtime_ns is None or size is None:
+        try:
+            st = p.stat()
+        except OSError:
+            raise StoryPipeError("ASSET_MISSING", f"SVG file missing: {p}") from None
+        if not p.is_file():
+            raise StoryPipeError("ASSET_MISSING", f"SVG file missing: {p}")
+        mtime_ns, size = st.st_mtime_ns, st.st_size
+    return _inspect_svg(str(p), mtime_ns, size)
 
 
 def read_svg(path: Path) -> ET.Element:
@@ -51,7 +90,10 @@ def read_svg(path: Path) -> ET.Element:
 
 
 def svg_ids(path: Path) -> set[str]:
-    return {n.get("id") for n in read_svg(path).iter() if n.get("id")}
+    p = Path(path)
+    if not p.is_file():
+        raise StoryPipeError("ASSET_MISSING", f"SVG file missing: {p}")
+    return set(_svg_ids_for(str(p), p.stat().st_mtime_ns))
 
 
 def append_parts(group: ET.Element, path: Path, prefix: str):

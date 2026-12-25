@@ -8,7 +8,11 @@ pixel limits, RGBA where the layer needs transparency, hashes in the index and r
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
+import os
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -22,18 +26,32 @@ MAX_SIDE = 8192
 MAX_FRAMES = 2000
 
 
-def inspect_png(root: Path, rel: str, need_alpha: bool) -> dict:
-    """Validate one PNG of the library; returns {path, sha256, w, h, mode, has_alpha}."""
-    p = inside(root, rel, "raster path")
-    if not p.is_file():
-        raise StoryPipeError("ASSET_MISSING", f"raster missing: {rel}")
-    if p.stat().st_size > MAX_BYTES:
+def inspect_png(
+    root: Path,
+    rel: str,
+    need_alpha: bool,
+    *,
+    root_resolved: Path | None = None,
+    resolved_path: Path | None = None,
+    size: int | None = None,
+) -> dict:
+    """Validate one PNG of the library in a single read; returns {path, sha256, w, h, mode, has_alpha}."""
+    p = resolved_path if resolved_path is not None else inside(root, rel, "raster path", root_resolved=root_resolved)
+    if size is None:
+        try:
+            st = p.stat()
+        except OSError:
+            raise StoryPipeError("ASSET_MISSING", f"raster missing: {rel}") from None
+        if not p.is_file():
+            raise StoryPipeError("ASSET_MISSING", f"raster missing: {rel}")
+        size = st.st_size
+    if size > MAX_BYTES:
         raise StoryPipeError("RASTER_INVALID", f"{rel}: larger than {MAX_BYTES} bytes")
-    with open(p, "rb") as fh:
-        if fh.read(8) != PNG_SIG:
-            raise StoryPipeError("RASTER_INVALID", f"{rel}: not a PNG file")
+    data = p.read_bytes()
+    if data[:8] != PNG_SIG:
+        raise StoryPipeError("RASTER_INVALID", f"{rel}: not a PNG file")
     from PIL import Image
-    with Image.open(p) as im:
+    with Image.open(io.BytesIO(data)) as im:
         w, h = im.size
         if w > MAX_SIDE or h > MAX_SIDE:
             raise StoryPipeError("RASTER_INVALID", f"{rel}: {w}x{h} exceeds {MAX_SIDE} px")
@@ -42,10 +60,10 @@ def inspect_png(root: Path, rel: str, need_alpha: bool) -> dict:
         if need_alpha and mode != "RGBA":
             raise StoryPipeError("RASTER_ALPHA", f"{rel}: needs straight-alpha RGBA (mode {mode})")
         im.load()
-    return {"path": rel, "sha256": sha_file(p), "w": w, "h": h, "mode": mode, "has_alpha": has_alpha}
+    return {"path": rel, "sha256": hashlib.sha256(data).hexdigest(), "w": w, "h": h, "mode": mode, "has_alpha": has_alpha}
 
 
-def index_meta(root: Path, spec, kind: str) -> dict:
+def index_meta(root: Path, spec, kind: str, *, path_resolver=None, stat_cache: dict | None = None) -> dict:
     """Manifest raster spec -> index fields. spec = "<file>.png" or {raster: path | [paths], exposure?, loop?, source?}.
     Props and foreground layers need RGBA; a background back layer may be opaque."""
     if isinstance(spec, str):
@@ -54,7 +72,22 @@ def index_meta(root: Path, spec, kind: str) -> dict:
     if not files or len(files) > MAX_FRAMES:
         raise StoryPipeError("RASTER_INVALID", f"raster sequence needs 1-{MAX_FRAMES} frames")
     need_alpha = kind != "background_back"
-    frames = [inspect_png(root, f, need_alpha) for f in files]
+    root_res = Path(root).resolve() if path_resolver is None else None
+
+    def _one(f: str) -> dict:
+        p = path_resolver(f) if path_resolver is not None else inside(root, f, "raster path", root_resolved=root_res)
+        if stat_cache is not None:
+            hit = stat_cache.get((f, need_alpha, p))
+            if hit is not None:
+                return dict(hit)
+        return inspect_png(root, f, need_alpha, root_resolved=root_res, resolved_path=p)
+
+    if len(files) > 4:
+        workers = min(12, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            frames = list(ex.map(_one, files))
+    else:
+        frames = [_one(f) for f in files]
     if len({(f["w"], f["h"]) for f in frames}) != 1:
         raise StoryPipeError("RASTER_INVALID", f"raster sequence {files[0]}: frames differ in size")
     exp = int(spec.get("exposure", 1))
