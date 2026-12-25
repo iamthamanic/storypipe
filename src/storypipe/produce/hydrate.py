@@ -6,12 +6,12 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .buildinfo import engine_identity
-from .errors import StoryPipeError
-from .library import Library
-from .project import PROJECT_FILE, Project
-from .registry import resolve_role_voice
-from .util import load_json, save_json, sha_file, sha_json
+from ..buildinfo import engine_identity
+from ..errors import StoryPipeError
+from ..library import Library
+from ..project import PROJECT_FILE, Project
+from ..registry import resolve_role_voice
+from ..util import load_json, save_json, sha_file, sha_json
 
 def registry_files(project: Project) -> list[Path]:
     reg = project.opt_path("registry", "registry")
@@ -59,7 +59,7 @@ def snapshot_inputs(prod) -> dict:
 
     put(prod.project.file(PROJECT_FILE), PROJECT_FILE)
     if "series_preset" in prod.project.data:
-        from .presets import resolved_record
+        from ..presets import resolved_record
         save_json(prod.run_dir / "inputs" / "resolved_preset.json", resolved_record(prod.project.data))
     snapf = prod.project.snapshot / "files" if prod.project.snapshot else None
     if snapf and prod.ep_path.is_relative_to(snapf):
@@ -198,4 +198,3 @@ def hydrate_stage(prod, stage: str) -> bool:
             prod.skipped_checks.append({"stage": stage, "reason": "seeded_from_parent", "skipped": ["speech_model"]})
             prod.tr.emit(kind="stage_seeded", stage=stage, parent=str(parent), note="model-free path; speech/review ML checks skipped")
     return True
-

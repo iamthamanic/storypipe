@@ -1,8 +1,8 @@
 """Structural validation for rig skeletons, poses, key-poses, and attachments (extracted from rigmotion.py)."""
 from __future__ import annotations
 
-from .rig_attach import anchor_point, path_points
-from .svgsafe import tag
+from .attach import anchor_point, path_points
+from ..svgsafe import tag
 
 POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik", "painted"}
 KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold", "painted", "detach"}
@@ -10,7 +10,9 @@ KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold", "
 
 def validate_rig(rig: dict) -> list[str]:
     """Structural checks for skeleton / pose data (no art judgement)."""
-    from .rigmotion import JOINT_CHANNELS, LIMB_SCALES, joint_order, pose_names
+    from .joints import joint_order
+    from .specs import JOINT_CHANNELS, pose_names
+    from .pose import LIMB_SCALES
     errs = []
     sk = rig.get("skeleton")
     poses = rig.get("poses", ["neutral"])
@@ -157,7 +159,7 @@ def validate_rig(rig: dict) -> list[str]:
 
 def validate_keys(keys: list, pose_names_: set) -> list[str]:
     """(0.6) key-pose contract: {pose, frames, kind?, tween?, ease?, via?, moving_hold?}."""
-    from .rigmotion import EASINGS, KEY_KINDS
+    from .specs import EASINGS, KEY_KINDS
     errs = []
     for i, k in enumerate(keys or []):
         if not isinstance(k, dict):
@@ -212,4 +214,3 @@ def validate_attachments(rig: dict, base_roots: dict) -> list[str]:
                 if not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
                     errs.append(f"attachment {name}/{angle}: anchor {p} is off its part {part}")
     return errs
-
