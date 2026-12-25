@@ -97,6 +97,9 @@ def cmd_doctor(args):
             opt[pkg] = metadata.version(pkg)
         except metadata.PackageNotFoundError:
             opt[pkg] = None
+    from .clip_bridge import find_podclip
+    pc = find_podclip()
+    opt["podclip"] = pc["version"] or pc["location"] if pc["available"] else None
     proj = None
     try:
         p = _project(args)
@@ -652,6 +655,10 @@ def build_parser():
         s.set_defaults(fn=cmd_validate if name == "validate" else cmd_stage(until))
     c = sub.add_parser("modes", parents=[common], help="list available production modes (cartoon | splitscreen)")
     c.set_defaults(fn=cmd_modes)
+    sub.add_parser(
+        "clip",
+        help="podcast/video clip pipeline (delegates to podclip; run 'storypipe clip --status' to check)",
+    )
     c = sub.add_parser("contract", parents=[common], help="production data contract: schemas, capabilities, validation")
     csub = c.add_subparsers(dest="contract_cmd", required=True)
     x = csub.add_parser("schema", parents=[nested]); x.add_argument("name", nargs="?")
@@ -778,11 +785,40 @@ def build_parser():
 
 
 VOICE_SUBCOMMANDS = {"list", "show", "register", "audition", "approve", "synth", "-h", "--help"}
+CLIP_STATUS_TOKENS = {"--status", "status"}
+
+
+def _handle_clip(rest: list[str]) -> int:
+    from .clip_bridge import find_podclip, run_podclip
+    want_json = "--json" in rest
+    if rest and set(rest).issubset(CLIP_STATUS_TOKENS | {"--json"}) and (set(rest) & CLIP_STATUS_TOKENS):
+        info = find_podclip()
+        ns = argparse.Namespace(cmd="clip", json=want_json)
+        def _human(p):
+            b = p["bridge"]
+            if b["available"]:
+                ver = f" {b['version']}" if b["version"] else ""
+                return f"podclip available ({b['mode']}{ver}): {b['location']}"
+            return f"podclip unavailable — {b['install_hint']}"
+        return emit(ns, {"status": "ok", "bridge": info}, _human)
+    try:
+        return run_podclip(rest)
+    except StoryPipeError as e:
+        if want_json:
+            print(json.dumps({"ok": False, "command": "clip", "engine_version": __version__,
+                              "status": "failed", "error": e.as_dict()}, indent=2, default=str))
+        else:
+            print(f"error [{e.code}]: {e.message}", file=sys.stderr)
+            if e.details:
+                print(json.dumps(e.details, indent=2, default=str)[:4000], file=sys.stderr)
+        return 1
 
 
 def main(argv=None):
     ap = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "clip":
+        return _handle_clip(argv[1:])
     if len(argv) >= 2 and argv[0] == "voice" and argv[1] not in VOICE_SUBCOMMANDS and not argv[1].startswith("-"):
         argv.insert(1, "synth")  # 0.1 compatibility: 'storypipe voice <episode>'
     args = ap.parse_args(argv)

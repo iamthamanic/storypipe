@@ -37,9 +37,23 @@ Fail-closed errors:
 - `MODE_CONFLICT` — e.g. `mode: "cartoon"` paired with `features.splitscreen.enabled: true` (or `mode: "splitscreen"` with `enabled: false`)
 - `MODE_REQUIREMENT` — explicit `mode: "splitscreen"` with neither `layout.regions` nor `source_edit` configured
 
-## Podclip Integration
+## Podclip Integration (Unified CLI)
 
-`podclip export storypipe` emits:
+`podclip` stays a separate repository so StoryPipe's core engine remains 100% deterministic and LLM-free, while `storypipe clip ...` delegates directly to `podclip` for a single-CLI workflow:
+
+```bash
+# Verify bridge discovery (env PODCLIP_BIN, Python import, or PATH)
+storypipe clip --status --json
+
+# Optional: point to a separate podclip virtualenv
+export PODCLIP_BIN=/path/to/podclip/.venv/bin/podclip
+
+# Analyze, score, and export straight into a series repository
+storypipe clip analyze episode.mp4 --out manifest.json --series-repo ../vmd-series
+storypipe clip export --mode storypipe --storypipe-mode splitscreen --series-repo ../vmd-series
+```
+
+`storypipe clip export` emits:
 - per-line WAV takes (for `cartoon` / TTS-free alignment),
 - `episode.plan.json` (ready for StoryPipe validation & rendering), and
 - `scene_brief.json` (GM scene context, props, characters, visual beats).
