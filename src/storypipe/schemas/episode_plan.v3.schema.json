@@ -13,6 +13,14 @@
   "blocks"
  ],
  "properties": {
+  "mode": {
+   "type": "string",
+   "enum": [
+    "cartoon",
+    "splitscreen"
+   ],
+   "description": "(0.9) Optional explicit production mode overriding project.mode (cartoon | splitscreen)"
+  },
   "schema_version": {
    "type": "string",
    "pattern": "^3\\.[0-9]+$",

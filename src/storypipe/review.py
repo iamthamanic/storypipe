@@ -52,6 +52,15 @@ def storyboard(tiles: list[tuple[Path, str]], out: Path, cols=4, width=270, titl
     return out
 
 
+def _meta_design_size(m: dict, frame_w: int | None, frame_h: int | None) -> tuple[int, int]:
+    """Return the coordinate space dimensions matching heads/bodies in frame_meta (design space)."""
+    dw = int(m.get("design_w") or 0)
+    dh = int(m.get("design_h") or 0)
+    if dw and dh:
+        return dw, dh
+    return int(frame_w or m.get("frame_w") or 0), int(frame_h or m.get("frame_h") or 0)
+
+
 def geometric_checks(tl, plan, frame_meta, safe, cameras=None, frame_w: int | None = None, frame_h: int | None = None) -> list[dict]:
     """frame_meta[f] = {caption_bbox, heads{iid: box}, frame_w?, frame_h?}. Uses actual resolution — never hardcodes 1080×1920."""
     res = []
@@ -74,8 +83,7 @@ def geometric_checks(tl, plan, frame_meta, safe, cameras=None, frame_w: int | No
                 "frames": [f"{f}:{i}" for f, i in over_face[:20]], "method": "caption bbox vs head boxes from rig metadata"})
     crop = []
     for f, m in frame_meta.items():
-        fw = int(m.get("frame_w") or frame_w or 0)
-        fh = int(m.get("frame_h") or frame_h or 0)
+        fw, fh = _meta_design_size(m, frame_w, frame_h)
         if not fw or not fh:
             continue
         for iid, hb in m.get("heads", {}).items():
@@ -88,8 +96,7 @@ def geometric_checks(tl, plan, frame_meta, safe, cameras=None, frame_w: int | No
     for f, m in frame_meta.items():
         mode = (m.get("camera") or {}).get("mode")
         bodies = m.get("bodies") or {}
-        fw = int(m.get("frame_w") or frame_w or 0)
-        fh = int(m.get("frame_h") or frame_h or 0)
+        fw, fh = _meta_design_size(m, frame_w, frame_h)
         if mode in ("world", "group") and fw and fh:
             for iid, b in bodies.items():
                 w = b[2] - b[0]

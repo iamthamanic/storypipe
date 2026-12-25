@@ -73,7 +73,9 @@ def release_requirements(items, policy="strict"):
                 outstanding=review+(capabilities if policy=="strict" else []))
 
 
-def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -> dict:
+def preflight(ep: dict, project, library, local_only=True, allow_remote=False, mode: str | None = None) -> dict:
+    from .modes import resolve_mode
+    mode_info = resolve_mode(project, episode=ep, cli_mode=mode, strict_requirements=True)
     subs = {(s["type"], s["requested"]): s for s in load_substitutions(project)}
     d = project.data["director"]
     rows: dict = {}
@@ -203,6 +205,7 @@ def preflight(ep: dict, project, library, local_only=True, allow_remote=False) -
     blocking = [r for r in items if r["status"] in ("missing", "blocked")]
     release = release_requirements(items,project.data.get("capability_policy","strict"))
     return {"schema_version": "1.1", "kind": "storypipe.preflight", "episode_id": ep["episode_id"], "language": ep.get("language") or "en",
+            "mode": mode_info["mode"], "mode_source": mode_info["source"],
             "counts": counts, "optin_3d": optin_3d,
             "render_ready": not blocking, "final_ready": not blocking and not release["outstanding"], "release_requirements": release,
             "blocking": [r["requirement"] for r in blocking], "items": items,

@@ -2,7 +2,30 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
-## [0.9.0] - unreleased (feat/animation-quality-foundation)
+## [0.9.0] - unreleased (release/0.9.0-consolidated)
+
+Consolidated engine uniting AP2–AP5.7 (`integration/ap25`), optional Split-Screen 0.9.0 (PR #30),
+MotionLib WP12 inline FK pose specs (`integration/motionlib-wp12`), explicit production modes,
+and all 4 Codex P1/P2 fixes from PR #29.
+
+### Added
+- Explicit first-class production modes (`storypipe.modes`): `cartoon` (default, full-frame scripted 2D/hybrid)
+  and `splitscreen` (source media + synchronized cartoon, e.g. Podclip -> StoryPipe shorts).
+- Optional `"mode"` field on `storypipe.project.json` and `episode_plan` v3 schemas, `--mode` flag on
+  `produce`/`preflight`/stage commands, `storypipe modes [--json]` CLI subcommand, and `docs/MODES.md`.
+- MotionLib WP12 inline FK pose spec support (`pose.to.spec`) inside `compose.py`.
+
+### Fixed
+- **PR #29 Codex P1 (`runs.py`):** `rerender --current-inputs` now invalidates seeded `voice`/`align` when
+  dialogue lines, speakers, text, `registry`, or `substitutions` changed.
+- **PR #29 Codex P1 (`director.py`):** Overlapping `head:` + `body:` view events are now validated together
+  against `view_combinations` during planning.
+- **PR #29 Codex P2 (`review.py`):** `geometric_checks` compares head/body boxes against `design_w`/`design_h`
+  instead of half-resolution preview output dimensions.
+- **PR #29 Codex P2 (`library.py`):** `Library.resolve()` verifies full raster sequence hashes once per
+  `Library` instance instead of re-hashing every PNG on every rendered frame (selected frames remain verified on use).
+
+### Consolidated Split-Screen Feature
 
 Optional split-screen production feature. Plans and projects that do not enable it stay on the 0.8 path.
 Contract **3.8** (optional fields only). Series content is not hardcoded.

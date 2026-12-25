@@ -11,20 +11,9 @@ def feature_config(project) -> dict:
     return {}
 
 
-def active(project, episode: dict | None = None, plan: dict | None = None) -> bool:
-    cfg = feature_config(project)
-    if cfg.get("enabled") is False:
-        return False
-    if cfg.get("enabled") is True:
-        return True
-    layout = project.data.get("layout") or {}
-    if layout.get("regions"):
-        return True
-    if episode and episode.get("source_edit"):
-        return True
-    if plan and (plan.get("source_edit") or plan.get("layout")):
-        return True
-    return False
+def active(project, episode: dict | None = None, plan: dict | None = None, cli_mode: str | None = None) -> bool:
+    from ..modes import resolve_mode
+    return resolve_mode(project, episode=episode, plan=plan, cli_mode=cli_mode)["mode"] == "splitscreen"
 
 
 def cartoon_size(project, layout: dict | None = None) -> tuple[int, int] | None:

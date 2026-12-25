@@ -459,6 +459,77 @@ def replay(run: Path, project_root, argv=None, keep_cache=False) -> dict:
             "identical": bool(holder.get("checks")) and all(holder["checks"].values()), "cache_removed": not keep_cache}
 
 
+def _speech_inputs_match(parent_run: Path, proj, ep_path: Path, lang: str | None) -> tuple[bool, str]:
+    """True only when current episode dialogue lines and speaking voices match the parent run's seeded utterances."""
+    from .episode import load_episode
+    from .library import Library
+    from .registry import Registry, resolve_role_voice
+    from .voice import norm_text
+
+    raw = _j(parent_run / "utterances.json")
+    if isinstance(raw, dict):
+        utts = raw.get("utterances")
+    else:
+        utts = raw
+    if isinstance(utts, dict):
+        utts_by_id = utts
+    elif isinstance(utts, list):
+        utts_by_id = {(u.get("line_id") or u.get("id")): u for u in utts}
+    else:
+        return False, "parent utterances.json missing"
+    try:
+        if proj is not None:
+            ep, _ = load_episode(ep_path, proj, Library(proj.path("library"), proj), lang=lang)
+        else:
+            ep = _j(ep_path)
+    except Exception as exc:
+        return False, f"episode load failed: {exc}"
+    if not isinstance(ep, dict):
+        return False, "episode json missing"
+    ep_lines = [ln for b in ep.get("blocks", []) for ln in b.get("lines", [])]
+    if len(ep_lines) != len(utts_by_id):
+        return False, f"line count changed ({len(utts_by_id)} -> {len(ep_lines)})"
+
+    def _delivery_sig(val):
+        if isinstance(val, dict) and val:
+            return (val.get("style", "normal"), float(val.get("intensity", 0.7)))
+        return None
+
+    for ln in ep_lines:
+        lid = ln.get("id") or ln.get("line_id")
+        ut = utts_by_id.get(lid)
+        if ut is None:
+            return False, f"line id changed ({lid} missing in parent utterances)"
+        ut_speaker = ut.get("role") if "role" in ut else ut.get("speaker")
+        if ln.get("speaker") != ut_speaker:
+            return False, f"speaker changed on {lid}"
+        if (ln.get("text") or "") != (ut.get("text") or ""):
+            return False, f"text changed on {lid}"
+        if "spoken_text" in ut:
+            cur_spoken = norm_text(ln.get("tts_text") or ln.get("text") or "")
+            if cur_spoken != (ut.get("spoken_text") or ""):
+                return False, f"spoken_text changed on {lid}"
+        if "performance" in ut:
+            if ln.get("performance", "neutral") != ut.get("performance", "neutral"):
+                return False, f"performance changed on {lid}"
+        if "take" in ut:
+            if int(ln.get("take") or 0) != int(ut.get("take") or 0):
+                return False, f"take changed on {lid}"
+        if "delivery" in ut or ln.get("delivery"):
+            if _delivery_sig(ln.get("delivery")) != _delivery_sig(ut.get("delivery")):
+                return False, f"delivery changed on {lid}"
+    if proj is not None and isinstance(raw, dict) and isinstance(raw.get("voices"), dict):
+        reg = Registry(proj)
+        speaking_roles = {ln.get("speaker") for ln in ep_lines if ln.get("speaker")}
+        parent_voices = raw["voices"]
+        for role in speaking_roles:
+            rv = resolve_role_voice(ep, role, reg)
+            pv = parent_voices.get(role) or {}
+            if rv.get("errors") or rv.get("voice_id") != pv.get("voice_id"):
+                return False, f"voice changed for {role}"
+    return True, "speech inputs match"
+
+
 def rerender(run: Path, project_root, shots=(), stages=(), argv=None, current_inputs=False) -> dict:
     from .library import Library
     from .produce import Production, run_fingerprint
@@ -502,8 +573,20 @@ def rerender(run: Path, project_root, shots=(), stages=(), argv=None, current_in
                 compat_keys = ("episode", "library_manifest", "library_index", "substitutions", "registry", "project")
                 mismatched = [k for k in compat_keys if parent_hashes.get(k) != cur_hashes.get(k)]
                 if mismatched:
-                    skip = ("voice", "align")  # recompile timeline from current plan + seeded voice/align
-                    timeline_reuse = f"recompile (inputs changed: {mismatched})"
+                    speech_dirty = bool(set(mismatched) & {"registry", "substitutions"})
+                    speech_reason = f"inputs changed: {mismatched}"
+                    if not speech_dirty and "episode" in mismatched:
+                        ok_speech, sreason = _speech_inputs_match(run, proj, Path(ep).resolve(), inp.get("language"))
+                        if not ok_speech:
+                            speech_dirty = True
+                            speech_reason = sreason
+                    if speech_dirty:
+                        seed_parent = None
+                        skip = ()
+                        timeline_reuse = f"rerun_speech ({speech_reason})"
+                    else:
+                        skip = ("voice", "align")  # recompile timeline from current plan + seeded voice/align
+                        timeline_reuse = f"recompile (inputs changed: {mismatched})"
                 else:
                     timeline_reuse = "reuse_parent (inputs compatible)"
             else:

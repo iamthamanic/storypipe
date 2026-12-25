@@ -9,6 +9,11 @@
   ],
   "properties": {
     "capability_policy": {"enum": ["strict","verified_availability"],"default": "strict"},
+    "mode": {
+      "type": "string",
+      "enum": ["cartoon", "splitscreen"],
+      "description": "Explicit production mode (cartoon = full-frame/hybrid, splitscreen = source video + cartoon). Omit for backwards-compatible inference."
+    },
     "schema_version": {
       "type": "string",
       "pattern": "^1\\.[0-9]+$"

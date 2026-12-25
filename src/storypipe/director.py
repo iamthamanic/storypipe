@@ -386,6 +386,8 @@ def make_plan(ep: dict, project, library) -> dict:
                         if use:
                             e["sfx"] = f"sfx/{use}"
                 events.append(e)
+            # Validate combined active head:/body: view pairs across overlapping event windows in this shot.
+            _check_combined_views(events, by_id, library, where)
             cuts = []
             for c in shot.get("cuts") or []:  # (0.4) several set-ups inside one line
                 cc = cov.need("camera", c["camera"], c["camera"] in cams, where)
@@ -554,6 +556,60 @@ def _resolve_contact(value: str, actor: dict, by_id: dict, props: list, bg, bloc
     else:
         raise StoryPipeError("EVENT_VALUE", f"{where}: contact target must be prop:<id>[:seat] | bg:<point> | ground | <actor>:<landmark>, got {target!r}")
     return out
+
+
+def _view_event_span(ev: dict) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Return a comparable (start, end) symbolic key for view event overlap checks within a shot."""
+    at = ev.get("at") or {}
+    end = ev.get("until") or ev.get("end")
+    edge_rank = {"start": 0, "word_start": 1, "word_end": 2, "end": 3}
+    s_edge = str(at.get("edge") or "start")
+    s_wi = int(at.get("word_index") or 0)
+    s_off = int(at.get("offset_ms") or 0)
+    s_key = (edge_rank.get(s_edge, 0), s_wi, s_off)
+    if isinstance(end, dict):
+        e_edge = str(end.get("edge") or "end")
+        e_wi = int(end.get("word_index") or 999999)
+        e_off = int(end.get("offset_ms") or 0)
+        e_key = (edge_rank.get(e_edge, 3), e_wi, e_off)
+    elif ev.get("duration_frames") is not None and s_edge == "word_start":
+        e_key = (s_key[0] + 1, s_wi, s_off)
+    else:
+        # Unbounded view event stays active until the end of the shot.
+        e_key = (9, 999999, 0)
+    return s_key, e_key
+
+
+def _check_combined_views(events: list[dict], by_id: dict, library, where: str) -> None:
+    """Fail planning when overlapping head:/body: view events form an unsupported view_combinations pair."""
+    by_actor: dict[str, list[tuple[str, str, tuple, tuple]]] = {}
+    for ev in events:
+        if ev.get("channel") != "view":
+            continue
+        tgt_id = ev.get("target")
+        if not tgt_id:
+            continue
+        part, _, v = str(ev.get("value", "")).rpartition(":")
+        if part not in ("head", "body"):
+            continue
+        s_key, e_key = _view_event_span(ev)
+        by_actor.setdefault(tgt_id, []).append((part, v, s_key, e_key))
+    actor_by_iid = {a["instance_id"]: a for a in by_id.values()}
+    for iid, items in by_actor.items():
+        tgt = actor_by_iid.get(iid)
+        if not tgt:
+            continue
+        vrig = library.rig(tgt["rig"])
+        combos = vrig.get("view_combinations") or {}
+        heads = [(v, s, e) for p, v, s, e in items if p == "head"]
+        bodies = [(v, s, e) for p, v, s, e in items if p == "body"]
+        for bv, bs, be in bodies:
+            for hv, hs, he in heads:
+                if bs < he and hs < be and hv != bv and hv not in (combos.get(bv) or []):
+                    raise StoryPipeError(
+                        "VIEW_COMBINATION",
+                        f"{where}: rig {tgt['rig']} does not allow overlapping head:{hv} on body:{bv} (view_combinations)",
+                    )
 
 
 def _check_view(rig: dict, rig_id: str, view: str, where: str, head: bool = False):

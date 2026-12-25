@@ -31,6 +31,7 @@ class Library:
         self.manifest = load_json(self.manifest_path)
         require_major(self.manifest, SUPPORTED_LIBRARY_MAJORS, "library manifest")
         self._index = None
+        self._verified_sequences: dict[str, str] = {}
 
     # ------------------------------------------------------------------ index
     def file(self, rel: str) -> Path:
@@ -204,9 +205,11 @@ class Library:
         """Return (entry, path) after verifying the on-disk hash equals the indexed version (immutability)."""
         e = self.get(aid)
         p = self.file(e["path"])
-        if e.get("raster"):  # (0.8) every frame of a raster sequence is verified
-            if sha_json([sha_file(self.file(f["path"])) for f in e["raster"]["frames"]]) != e["sha256"]:
-                raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
+        if e.get("raster"):  # (0.8) verify full sequence once per Library instance; selected frame is re-verified on use
+            if self._verified_sequences.get(aid) != e["sha256"]:
+                if sha_json([sha_file(self.file(f["path"])) for f in e["raster"]["frames"]]) != e["sha256"]:
+                    raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")
+                self._verified_sequences[aid] = e["sha256"]
             return e, p
         if sha_file(p) != e["sha256"]:
             raise StoryPipeError("ASSET_HASH_MISMATCH", f"{aid} changed on disk; stage a new revision and reindex")

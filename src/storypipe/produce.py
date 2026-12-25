@@ -98,7 +98,8 @@ def _frame_png(cache: Path, key: str) -> Path:
 class Production:
     def __init__(self, project_root, episode: Path, local_only=True, preview=False, argv=None, lang: str | None = None,
                  allow_remote=False, snapshot=None, cache_override=None, force_shots=(), force_stages=(), lineage=None,
-                 seed_parent: Path | None = None, skip_stages: tuple | list | None = None, review_profile: str = "final"):
+                 seed_parent: Path | None = None, skip_stages: tuple | list | None = None, review_profile: str = "final",
+                 mode: str | None = None):
         self.project = Project.load(project_root, snapshot=snapshot)
         self.ep_path = Path(episode).resolve()
         self.library = Library(self.project.path("library"), self.project)
@@ -131,8 +132,11 @@ class Production:
         self.scale = self.W / fm["width"]
         self.state: dict = {}
         self.skipped_checks: list[dict] = []
-        from .splitscreen.detect import active as _split_active
-        self.splitscreen = _split_active(self.project)
+        from .modes import resolve_mode
+        self.cli_mode = mode
+        self.mode_info = resolve_mode(self.project, episode=ep_raw, cli_mode=mode)
+        self.mode = self.mode_info["mode"]
+        self.splitscreen = self.mode == "splitscreen"
         if review_profile not in ("final", "draft"):
             raise StoryPipeError("BAD_PROFILE", f"review profile must be final or draft, got {review_profile!r}")
         self.review_profile = review_profile  # (0.8) draft: skip the slow QA (visibility counterfactual, Whisper); never final
@@ -163,8 +167,10 @@ class Production:
             r["result"] = {"episode_id": ep["episode_id"], "language": ep.get("language") or "en", "localized": bool(ep.get("localized_from")),
                            "blocks": len(ep["blocks"]), "lines": sum(len(b["lines"]) for b in ep["blocks"])}
         self.state["episode"] = ep
-        from .splitscreen.detect import active as _split_active
-        self.splitscreen = _split_active(self.project, ep)
+        from .modes import resolve_mode
+        self.mode_info = resolve_mode(self.project, episode=ep, cli_mode=self.cli_mode, strict_requirements=True)
+        self.mode = self.mode_info["mode"]
+        self.splitscreen = self.mode == "splitscreen"
         if self.splitscreen:
             from .splitscreen.pipeline import validate_feature
             self.state["splitscreen"] = validate_feature(self.project, ep, self.library)
@@ -208,7 +214,7 @@ class Production:
                          uncovered_direction_blocks=[u["block"] for u in ac["uncovered_direction_text"]])
         with self.tr.step("plan", "preflight", "storypipe.preflight.preflight") as r:
             from .preflight import preflight
-            pf = preflight(ep, self.project, self.library, self.local_only, self.allow_remote)
+            pf = preflight(ep, self.project, self.library, self.local_only, self.allow_remote, mode=self.cli_mode)
             p = self.out("preflight.json")
             save_json(p, pf)
             r["outputs"] = [p]
@@ -685,6 +691,7 @@ class Production:
                        "hand_shapes": shapes, "part_variants": part_variants, "joint_angles": joint_angles,
                        **({"planted": planted} if planted else {}),
                        "frame_w": self.W, "frame_h": self.H,
+                       "design_w": int(self.project.fmt["width"]), "design_h": int(self.project.fmt["height"]),
                        "focus_ids": [sh["focus"]], "state": {k: st[k] for k in ("actors",)},
                        "caption": st["caption"] and " ".join(st["caption"]["words"]),
                        "cut_index": st.get("cut")}
@@ -1268,6 +1275,7 @@ class Production:
                          force_shots=sorted(self.force_shots), force_stages=sorted(self.force_stages),
                          seed_parent=str(self.seed_parent) if self.seed_parent else None,
                          skip_stages=sorted(self.skip_stages),
+                         mode=self.mode, mode_source=self.mode_info["source"],
                          cache=str(self.cache), stages=stages, cwd=os.getcwd())
             with self.tr.span("setup", kind="stage"):
                 env = envinfo.collect(self.project)
@@ -1320,6 +1328,7 @@ class Production:
         log.write_text(render_markdown(self.tr.events), encoding="utf-8")
         fin = finalize_run(self.run_dir, self.project)
         res = {"status": status, "run": str(self.run_dir), "run_id": self.run_id, "production_id": self.production_id,
+               "mode": self.mode, "mode_source": self.mode_info["source"],
                "language": self.lang, "trace": str(self.tr.path), "production_log": str(log), "production_report": fin["report"],
                "bundle": fin["bundle"], "run_manifest": fin["manifest"], "until": until or "provenance", "error": err,
                "lineage": self.lineage}

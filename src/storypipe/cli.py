@@ -151,7 +151,8 @@ def _production(args, until=None, preview=False):
     allow = getattr(args, "allow_remote", False)
     pr = Production(getattr(args, "project", "."), Path(args.episode), local_only=not allow, preview=preview,
                     argv=["storypipe"] + sys.argv[1:], lang=getattr(args, "lang", None), allow_remote=allow,
-                    review_profile="draft" if getattr(args, "draft", False) else "final")
+                    review_profile="draft" if getattr(args, "draft", False) else "final",
+                    mode=getattr(args, "mode", None))
     res = pr.run(until=until)
     return emit(args, res, lambda r: "\n".join(f"{k}: {v}" for k, v in r.items() if v is not None))
 
@@ -225,13 +226,25 @@ def cmd_import(args):
     return emit(args, {"status": "fail" if errs else "ok", "out": str(out) if not errs else None, "errors": errs, "import_report": report})
 
 
+def cmd_modes(args):
+    from .modes import list_modes
+    info = list_modes()
+    def _human(d):
+        lines = [f"Default mode: {d['default']}"]
+        for mid, spec in d["modes"].items():
+            lines.append(f"  {mid}: {spec['label']} — {spec['description']}")
+        return "\n".join(lines)
+    return emit(args, {"status": "ok", **info}, _human)
+
+
 def cmd_preflight(args):
     from .episode import load_episode
     from .preflight import preflight
     from .util import save_json
     p, lib = _library(args)
     ep, warns = load_episode(Path(args.plan), p, lib, lang=args.lang)
-    res = preflight(ep, p, lib, local_only=not args.allow_remote, allow_remote=args.allow_remote)
+    res = preflight(ep, p, lib, local_only=not args.allow_remote, allow_remote=args.allow_remote,
+                    mode=getattr(args, "mode", None))
     res["plan_warnings"] = warns
     if args.out:
         save_json(Path(args.out), res)
@@ -635,7 +648,10 @@ def build_parser():
         s.add_argument("--draft", action="store_true", help="(0.8) draft review profile: skip the visibility counterfactual and Whisper (not_evaluated, never final)")
         s.add_argument("--lang", help="produce this language from the plan's localization layer (default: base language)")
         s.add_argument("--allow-remote", action="store_true", help="explicitly allow remote/paid providers (also needs project voice_policy.allow_remote)")
+        s.add_argument("--mode", choices=["cartoon", "splitscreen"], help="override production mode (cartoon | splitscreen)")
         s.set_defaults(fn=cmd_validate if name == "validate" else cmd_stage(until))
+    c = sub.add_parser("modes", parents=[common], help="list available production modes (cartoon | splitscreen)")
+    c.set_defaults(fn=cmd_modes)
     c = sub.add_parser("contract", parents=[common], help="production data contract: schemas, capabilities, validation")
     csub = c.add_subparsers(dest="contract_cmd", required=True)
     x = csub.add_parser("schema", parents=[nested]); x.add_argument("name", nargs="?")
@@ -651,6 +667,7 @@ def build_parser():
     x.set_defaults(fn=cmd_import)
     x = sub.add_parser("preflight", parents=[common], help="per-asset readiness: approved|present|compatible|missing")
     x.add_argument("plan"); x.add_argument("--out"); x.add_argument("--lang"); x.add_argument("--allow-remote", action="store_true")
+    x.add_argument("--mode", choices=["cartoon", "splitscreen"], help="override production mode (cartoon | splitscreen)")
     x.set_defaults(fn=cmd_preflight)
     for nm, fn, hlp in (("inspect", cmd_inspect, "summary of a run (ids, lineage, stages, versions, outputs)"),
                         ("diagnose", cmd_diagnose, "rule-based diagnosis of a (failed) run")):

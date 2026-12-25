@@ -278,7 +278,10 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
             starts = state.get("sequence_starts") or {}
             start = starts.get(aid)
             if start is None and "/" in aid:
-                start = starts.get(aid.split("/", 1)[1])
+                parts = aid.split("/")
+                start = starts.get(parts[1])
+                if start is None:
+                    start = starts.get(aid.split("/", 1)[1])
             g.append(raster.image_element(library, e, frame, prefix, start))
         else:
             append_parts(g, p, prefix)
