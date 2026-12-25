@@ -5,11 +5,11 @@ import json
 import os
 from pathlib import Path
 
-from .audio import read_mono
-from .compose import compose_svg, frame_camera, post_ops, screen_head_boxes
-from .render import busyness
-from .timeline import frame_state
-from .util import sha_bytes, sha_json
+from ..audio import read_mono
+from ..compose import compose_svg, frame_camera, post_ops, screen_head_boxes
+from ..render import busyness
+from ..timeline import frame_state
+from ..util import sha_bytes, sha_json
 
 VISIBILITY_VERSION = "vis-0.8"  # bump when the visibility / on-target method changes (invalidates the QA cache)
 
@@ -22,8 +22,8 @@ def measure_event_visibility(prod, threshold: float = 0.004, actor_threshold: fl
     import numpy as np
     from PIL import Image
     import time
-    from .compose import screen_body_boxes, screen_head_boxes
-    from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share, figure_on_target_share, figure_states
+    from ..compose import screen_body_boxes, screen_head_boxes
+    from ..coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share, figure_on_target_share, figure_states
     ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body", "view"}
     tl, plan = prod.state["tl"], prod.state["plan"]
     W, H = prod.project.fmt["width"], prod.project.fmt["height"]
@@ -94,7 +94,7 @@ def measure_event_visibility(prod, threshold: float = 0.004, actor_threshold: fl
         if s.get("line_action"):
             ts = tshots[s["shot_id"]]
             jobs.append((s["shot_id"], -1, {"start_frame": ts["start_frame"], "end_frame": ts["end_frame"], "channel": "pose"}))
-    from .coverage import CUT_INDEX_BASE
+    from ..coverage import CUT_INDEX_BASE
     tcuts = tl.get("cuts", [])
     for c in tcuts:  # (0.4) cuts: frame with the cut's set-up vs. the shot's own camera
         nxt = [x["start_frame"] for x in tcuts if x["shot_id"] == c["shot_id"] and x["start_frame"] > c["start_frame"]]
@@ -268,4 +268,3 @@ def choose_caption_box(prod, cap_state: dict, sh: dict) -> dict:
         res["plate_reason"] = "always" if plate["mode"] == "always" else f"busy {chosen['busy']} lum {chosen['lum']}"
     memo[ck] = res
     return res
-

@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from . import raster
-from . import rigmotion as rm
-from .camera import actor_matrix
-from .errors import StoryPipeError
-from .svgsafe import append_parts, tag
+from .. import raster
+from .. import rigmotion as rm
+from .cam import actor_matrix
+from ..errors import StoryPipeError
+from ..svgsafe import append_parts, tag
 
 def _place_raster(parent, library, aid, prefix, used, frame=0):
     e, _p = library.resolve(aid)
@@ -25,7 +25,7 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
     whole-figure procedural motion. SVG skeleton posing is not applied (no part ids)."""
     frame = int((sa or {}).get("frame") or 0)
     view = a["angle"]
-    from .painted import is_painted
+    from ..painted import is_painted
     if is_painted(rig, view):
         return _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view)
     gb = ET.SubElement(inner, tag("g"))
@@ -34,7 +34,7 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
     pz = sa.get("pose") or {}
     spec = {}
     try:
-        from . import rigmotion as _rm
+        from .. import rigmotion as _rm
         spec = _rm.pose_spec(rig, pz.get("to", a.get("pose")), view) or {}
     except (StoryPipeError, KeyError, ValueError):
         spec = {}
@@ -69,7 +69,7 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
         if library.has(f"{pre_id}/eyes/{eyes}"):
             eg = ET.SubElement(inner, tag("g"))
             _place_raster(eg, library, f"{pre_id}/eyes/{eyes}", f"{pre}e", used, frame)
-        from .compose import mouth_asset_id
+        from . import mouth_asset_id
         mouth_id = mouth_asset_id(rig, pre_id, sa.get("mood") or a.get("expression") or "neutral", sa.get("viseme") or "X", library)
         if library.has(mouth_id):
             mg = ET.SubElement(inner, tag("g"))
@@ -92,7 +92,7 @@ def _frozen_painted(rig, view, flight) -> dict | None:
     snap = _freeze_of(flight)
     if not snap:
         return None
-    from .painted import resolve as resolve_painted
+    from ..painted import resolve as resolve_painted
     pz = snap.get("pose") or {}
     worn = resolve_painted(rig, view, pz.get("from"), pz.get("to"), float(pz.get("w", 1.0)),
                            None, 0, int(snap.get("frame", 0)), None, flight=None)
@@ -107,10 +107,10 @@ def _frozen_svg_worn(a, sa, pre, project, library, rig) -> dict | None:
     scratch = ET.Element(tag("g"))
     frozen_sa = {**sa, "pose": snap.get("pose") or sa.get("pose"), "body": snap.get("body") or [],
                  "part_flight": None, "painted_clip": None}
-    from .compose import pose_actor
+    from . import pose_actor
     pose_actor(scratch, a, frozen_sa, pre + "fz", project, library, None)
     prefix = f"{pre}fzb"
-    from .painted import _composed_to
+    from ..painted import _composed_to
     worn = {}
     by_id = {el.get("id"): el for el in scratch.iter() if el.get("id")}
     group = next((el for el in scratch.iter()
@@ -151,7 +151,7 @@ def _place_frozen_svg(parent, g, gb, a, sa, project, rig, root_tf=None) -> None:
 
 def _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view) -> dict:
     """Draw a painted part tree. Each part is placed by its parent-chain matrix (pivot, rotate, scale, opacity)."""
-    from .painted import resolve as resolve_painted
+    from ..painted import resolve as resolve_painted
     pz = sa.get("pose") or {}
     clip = sa.get("painted_clip") or {}
     flight = sa.get("part_flight") or clip.get("flight")
@@ -181,4 +181,3 @@ def _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, fra
     res = {"root": rm.I, "head": rm.I, "upper": rm.I, "hands": {}, "wrists": {}, "painted": resolved}
     return {"group": g, "A": (s, tx, ty), "W": rm.I, "res": res, "rig": rig, "angle": view, "head_view": view,
             "raster": True, "painted": resolved}
-

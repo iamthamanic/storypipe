@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import math
 
-from . import rigmotion as rm
-from .errors import StoryPipeError
+from .. import rigmotion as rm
+from ..errors import StoryPipeError
 
 DEFAULT_HEAD_BOX = [60, 10, 240, 200]
 
@@ -201,4 +201,3 @@ def screen_head_boxes(shot, cam, library, W, H):
         else:
             out[a["instance_id"]] = box_to_screen(cam, W, H, b)
     return out
-

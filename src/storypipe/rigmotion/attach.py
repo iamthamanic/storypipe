@@ -5,7 +5,7 @@ import copy
 import re
 import xml.etree.ElementTree as ET
 
-from .svgsafe import tag
+from ..svgsafe import tag
 
 # ---------------------------------------------------------------- (0.3) anchored attachments (earrings, hats, badges...)
 NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
@@ -72,7 +72,8 @@ def anchor_point(part_el: ET.Element, spec: dict):
     pts = path_points(paths[i].get("d"))
     if not pts:
         return None
-    from .rigmotion import I, _parents, apply, mul, parse_transform
+    from .affine import I, apply, mul, parse_transform
+    from .pose import _parents
     # transforms between the part and that path
     m = I
     node_chain = []
@@ -106,7 +107,8 @@ def apply_attachments(g: ET.Element, prefix: str, rig: dict, angle: str, art_loa
     atts = rig.get("attachments") or {}
     if not atts:
         return out
-    from .rigmotion import I, _parents, apply, mul, parse_transform
+    from .affine import I, apply, mul, parse_transform
+    from .pose import _parents
     parents = _parents(g)
     by_id = {e.get("id"): e for e in g.iter() if e.get("id")}
     for name, att in sorted(atts.items()):
@@ -182,7 +184,7 @@ def apply_outfit(g: ET.Element, prefix: str, rig: dict, angle: str, outfit: str 
     vs = (spec.get("views") or {}).get(angle)
     if vs is None:
         return [{"outfit": outfit, "angle": angle, "error": "outfit has no art for this view"}]
-    from .rigmotion import _parents, swap_part
+    from .pose import _parents, swap_part
     parents = _parents(g)
     by_id = {e.get("id"): e for e in g.iter() if e.get("id")}
     for part in sorted(vs.get("swap") or {}):
@@ -218,4 +220,3 @@ def apply_outfit(g: ET.Element, prefix: str, rig: dict, angle: str, outfit: str 
             parents[el].remove(el)
             out.append({"outfit": outfit, "angle": angle, "hide": part})
     return out
-

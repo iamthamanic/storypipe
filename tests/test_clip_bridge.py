@@ -110,7 +110,8 @@ def test_clip_missing_json_envelope(monkeypatch, capsys):
 
 
 def test_produce_does_not_import_podclip_or_clip_bridge():
-    produce_src = (Path(__file__).resolve().parents[1] / "src/storypipe/produce.py").read_text(encoding="utf-8")
+    produce_dir = Path(__file__).resolve().parents[1] / "src/storypipe/produce"
+    produce_src = "\n".join(p.read_text(encoding="utf-8") for p in sorted(produce_dir.glob("*.py")))
     assert "podclip" not in produce_src
     assert "clip_bridge" not in produce_src
 
