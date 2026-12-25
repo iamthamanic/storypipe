@@ -110,6 +110,11 @@ def make_plan(ep: dict, project, library) -> dict:
     shots = []
     st_cfg = {**STAGING_DEFAULTS, **(d.get("staging") or {})}
     W, H = project.fmt["width"], project.fmt["height"]
+    from .splitscreen.detect import active as _split_active, cartoon_size as _cartoon_size
+    if _split_active(project, ep):
+        cs = _cartoon_size(project)
+        if cs:
+            W, H = cs
     corrections = []
     anim = resolve_animation(ep, project)
     for role, c in cast.items():  # retired rigs still render (old plans replay) but are flagged with their successor
@@ -124,8 +129,18 @@ def make_plan(ep: dict, project, library) -> dict:
         roles = {a["role"]: a for a in b["actors"]}
         for line, shot in zip(b["lines"], b["shots"]):
             where = shot["id"]
-            speaker = roles[line["speaker"]]
-            focus = roles.get(shot.get("focus"), speaker)
+            if line["speaker"] not in roles:
+                if not cast.get(line["speaker"], {}).get("offscreen"):
+                    raise StoryPipeError("SPEAKER_UNSTAGED", f"{where}: speaker {line['speaker']} not staged in block {b['id']}")
+                speaker = {"id": f"off_{line['speaker']}", "role": line["speaker"], "offscreen": True}
+            else:
+                speaker = roles[line["speaker"]]
+            if shot.get("focus") and shot["focus"] in roles:
+                focus = roles[shot["focus"]]
+            elif speaker.get("offscreen"):
+                focus = next(iter(roles.values()))
+            else:
+                focus = speaker
             cam_req = shot.get("camera") or d["default_camera"]
             cam = cov.need("camera", cam_req, cam_req in cams, where)
             actors = []
@@ -287,7 +302,7 @@ def make_plan(ep: dict, project, library) -> dict:
                         raise StoryPipeError("CLIP_KEYS", f"{where}: clip {ev['value']}: {'; '.join(kerr)}")
                     e.update(target=tgt["instance_id"], value=use.split(":")[-1], requested=str(ev["value"]),
                              keys=[{"pose": k["pose"], "frames": int(k.get("frames", 4)),
-                                    **{f: k[f] for f in ("kind", "tween", "ease", "via", "moving_hold") if k.get(f) is not None}}
+                                    **{f: k[f] for f in ("kind", "tween", "ease", "via", "moving_hold", "painted", "detach") if k.get(f) is not None}}
                                    for k in cl["keys"]], loop=bool(cl.get("loop")))
                     if ev.get("end") or cl.get("end"):
                         e["end"] = ev.get("end") or cl.get("end")
@@ -350,6 +365,26 @@ def make_plan(ep: dict, project, library) -> dict:
                         continue
                     e["requested"] = str(ev["value"])
                     e["value"] = f"sfx/{use}"
+                elif ch in ("overlay", "shimmer", "sequence", "rhythm"):  # (0.9) split-screen / painted-rig events
+                    if ev.get("target"):
+                        tgt = by_id.get(ev["target"])
+                        if tgt is None and ch != "sequence":
+                            # sequence may target a prop id
+                            pids = {(q.get("prop_id") or q["requested"]) for q in props}
+                            if ev["target"] not in pids and ev["target"] not in by_id:
+                                raise StoryPipeError("EVENT_TARGET", f"{where}: {ch} target {ev['target']} not in block")
+                        elif tgt is not None:
+                            e["target"] = tgt["instance_id"]
+                    if ch == "overlay":
+                        oid = str(ev["value"])
+                        aid = oid if oid.startswith("overlay/") else f"overlay/{oid}"
+                        if not library.has(aid) and not library.has(f"prop/{oid}/front"):
+                            cov.need("overlay", oid, False, where)
+                        e["value"] = aid if library.has(aid) else ev["value"]
+                    if ch == "rhythm" and ev.get("sfx"):
+                        use = cov.need("sfx", str(ev["sfx"]), library.has(f"sfx/{ev['sfx']}"), where)
+                        if use:
+                            e["sfx"] = f"sfx/{use}"
                 events.append(e)
             cuts = []
             for c in shot.get("cuts") or []:  # (0.4) several set-ups inside one line
@@ -359,11 +394,23 @@ def make_plan(ep: dict, project, library) -> dict:
                 fo = roles.get(c.get("focus")) if c.get("focus") else None
                 if c.get("focus") and fo is None:
                     raise StoryPipeError("EVENT_TARGET", f"{where}: cut focus {c['focus']} is not a role of block {b['id']}")
-                cuts.append({"id": c.get("id"), "at": c["at"], "camera": cc, "camera_requested": c["camera"], "focus": fo and fo["id"],
-                             **({"action": c["action"]} if c.get("action") else {})})
+                cut_row = {"id": c.get("id"), "at": c["at"], "camera": cc, "camera_requested": c["camera"], "focus": fo and fo["id"],
+                           **({"action": c["action"]} if c.get("action") else {})}
+                for k in ("background", "actors", "hide_actors", "props", "region_camera", "transition", "transition_ms"):
+                    if c.get(k) is not None:
+                        cut_row[k] = c[k]
+                if isinstance(cut_row.get("background"), dict) and cut_row["background"].get("id"):
+                    bv = cut_row["background"].get("view", bg_view)
+                    use_bg = cov.need("background", cut_row["background"]["id"],
+                                      library.has(f"background/{cut_row['background']['id']}/{bv}/back"), where)
+                    cut_row["background"] = {"id": use_bg, "requested": c["background"]["id"], "view": bv} if use_bg else None
+                cuts.append(cut_row)
             shots.append({"shot_id": shot["id"], "block_id": b["id"], **({"cuts": cuts} if cuts else {}), "line_id": line["id"], "speaker": speaker["id"],
                           "focus": focus["id"], "after_pause_ms": line.get("after_pause_ms"), "camera": cam, "camera_requested": cam_req,
                           "transition": tr, "background": {"id": bg, "requested": bg_req, "view": bg_view} if bg else None,
+                          **({"transition_ms": shot["transition_ms"]} if shot.get("transition_ms") is not None else {}),
+                          **({"region_camera": shot["region_camera"]} if shot.get("region_camera") else {}),
+                          **({"speaker_turns": line["speaker_turns"]} if line.get("speaker_turns") else {}),
                           "actors": actors, "props": props, "effects": fx, "events": events, "captions": shot.get("captions"),
                           "direction": b.get("direction", ""), "line_pose_requested": line.get("pose"),
                           **({"exposure": shot["exposure"]} if shot.get("exposure") else {}),

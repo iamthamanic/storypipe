@@ -87,17 +87,19 @@ def _data_uri(path: str, sha: str) -> str:
     return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
 
 
-def frame_for(entry: dict, frame: int) -> dict:
-    """Sequence frame shown at a frame number (exposure n holds each image n frames; loop or hold the last)."""
+def frame_for(entry: dict, frame: int, start: int | None = None) -> dict:
+    """Sequence frame shown at a frame number (exposure n holds each image n frames; loop or hold the last).
+    (0.9) `start` delays the sequence until that frame; before start the first image is held."""
     r = entry["raster"]
     n = len(r["frames"])
-    i = frame // max(1, int(r.get("exposure", 1)))
+    f = frame if start is None else max(0, frame - int(start))
+    i = f // max(1, int(r.get("exposure", 1)))
     return r["frames"][i % n if r.get("loop", True) else min(i, n - 1)]
 
 
-def image_element(library, entry: dict, frame: int, prefix: str) -> ET.Element:
+def image_element(library, entry: dict, frame: int, prefix: str, start: int | None = None) -> ET.Element:
     """<image> of the raster frame in asset px (viewBox = 0 0 w h); the file hash is re-verified before embedding."""
-    fr = frame_for(entry, frame)
+    fr = frame_for(entry, frame, start)
     p = library.file(fr["path"])
     if sha_file(p) != fr["sha256"]:
         raise StoryPipeError("ASSET_HASH_MISMATCH", f"{entry['id']}: raster {fr['path']} changed on disk; reindex")

@@ -769,8 +769,8 @@ def facing_of(rig: dict, angle: str, W) -> int:
     return int(f)
 
 
-POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik"}
-KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold"}
+POSE_KEYS = {"limbs", "hands", "front", "torso", "head", "root", "parts", "angles", "joints", "head_scale", "ik", "painted"}
+KEY_FIELDS = {"pose", "frames", "kind", "tween", "ease", "via", "moving_hold", "painted", "detach"}
 
 
 def validate_rig(rig: dict) -> list[str]:
@@ -828,7 +828,7 @@ def validate_rig(rig: dict) -> list[str]:
             if not isinstance(spec, dict):
                 errs.append(f"pose {name} must be an object")
                 continue
-            if spec and sk is None:
+            if spec and sk is None and set(spec) - {"painted", "angles"}:
                 errs.append(f"pose {name} has joint data but the rig has no skeleton")
             for k in sorted(set(spec) - POSE_KEYS):
                 errs.append(f"pose {name}: unknown key {k} (allowed: {', '.join(sorted(POSE_KEYS))})")
@@ -874,6 +874,9 @@ def validate_rig(rig: dict) -> list[str]:
             for lay in (vs or {}).get("add") or []:
                 if not isinstance(lay, dict) or not lay.get("name") or not lay.get("art"):
                     errs.append(f"outfit {name}/{ang}: add layers need name and art")
+                elif lay.get("pivot") is not None and not (
+                        isinstance(lay.get("pivot"), (list, tuple)) and len(lay["pivot"]) == 2):
+                    errs.append(f"outfit {name}/{ang}: pivot must be [x, y]")
             for part, table in ((vs or {}).get("variants") or {}).items():
                 if not isinstance(table, dict):
                     errs.append(f"outfit {name}/{ang}: variants.{part} must be an object")

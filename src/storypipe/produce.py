@@ -131,6 +131,8 @@ class Production:
         self.scale = self.W / fm["width"]
         self.state: dict = {}
         self.skipped_checks: list[dict] = []
+        from .splitscreen.detect import active as _split_active
+        self.splitscreen = _split_active(self.project)
         if review_profile not in ("final", "draft"):
             raise StoryPipeError("BAD_PROFILE", f"review profile must be final or draft, got {review_profile!r}")
         self.review_profile = review_profile  # (0.8) draft: skip the slow QA (visibility counterfactual, Whisper); never final
@@ -146,6 +148,8 @@ class Production:
 
     # ---------------------------------------------------------------- stages
     def s_validate(self):
+        from .splitscreen.formatcheck import validate_format
+        validate_format(self.project.fmt)
         with self.tr.step("validate", "library", Library.validate, inputs={"manifest": self.input_hashes["library_manifest"]}) as r:
             v = self.library.validate(self.project.data["canon"])
             r["result"] = {k: v[k] for k in ("status", "asset_count")}
@@ -159,12 +163,20 @@ class Production:
             r["result"] = {"episode_id": ep["episode_id"], "language": ep.get("language") or "en", "localized": bool(ep.get("localized_from")),
                            "blocks": len(ep["blocks"]), "lines": sum(len(b["lines"]) for b in ep["blocks"])}
         self.state["episode"] = ep
+        from .splitscreen.detect import active as _split_active
+        self.splitscreen = _split_active(self.project, ep)
+        if self.splitscreen:
+            from .splitscreen.pipeline import validate_feature
+            self.state["splitscreen"] = validate_feature(self.project, ep, self.library)
 
     def s_plan(self):
         ep = self.state["episode"]
         with self.tr.step("plan", "director", make_plan, inputs={"episode": self.input_hashes["episode"],
                           "substitutions": self.input_hashes["substitutions"]}) as r:
             plan = make_plan(ep, self.project, self.library)
+            if self.splitscreen:
+                from .splitscreen.pipeline import plan_passthrough
+                plan = plan_passthrough(plan, ep, self.project)
             p = self.out("plan.json")
             save_json(p, plan)
             r["outputs"] = [p]
@@ -219,6 +231,13 @@ class Production:
         self.state["asset_ids"] = ids
 
     def s_voice(self):
+        if self.splitscreen:
+            from .splitscreen.pipeline import voice_blocks
+            with self.tr.step("voice", "source_edit", voice_blocks) as r:
+                voice_blocks(self)
+                r["result"] = {"blocks": len(self.state["placed_blocks"]), "lines": len([k for k in self.state["utts"] if not str(k).startswith("block:")]),
+                               "source_sha256": self.state["source_entry"]["sha256"]}
+            return
         ve = VoiceEngine(self.project, self.local_only, self.allow_remote, self.tr, self.registry, force="voice" in self.force_stages,
                          cache_root=self.cache)
         ep = self.state["episode"]
@@ -278,6 +297,10 @@ class Production:
         al = {}
         acache = self.run_dir / "_forced_align_cache" if "align" in self.force_stages else self.cache / "align"
         self.tr.emit(kind="model_use", purpose="word timing + visemes", **aligner_identity(cfg))
+        if self.splitscreen:
+            from .splitscreen.pipeline import align_blocks
+            align_blocks(self, align_line, cfg, acache, min_ratio)
+            return
         for lid, u in self.state["utts"].items():
             with self.tr.step("align", lid, align_line, inputs={"wav_sha256": u["wav_sha256"], "text": u["text"]},
                               params={"whisper_model": cfg["whisper_model"], "min_ratio": min_ratio}) as r:
@@ -300,7 +323,11 @@ class Production:
 
     def s_compile(self):
         with self.tr.step("compile", "timeline", compile_timeline, inputs={"plan_sha256": self.state["plan"]["plan_sha256"]}) as r:
-            tl = compile_timeline(self.state["plan"], self.state["utts"], self.state["aligns"], self.project)
+            if self.splitscreen:
+                from .splitscreen.pipeline import compile_feature
+                tl = compile_feature(self)
+            else:
+                tl = compile_timeline(self.state["plan"], self.state["utts"], self.state["aligns"], self.project)
             p = self.out("timeline.json")
             save_json(p, tl)
             r["outputs"] = [p]
@@ -670,8 +697,13 @@ class Production:
         tl = self.state["tl"]
         mids = [(s["start_frame"] + s["end_frame"] - 1) // 2 for s in tl["shots"]]
         with self.tr.step("storyboard", "render_mid_frames", render_frames, params={"frames": mids}) as r:
-            jobs, meta = self._jobs(mids)
-            n = render_frames(list(jobs.values()))
+            if self.splitscreen:
+                from .splitscreen.pipeline import render_feature_frames
+                jobs, meta = render_feature_frames(self, mids)
+                n = 0
+            else:
+                jobs, meta = self._jobs(mids)
+                n = render_frames(list(jobs.values()))
             r["reason"] = "cache_hit" if n == 0 else "cache_miss"
             r["result"] = {"rendered": n, "reused": len(jobs) - n}
         lines = {l["line_id"]: l["text"] for l in tl["lines"]}
@@ -691,6 +723,15 @@ class Production:
             fr = list(range(s["start_frame"], s["end_frame"]))
             forced = s["shot_id"] in self.force_shots or "render" in self.force_stages
             with self.tr.step("render", s["shot_id"], render_frames, params={"frames": [fr[0], fr[-1]], "width": self.W, "forced": forced}) as r:
+                if self.splitscreen:
+                    from .splitscreen.pipeline import render_feature_frames
+                    jobs, meta = render_feature_frames(self, fr)
+                    n = len(fr)
+                    r["reason"], r["status"] = "ok", "ok"
+                    r["result"] = {"frames": len(fr), "unique_images": len(fr), "rendered": n, "reused": 0, "splitscreen": True}
+                    all_jobs.update(jobs)
+                    all_meta.update(meta)
+                    continue
                 jobs, meta = self._jobs(fr)
                 uniq = {j[0]: j for j in jobs.values()}
                 before = {p: sha_file(Path(p)) for p in uniq if forced and Path(p).is_file()}
@@ -736,6 +777,13 @@ class Production:
                                                        "frames": meta_out})
 
     def s_mix(self):
+        if self.splitscreen:
+            from .splitscreen.pipeline import mix_feature
+            with self.tr.step("mix", "source_edit_stereo", mix_feature) as r:
+                meas = mix_feature(self)
+                r["outputs"] = [self.state["mix"]]
+                r["result"] = meas
+            return
         tl, fm, ld = self.state["tl"], self.project.fmt, self.project.data["loudness"]
         sfx = [(e["value"], e["start_frame"], self.library.get(e["value"])["sha256"], float(e.get("intensity", 1.0)))
                for e in tl.get("events", []) if e["channel"] == "sfx"]
@@ -811,6 +859,15 @@ class Production:
                 r["result"] = {"command": " ".join(info["command"][:6]) + " ...", "frames_in": info["frames_in"]}
             r["outputs"] = [out]
         self.state["mp4"] = out
+        phone = (self.project.data.get("encode") or {}).get("phone")
+        if phone:
+            from .splitscreen.deliver import encode_phone
+            pout = self.deliverable("mp4").with_name(self.deliverable("mp4").stem + "_phone.mp4")
+            with self.tr.step("encode", "phone_h264_faststart", encode_phone, params=phone) as r:
+                info = encode_phone(out, pout, self.project)
+                r["outputs"] = [pout]
+                r["result"] = {k: info[k] for k in ("crf", "faststart", "bytes")}
+            self.state["phone_mp4"] = pout
 
     def s_verify(self):
         tl, fm = self.state["tl"], self.project.fmt
@@ -994,7 +1051,7 @@ class Production:
             assets.append({"id": aid, "version": e["version"], "sha256": e["sha256"], "status": e["status"],
                            "source": e.get("source"), "approval": e.get("approval")})
             self.tr.asset_use(aid, e)
-        utts = self.state["utts"]
+        utts = {k: u for k, u in self.state["utts"].items() if not str(k).startswith("block:")}
         cost = {"amount": round(sum(float((u.get("cost") or {}).get("amount") or 0) for u in utts.values()), 6), "currency": "USD",
                 "items": len(utts), "basis": "sum of per-line provider costs (local providers: 0)"}
         man = {"schema_version": "1.1", "created_utc": utc_now(), "episode_id": self.ep_id, "run": self.run_dir.name,
@@ -1013,6 +1070,8 @@ class Production:
                "voices": [{k: u.get(k) for k in ("line_id", "role", "voice_id", "voice_version", "provider", "voice", "lang", "speed", "model",
                                                  "model_version", "package", "license", "approval", "cache_key", "wav_sha256", "cost")}
                           for u in utts.values()],
+               **({"source_media": {"id": self.state["source_entry"]["id"], "sha256": self.state["source_entry"]["sha256"],
+                                    "probe": self.state["source_entry"].get("probe")}} if self.splitscreen and self.state.get("source_entry") else {}),
                "aligner": load_json(self.run_dir / "alignment.json")["aligner"], "renderer": renderer_identity(self.project),
                "loudness": self.state["loudness"], "verify": {k: self.state["verify"][k] for k in ("status", "checks", "duration_s")},
                "outputs": [file_record(p, self.project.root) for p in (self.state["mp4"], self.state["srt"], self.state["thumb"],

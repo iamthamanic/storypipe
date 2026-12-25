@@ -198,7 +198,7 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
                 row["intensity"] = ev["intensity"]
             for k in ("action", "index", "keys", "loop", "requested", "ease_frames", "end", "persist", "curve",
                       "contact_anchor", "contact_target", "target_xy", "tolerance_px", "kind",
-                      "seat_local", "contact_role"):
+                      "seat_local", "contact_role", "anchor", "sfx"):
                 if ev.get(k) is not None:
                     row[k] = ev[k]
             events.append(row)
@@ -210,8 +210,12 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
             a = max(ts["start_frame"], min(resolve_anchor(c["at"], ln, sh, sr, step), ts["end_frame"] - 1))
             if a < prev:
                 raise StoryPipeError("CUT_ORDER", f"{sh['shot_id']}: cut {i} starts before the previous set-up", stage="compile")
-            cuts.append({"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
-                         "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"})
+            cut_row = {"shot_id": sh["shot_id"], "index": i, "start_frame": a, "camera": c["camera"], "focus": c.get("focus"),
+                       "id": c.get("id") or f"{sh['shot_id']}.c{i + 1}"}
+            for k in ("background", "actors", "hide_actors", "props", "region_camera", "transition", "transition_ms"):
+                if c.get(k) is not None:
+                    cut_row[k] = c[k]
+            cuts.append(cut_row)
             prev = a
     for e in events:
         if e["channel"] == "cut_to_black" and e["shot_id"] == shots[-1]["shot_id"]:
@@ -240,6 +244,89 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
           "plan_sha256": plan["plan_sha256"]}
     tl["timeline_sha256"] = sha_json(tl)
     return tl
+
+
+def _freeze_detached(tl: dict, plan: dict, actors: list, f: int) -> None:
+    """Record the actor pose at the detach frame so a flying part stops following later body motion."""
+    for row in actors:
+        flight = row.get("part_flight") or {}
+        frames = {int(xf["detach_frame"]) for xf in flight.values()
+                  if float(xf.get("detach") or 0) > 0 and xf.get("detach_frame") is not None and int(xf["detach_frame"]) < f}
+        if not frames:
+            continue
+        snaps = {}
+        for df in frames:
+            prev = frame_state(tl, plan, df)
+            pa = next((a for a in prev.get("actors") or [] if a["instance_id"] == row["instance_id"]), None)
+            shot = (plan.get("shots") or [None])[prev.get("shot_index", 0)] or {}
+            placed = next((a for a in shot.get("actors") or [] if a.get("instance_id") == row["instance_id"]), {})
+            if pa:
+                snaps[df] = {"pose": pa.get("pose"), "body": pa.get("body"), "frame": df,
+                             "shot_index": prev.get("shot_index"), "view": pa.get("view"),
+                             "x": placed.get("x"), "ground_y": placed.get("ground_y"), "scale": placed.get("scale")}
+        for xf in flight.values():
+            snap = snaps.get(int(xf.get("detach_frame", f)))
+            if snap:
+                xf["freeze"] = snap
+
+
+def _clip_parts(keys: list) -> bool:
+    return any((k.get("painted") or k.get("detach")) for k in keys or [])
+
+
+def part_flight_at(tl: dict, iid: str, f: int) -> dict:
+    """Part flight state at frame f. A detach, or a clip with end hold, stays until a later key reattaches it.
+
+    Clip events are shot-scoped, so the state is accumulated across earlier shots and blocks.
+    """
+    from .painted import clip_painted, key_parts
+    state = {}
+    clips = [e for e in tl.get("events", [])
+             if e.get("channel") == "clip" and e.get("target") == iid and e.get("keys") and _clip_parts(e["keys"])]
+    clips.sort(key=lambda e: (e["start_frame"], e.get("end_frame", 0)))
+    for e in clips:
+        if e["start_frame"] > f:
+            break
+        keys = e["keys"]
+        total = sum(max(1, int(k.get("frames", 1))) for k in keys)
+        t = f - e["start_frame"]
+        live = f < e["end_frame"] and t < total
+        if live:
+            state.update(clip_painted(keys, t, bool(e.get("loop"))))
+            continue
+        last = clip_painted(keys, total, False)
+        reattach = any(state.get(name, {}).get("detach", 0) > 0 and xf.get("detach", 0) <= 0 for name, xf in last.items())
+        if e.get("end") == "hold" or reattach or any(xf.get("detach", 0) > 0 for xf in last.values()):
+            state.update(last)
+            continue
+        owned = set()
+        for k in keys:
+            owned |= set(key_parts(k))
+        for name in owned:
+            if state.get(name, {}).get("detach", 0) <= 0:
+                state.pop(name, None)
+    for name, xf in state.items():
+        if float(xf.get("detach") or 0) > 0 and "detach_frame" not in xf:
+            xf["detach_frame"] = _first_detach_frame(clips, name, f)
+    return state
+
+
+def _first_detach_frame(clips: list, part: str, f: int) -> int:
+    from .painted import clip_painted
+    for e in clips:
+        if e["start_frame"] > f:
+            break
+        keys = e["keys"]
+        total = sum(max(1, int(k.get("frames", 1))) for k in keys)
+        last_t = min(total, max(0, f - e["start_frame"]))
+        for t in range(last_t + 1):
+            xf = clip_painted(keys, t, bool(e.get("loop"))).get(part) or {}
+            if float(xf.get("detach") or 0) > 0:
+                return e["start_frame"] + t
+        last = clip_painted(keys, total, False).get(part) or {}
+        if float(last.get("detach") or 0) > 0 and e["start_frame"] + total <= f:
+            return min(f, e["start_frame"] + max(0, total - 1))
+    return f
 
 
 def key_at(keys: list, t: int, loop: bool = False):
@@ -509,8 +596,17 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
         Ff = sample("face", F, iid)
         c = Ff * step + step // 2
         vis = "X"
+        role = a.get("role")
         for ln in tl["lines"]:
-            if ln["speaker"] == iid and ln["start_sample"] <= c < ln["end_sample"] and ln["shot_id"] == sh["shot_id"]:
+            if ln["shot_id"] != sh["shot_id"] or not (ln["start_sample"] <= c < ln["end_sample"]):
+                continue
+            turns = ln.get("speaker_turns") or []
+            if turns:
+                turn = next((t for t in turns if t["start_sample"] <= c < t["end_sample"]), None)
+                speaking = bool(turn) and turn.get("role") == role
+            else:
+                speaking = ln["speaker"] == iid
+            if speaking:
                 for cu in ln["mouth_cues"]:
                     if cu["start_sample"] <= c < cu["end_sample"]:
                         vis = cu["viseme"]
@@ -533,8 +629,27 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
                 row["secondary"] = sec
         if Fb != F:
             row["exposed_from"] = Fb
+        flight = part_flight_at(tl, iid, f)
+        if flight:
+            row["part_flight"] = flight
+            row["painted_clip"] = {"flight": flight}
         return row
     actors = [actor_row(a, f, active) for a in sh["actors"]]
+    _freeze_detached(tl, plan, actors, f)
+    seq = {}
+    pending = {}
+    for e in tl.get("events", []):
+        if e["channel"] != "sequence":
+            continue
+        key = str(e.get("target") or e["value"])
+        if e["start_frame"] <= f:
+            seq[key] = e["start_frame"]
+        elif key not in seq:
+            pending[key] = e["start_frame"]
+    # A sequence event holds the first image until its start frame. Without an event the sequence still starts at frame 0.
+    for key, start in pending.items():
+        seq.setdefault(key, start)
+    rhythm = [e for e in tl.get("events", []) if e["channel"] == "rhythm" and e["start_frame"] <= f < e["end_frame"]]
     cap = next((c for c in tl["captions"] if c["start_frame"] <= f < c["end_frame"]), None)
     zoom = 1.0
     Fc = sample("camera", f)
@@ -556,7 +671,11 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
         zoom = zoom + (float(e["value"]) - zoom) * k
     out = {"frame": f, "black": False, "shot_index": si, "shot_id": sh["shot_id"], "shot_frame": f - ts["start_frame"],
            "actors": actors, "caption": cap, "zoom": zoom,
-           "effects": [e["value"] for e in active if e["channel"] == "effect"]}
+           "effects": [e["value"] for e in active if e["channel"] == "effect"],
+           **({"sequence_starts": seq} if seq else {}),
+           **({"rhythm": rhythm} if rhythm else {}),
+           **({"overlays": [e for e in active if e["channel"] == "overlay"]} if any(e["channel"] == "overlay" for e in active) else {}),
+           **({"shimmer": [e for e in active if e["channel"] == "shimmer"]} if any(e["channel"] == "shimmer" for e in active) else {})}
     cut = None
     for c in tl.get("cuts", []):
         if c["shot_id"] == sh["shot_id"] and c["start_frame"] <= f:

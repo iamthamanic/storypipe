@@ -2,6 +2,41 @@
 
 All notable changes to this project are documented here. The format follows Keep a Changelog; versions follow SemVer.
 
+## [0.9.0] - unreleased (feat/animation-quality-foundation)
+
+Optional split-screen production feature. Plans and projects that do not enable it stay on the 0.8 path.
+Contract **3.8** (optional fields only). Series content is not hardcoded.
+
+### Added
+- Self-contained `storypipe.splitscreen` package: source-media registration, source-time edit list with original
+  stereo audio and crossfades, live video layer locked to the same source range, named layout regions with a
+  dividing seam, off-screen speakers, speaker-badge captions.
+- Library `source_media`, project `features.splitscreen` / `layout` / `source_edit` / `captions.style=speaker_badge`,
+  plan `source_edit` and `cast.<role>.offscreen`.
+- Format time-base checks at validate (25/25 fps allowed; delivery_fps must be a multiple of animation_fps).
+- Usage: `docs/SPLITSCREEN.md`. Tests use synthetic FFmpeg media.
+
+- Region camera (E6): `layout.regions.<cartoon>.canvas` plus shot/cut `region_camera` `{from, to, curve}` for zoom, pan,
+  push-in and Dutch rotation. Dutch frames are scaled so the crop stays filled.
+- Composition cuts (E7): `shot.cuts[]` may change `background`, visible `actors` / `hide_actors`, `props`, and `region_camera`.
+- Cartoon crossfades (E8): `transition: crossfade` and `transition_ms` (defaults 160 ms / insert 60 ms via the plan). Duration unchanged.
+- Speaker turns (E9): `lines[].speaker_turns [{speaker, word_start, word_end}]`; only the active turn's character lip-syncs.
+- Painted PNG rigs (E10): rig base, eyes, mouths, layers and part variants may be RGBA PNG; SVG rigs unchanged.
+- Painted part trees: `painted_parts.<view>.<part>` with art, pivot, parent, draw order, and per-part
+  translate/rotate/scale/opacity. Poses and clip keys may carry `painted` transforms. `painted_motion` applies
+  breathing, sway, tremble and delayed follow-through through the parent chain. Detached parts animate away
+  on their own path. A detach with dx=dy=0 keeps the part where it was worn; children follow a detached parent.
+  Anchored overlays follow the transformed part anchor.
+  A detach, or a clip with `end: hold`, keeps the last part flight across later shots and blocks until a later key
+  sets `detach: false`. SVG skeleton outfit layers and named parts use the same flight map on clip key `detach`.
+  SVG detach pivots use the path/polygon bounding-box centre, including curves, arcs, nested transforms and `<use>`,
+  or an explicit outfit-layer / `detach_pivots` value. After detach the worn pose and actor placement stay frozen.
+- Sequence events hold the first image until the start frame.
+- Anchored overlays and shimmer (E11): channels `overlay` (anchor on the target actor) and `shimmer` (light streak masked to the figure).
+- Sequences and rhythm (E12): channel `sequence` starts a PNG sequence at the anchor; channel `rhythm` (Hz) repeats sfx and body bounce on peaks.
+- Phone output and compare video (E14): optional `encode.phone`; `storypipe compare-video <a> <b> --out file.mp4`.
+- E1: `storypipe version` reports the git commit from a source checkout; project `format` fields are schema-checked.
+
 ## [0.8.1] - unreleased (feat/animation-quality-foundation)
 
 Rig 2.0 native contract close-out + GrokBot v2.17–v2.21 alignment (SPX-19/20/21). No PyPI / no main merge.
