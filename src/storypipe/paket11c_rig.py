@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-from typing import Any
 
 from .modular_arm_metrics import rest_segment_angles, segment_lengths_from_pivots
 
@@ -11,7 +10,7 @@ MASTER_C_SHA256 = "0b21fe534f1246e088930753d52861997676e19fbf8e95a497189fdea56ca
 CHAIN = ("upper_arm_l", "fore_arm_l", "hand_l")
 
 
-def left_arm_ik_chain(joints: dict, angle: str = "front") -> dict[str, Any]:
+def left_arm_ik_chain(joints: dict, angle: str = "front") -> dict[str, object]:
     l1, l2 = segment_lengths_from_pivots(joints, angle, CHAIN)
     rest1, rest2 = rest_segment_angles(joints, angle, CHAIN)
     sh = joints["upper_arm_l"]["pivot"]

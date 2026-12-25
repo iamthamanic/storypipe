@@ -6,7 +6,6 @@ clearance without prop-specific hardcodes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 # Canonical 15-bone regions (grip-first design contract; not Handhold segment count).
 REGION_BONES_15: tuple[str, ...] = (
@@ -56,7 +55,7 @@ def regions_15_from_signed_sdf_mm(sdf_mm_by_bone: dict[str, float]) -> dict[str,
 
 
 def count_regions_within_shell(
-    regions_15: dict[str, dict[str, Any]],
+    regions_15: dict[str, dict[str, float | int | None]],
     *,
     shell_mm: float = CONTACT_SHELL_MM,
 ) -> int:
@@ -69,7 +68,7 @@ def count_regions_within_shell(
     return hits
 
 
-def palm_max_outside_gap_mm(metrics: dict[str, Any]) -> float | None:
+def palm_max_outside_gap_mm(metrics: dict[str, object]) -> float | None:
     """Outside palm gap in mm. An all-inside palm is not contact, so the gap stays None."""
     if "palm_max_outside_gap_mm" in metrics:
         value = metrics["palm_max_outside_gap_mm"]
@@ -94,7 +93,7 @@ FINAL_METRIC_FIELDS = (
 )
 
 
-def missing_final_metric_fields(metrics: dict[str, Any]) -> list[str]:
+def missing_final_metric_fields(metrics: dict[str, object]) -> list[str]:
     """Fields the final evaluator must write. A search dict may omit them."""
     return [name for name in FINAL_METRIC_FIELDS if name not in metrics]
 
@@ -108,7 +107,7 @@ def distal_shell_pass(*, thumb_abs_mm: float, other_fingers_within_2mm: int, max
 
 
 def evaluate_power_grip_quality(
-    metrics: dict[str, Any],
+    metrics: dict[str, object],
     *,
     targets: PowerGripQualityTargets | None = None,
 ) -> list[str]:

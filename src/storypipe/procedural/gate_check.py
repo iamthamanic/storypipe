@@ -46,12 +46,9 @@ INVENTORY_STATUSES = frozenset({"BUILT"})
 BLOCKING = frozenset({"FAIL", "BLOCKED", "NOT_IMPLEMENTED", "WAITING_HUMAN", "SKIP"})
 
 
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from ..util import sha_file
+
+_sha256 = sha_file
 
 
 def load_baseline(path: Path | None = None) -> dict:
@@ -923,8 +920,9 @@ def check_g07() -> GateResult:
     return _blocked("g07", "production integration blocked until g06 human approval (issue #11)")
 
 
-CHECKERS = {
-    "g00": check_g00,
+from typing import Callable
+
+ZERO_ARG_CHECKERS: dict[str, Callable[[], GateResult]] = {
     "g01": check_g01,
     "g02": check_g02,
     "g03": check_g03,
@@ -934,15 +932,20 @@ CHECKERS = {
     "g07": check_g07,
 }
 
+CHECKERS: dict[str, Callable[..., GateResult]] = {
+    "g00": check_g00,
+    **ZERO_ARG_CHECKERS,
+}
+
 
 def run_gate(gate: str, **kwargs) -> GateResult:
     g = gate.lower().strip()
-    if g not in CHECKERS:
-        raise StoryPipeError("GATE_UNKNOWN", f"unknown gate {gate!r}; expected {GATE_IDS}", stage="gate")
-    fn = CHECKERS[g]
     if g == "g00":
-        return fn(**kwargs)  # type: ignore[misc]
-    return fn()  # type: ignore[misc]
+        return check_g00(**kwargs)
+    fn = ZERO_ARG_CHECKERS.get(g)
+    if fn is None:
+        raise StoryPipeError("GATE_UNKNOWN", f"unknown gate {gate!r}; expected {GATE_IDS}", stage="gate")
+    return fn()
 
 
 def write_gate_result(result: GateResult, *, private: bool = False) -> Path:

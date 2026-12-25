@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-from typing import Any
 
 from . import rigmotion as rm
 
@@ -100,7 +99,7 @@ def measure_arm_chain(
     elbow: str,
     wrist: str,
     target_xy: tuple[float, float] | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     sk = rig.get("skeleton") or {}
     joints = sk.get("joints") or {}
     rest_l1, rest_l2 = segment_lengths_from_pivots(joints, angle, (shoulder, elbow, wrist))
@@ -108,7 +107,7 @@ def measure_arm_chain(
     s = joint_world_xy(res, shoulder)
     e = joint_world_xy(res, elbow)
     w = joint_world_xy(res, wrist)
-    out: dict[str, Any] = {
+    out: dict[str, object] = {
         "shoulder": list(s) if s else None,
         "elbow": list(e) if e else None,
         "wrist": list(w) if w else None,
@@ -147,11 +146,11 @@ HAND_TARGET_RESIDUAL_MAX_PX = 5.0
 WRIST_OFFSET_NEGATIVE_MIN_PX = 15.0
 
 
-def evaluate_geometry_gate(metrics: dict[str, Any]) -> dict[str, Any]:
+def evaluate_geometry_gate(metrics: dict[str, object]) -> dict[str, object]:
     """Return per-check booleans from measured arm chain metrics."""
-    checks: list[dict[str, Any]] = []
+    checks: list[dict[str, object]] = []
 
-    def add(name: str, ok: bool | None, detail: str, value: Any = None):
+    def add(name: str, ok: bool | None, detail: str, value: float | None = None):
         row = {"check": name, "ok": ok, "detail": detail}
         if value is not None:
             row["value"] = value
@@ -193,10 +192,10 @@ def evaluate_geometry_gate(metrics: dict[str, Any]) -> dict[str, Any]:
 
 
 def evaluate_wrist_offset_negative(
-    metrics_at_misaligned_target: dict[str, Any],
+    metrics_at_misaligned_target: dict[str, object],
     *,
     min_residual_px: float = WRIST_OFFSET_NEGATIVE_MIN_PX,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Negative control: asserting wrong target must fail the hand-target gate."""
     ht = metrics_at_misaligned_target.get("hand_target_residual_px")
     if ht is None:
