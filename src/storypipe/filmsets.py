@@ -131,7 +131,7 @@ def build(path, output):
     save_json(output/"job.json", dict(recipe=recipe,models=models,frames=frames))
     subprocess.run(["blender","-b","--factory-startup","--disable-autoexec","-t","2",
                     "--python-exit-code","1","-P",str(Path(__file__).with_name("_filmset_worker.py")),
-                    "--",str(output.resolve())], check=True)
+                    "--",str(output.resolve())], check=True, timeout=900)
     observations = load_json(output/"observations.json")
     require(len(observations["frames"]) == len(frames), "incomplete render")
     views = {}

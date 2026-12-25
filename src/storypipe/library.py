@@ -7,8 +7,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .errors import StoryPipeError
-from .svgsafe import NS, append_parts, read_svg, sanitize_text, svg_ids, tag
-from .util import check_id, inside, load_json, require_major, save_json, sha_bytes, sha_file, sha_json, utc_now
+from .svgsafe import append_parts, read_svg, sanitize_text, svg_ids, tag
+from .util import inside, load_json, require_major, save_json, sha_bytes, sha_file, sha_json, utc_now
 
 SUPPORTED_LIBRARY_MAJORS = {1}
 ANGLES = ("front", "three_quarter_left", "three_quarter_right", "profile_left", "profile_right", "back")
@@ -263,8 +263,6 @@ class Library:
 
     def contact_sheet(self, ids: list[str], out: Path, cols=8, cell=180, title="") -> Path:
         """Render several assets (with their base for overlays) into one labelled PNG for agent/human review."""
-        import io
-        import cairosvg
         from PIL import Image, ImageDraw
         tiles = []
         for aid in ids:

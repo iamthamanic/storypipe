@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import proc
 from .errors import StoryPipeError
-from .util import sha_bytes, sha_file, sha_json
+from .util import sha_file
 
 RENDERER_VERSION = "frame-r2"
 
@@ -33,7 +33,7 @@ def _font(path, size, variation):
     if variation:
         try:
             f.set_variation_by_name(variation)
-        except Exception:
+        except (OSError, ValueError, AttributeError):
             pass
     return f
 

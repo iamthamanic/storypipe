@@ -3,7 +3,6 @@ automated geometric checks, transcript check and a checklist. Never claims visua
 from __future__ import annotations
 
 import difflib
-import shutil
 from pathlib import Path
 
 from .align import norm, normalize_recognised, tokens

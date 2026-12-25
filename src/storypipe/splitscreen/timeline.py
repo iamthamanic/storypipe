@@ -7,7 +7,7 @@ from ..align import tokens
 from ..errors import StoryPipeError
 from ..timeline import caption_words, chunk_words, q, resolve_anchor, wrap
 from ..util import sha_json
-from .edit import crossfade_cfg, resolve_blocks, schedule, total_samples
+from .edit import total_samples
 
 
 def _line_token_spans(lines: list[dict]) -> list[tuple[int, int]]:

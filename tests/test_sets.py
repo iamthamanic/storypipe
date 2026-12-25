@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import base64, io
 from PIL import Image
-from storypipe.cel.sets import bearing, build, decode, occlusion, Camera
+from storypipe.cel.sets import bearing, build
 
 
 @pytest.mark.parametrize('point,expected', [([0,5,50],'front'),([30,5,30],'three_quarter_left'),

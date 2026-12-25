@@ -263,8 +263,6 @@ def count_grip_regions_within_2mm(bundle_dir: Path, side: str, frame: dict) -> i
     path = bundle_dir / "grip" / f"grip_measure_{side}_Cup.json"
     if not path.is_file():
         raise FileNotFoundError(f"missing grip region spec {path}")
-    spec = json.loads(path.read_text(encoding="utf-8"))
-    regions = spec["contact_metrics_15region"]["regions_15"]
     meta, array = _glb_arrays(bundle_dir / "props/medicine_bottle_cup_retarget.glb")
     prop_dist = _vtk_distance_fn(array(0).astype(float), array(4).reshape(-1, 3))
     hand = SkinnedHandMesh(G02_ASSETS / f"webxr-{side}.glb")

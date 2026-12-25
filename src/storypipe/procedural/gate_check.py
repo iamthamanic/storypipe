@@ -626,7 +626,6 @@ def check_g05() -> GateResult:
     if doc is None or _rec_path is None:
         missing_at = _private_evidence_root() / "g05" / "package_inventory.json"
         return _blocked("g05", f"G05 package record missing at {missing_at} — run build_grokbot_review_package.py")
-    rec_path = _rec_path
 
     head = git_head()
     rec_sha = str(doc.get("engine_sha") or "")

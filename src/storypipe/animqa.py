@@ -41,7 +41,7 @@ def _pixel_sha(p: Path) -> str | None:
         import numpy as np
         arr = np.asarray(Image.open(p).convert("L"))
         return hashlib.sha256(arr.tobytes()).hexdigest()
-    except Exception:
+    except (OSError, ValueError):
         return None
 
 

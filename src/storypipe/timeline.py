@@ -126,7 +126,6 @@ def compile_timeline(plan: dict, utts: dict, aligns: dict, project) -> dict:
         end = start + u["samples"]
         words = [dict(w, start_sample=w["start_sample"] + start, end_sample=w["end_sample"] + start) for w in a["words"]]
         cues = [dict(c, start_sample=c["start_sample"] + start, end_sample=c["end_sample"] + start) for c in a["mouth_cues"]]
-        pause = sh.get("after_pause_ms")
         lines.append({"line_id": sh["line_id"], "shot_id": sh["shot_id"], "speaker": sh["speaker"], "text": u["text"],
                       "start_sample": start, "end_sample": end, "words": words, "mouth_cues": cues})
         gap = sh.get("after_pause_ms")
@@ -567,7 +566,6 @@ def frame_state(tl: dict, plan: dict, f: int) -> dict:
     si = next(i for i, s in enumerate(tl["shots"]) if s["start_frame"] <= f < s["end_frame"])
     sh, ts = plan["shots"][si], tl["shots"][si]
     step = tl["samples_per_frame"]
-    center = f * step + step // 2
     anim = animation_of(plan)
 
     def active_at(F):

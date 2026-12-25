@@ -19,6 +19,9 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from defusedxml import ElementTree as DET
+from defusedxml.common import DefusedXmlException
+
 from .errors import StoryPipeError
 from .util import sha_json
 
@@ -100,7 +103,10 @@ def _rewrite_ids(markup: str, prefix: str) -> str:
 
 
 def _inner_markup(svg_path: Path, id_prefix: str | None = None) -> str:
-    root = ET.parse(svg_path).getroot()
+    try:
+        root = DET.parse(svg_path).getroot()
+    except (ET.ParseError, DefusedXmlException) as e:
+        raise StoryPipeError("UNSAFE_SVG", f"{svg_path.name}: XML parse error {e}")
     parts = []
     for c in list(root):
         parts.append(ET.tostring(c, encoding="unicode"))
@@ -149,8 +155,8 @@ def _part_file(rig_dir: Path, view: str, part: str, files: list[str], outfit: st
 def _svg_nonempty(path: Path) -> bool:
     """True if the SVG has drawable content (not an empty placeholder)."""
     try:
-        root = ET.parse(path).getroot()
-    except ET.ParseError:
+        root = DET.parse(path).getroot()
+    except (ET.ParseError, DefusedXmlException):
         return False
     for e in root.iter():
         tag = e.tag.split("}")[-1]

@@ -500,7 +500,6 @@ def fit_power_grip_cylinder(
 ) -> tuple[dict, np.ndarray, dict, dict]:
     """Fit cylindrical grip zone into Cup pose with full-hand penetration cap and length slack."""
     _fit_progress(side, "begin")
-    diameter_mm = float(grip.diameter_mm)
     grip_y_range = tuple(grip.y_range_m)
     table_y = float(grip.table_y_m)
     max_pen_m = float(grip.max_penetration_m)
@@ -563,7 +562,6 @@ def fit_power_grip_cylinder(
     m_base = np.linalg.inv(m_wrist0 @ m_oih0)
     Vw0 = (m_base[:3, :3] @ Vp0.T).T + m_base[:3, 3]
 
-    r_m = diameter_mm / 2000.0
     yg0, yg1 = grip_y_range
     signed_dist = _grip_sdf_fn(grip)
     thumb_mask = np.isin(dom_name, ["thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip"])
@@ -840,7 +838,6 @@ def fit_power_grip_cylinder(
         "pinky-finger-phalanx-proximal",
         "pinky-finger-phalanx-intermediate",
     ]
-    base_curls = dict(curls)
     base_tx, base_ty, base_tz, base_rx, base_rz = tx, ty, tz, rx, rz
     oih_shift_mm = (0.0, 0.0, 0.0)
     oih_drx = 0.0
@@ -1773,7 +1770,6 @@ def evaluate_grip_hold_metrics(
 ) -> tuple[dict, np.ndarray, dict]:
     """VTK 15-region + distal shell metrics at a hold pose (no re-fit)."""
     table_y = float(grip.table_y_m)
-    len_floor = 1.0 - float(grip.length_slack_pct)
     if z0_mm is None or r0_mm is None:
         z0_mm, r0_mm = _hand_extents_mm(hand, pose_hold)
     dom_row = np.argmax(hand.W, axis=1)
@@ -1903,7 +1899,6 @@ def polish_distal_digit_shells(
         if met.get("distal_5_digits_pass"):
             break
         gaps = met.get("distal_gaps_mm") or {}
-        hits = _finger_hits(met)
         improved = False
         for chain in digit_chains:
             distal_key = chain[-1].split("-")[0]
@@ -1948,7 +1943,7 @@ def polish_distal_digit_shells(
                     if g_mm + 1e-6 >= float(gaps.get(distal_key, 99.0)):
                         continue
                     curls_cur, pose_cur, met = tc, pose_t, met_t
-                    gaps, hits, improved = met_t.get("distal_gaps_mm") or {}, _finger_hits(met_t), True
+                    gaps, improved = met_t.get("distal_gaps_mm") or {}, True
                     if met_t.get("distal_5_digits_pass"):
                         break
                 if met.get("distal_5_digits_pass") or float(gaps.get(distal_key, 99.0)) <= 2.0 + 1e-6:

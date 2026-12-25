@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 import pytest
 
@@ -90,7 +89,6 @@ def test_ik_figure_joint_residual_after_transforms(project):
     """Assert transformed joint positions on a rendered figure — not only solver-internal ends."""
     from storypipe import rigmotion as rm
     from storypipe.ik import solve_two_bone
-    from storypipe.svgsafe import tag
 
     # Minimal two-bone SVG along +y from shoulder
     body = (
@@ -134,7 +132,6 @@ def test_ik_figure_joint_residual_after_transforms(project):
     # Target through same parent/root (IK solved in local art; world = parent·root·local)
     tx, ty = rm.apply(full, *target)
     # Without parent motion, end ≈ target; with parent, compare in local space via inverse
-    loc_end = rm.apply(j["fore_arm_r"][0], *j["fore_arm_r"][1])
     # Child pivot of fore_arm is elbow; wrist is hand pivot under fore_arm rot
     wrist = rm.apply(j["hand_r"][0], *j["hand_r"][1])
     assert math.hypot(wrist[0] - sol["end"][0], wrist[1] - sol["end"][1]) < 1.5, (wrist, sol["end"])

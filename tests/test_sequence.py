@@ -1,8 +1,6 @@
-import numpy as np
 import pytest
 import base64, io
 from PIL import Image
-from storypipe.cel.sets import bearing, build, decode, occlusion, Camera
 
 
 def layer(z,color):

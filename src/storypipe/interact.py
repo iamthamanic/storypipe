@@ -53,7 +53,6 @@ def prop_states(tl: dict, plan: dict, sh: dict, f: int, actor_row) -> dict:
     # (0.4.2) prop state carries across the shots of one block: a prop taken off in shot 1 stays in the hand in shot 2
     evs = sorted([e for e in tl.get("events", []) if e["shot_id"] in block_shots and e["channel"] == "prop"],
                  key=lambda e: (e["start_frame"], e.get("index", 0)))
-    shot_start = next(s["start_frame"] for s in tl["shots"] if s["shot_id"] == sh["shot_id"])
     out = {}
     for p in sh.get("props", []):
         pid = p.get("prop_id") or p["requested"]

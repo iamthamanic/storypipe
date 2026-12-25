@@ -301,10 +301,8 @@ def fk(bones: dict[str, Bone], pose: dict[str, dict[str, float]], props: HandPro
             if finger == "thumb" and i == 0:
                 # already baked into dir0; keep slight extra
                 flex = flex * 0.35
-            c, s = math.cos(flex), math.sin(flex)
             # rotate d toward −up about lat
             # d' = c*d + s*(-up_proj) where up_proj perpendicular to lat
-            up2 = (lat[1] * d[2] - lat[2] * d[1], lat[2] * d[0] - lat[0] * d[2], lat[0] * d[1] - lat[1] * d[0])
             # actually rotate d around lat by +flex toward palm (−Y): use Rodrigues
             d = _rodrigues(d, lat, flex if finger != "thumb" or i > 0 else ch["flex"] * 0.5)
             tip = (cur[0] + d[0] * b.length, cur[1] + d[1] * b.length, cur[2] + d[2] * b.length)

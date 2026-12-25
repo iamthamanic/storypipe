@@ -150,7 +150,7 @@ def test_detach_flies_vest_and_overlay_follows_hip(tmp_path):
     assert gold1
     assert abs(cx(gold1) - cx(gold0)) > 10 or abs(cy(gold1) - cy(gold0)) > 10
     assert posed["painted"]["vest"]["pivot_world"][0] > start_pose["painted"]["vest"]["pivot_world"][0] + 20
-    p = Project.load(root)
+    Project.load(root)
     shot = {"actors": [{"instance_id": "f", "rig": "fig", "angle": "front", "x": 0.5, "ground_y": 0.85, "scale": 1.0}]}
     xy = actor_anchor(shot, {"painted": {"f": posed["painted"]}}, "f", "hip", 1080, 960, Library(root / "library"))
     # actor matrix: x=0.5*1080-100, y=0.85*960-220; hip local on torso

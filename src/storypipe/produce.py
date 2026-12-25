@@ -21,12 +21,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__
 from .align import WHISPER_COMPUTE_TYPE, WHISPER_DECODING, WHISPER_THREADS, align_line, aligner_identity, transcribe
 from .audio import loudnorm, measure_loudness, read_mono, write_pcm16
 from .buildinfo import engine_identity
-from .compose import camera, compose_svg, frame_camera, post_ops, screen_body_boxes, screen_head_boxes, zoom_camera
-from .director import load_substitutions, make_plan, required_asset_ids
+from .compose import compose_svg, frame_camera, post_ops, screen_body_boxes, screen_head_boxes
+from .director import make_plan, required_asset_ids
 from .episode import load_episode
 from .errors import StoryPipeError
 from .library import Library
@@ -438,7 +437,6 @@ class Production:
                                                                      "value": c["camera"]}))
         qcache = self.cache / "qa" / "visibility"
         qstat = {"hits": 0, "misses": 0, "corrupt": 0}
-        import cairosvg as _cs
         from importlib import metadata as _md
 
         def svg_sha(sh_, st_):
@@ -725,7 +723,6 @@ class Production:
     def s_render(self):
         tl = self.state["tl"]
         all_jobs, all_meta = {}, {}
-        fcache = self.cache / "frames"
         for s in tl["shots"]:
             fr = list(range(s["start_frame"], s["end_frame"]))
             forced = s["shot_id"] in self.force_shots or "render" in self.force_stages
@@ -825,7 +822,7 @@ class Production:
                 dry = self.out("audio/dialogue_dry.wav")
                 write_pcm16(dry, bus, fm["sample_rate"])
                 tmp = self.out("audio/mix_norm.wav")
-                st = loudnorm(dry, tmp, ld["target_lufs"], ld["true_peak_db"], ld["lra"], fm["sample_rate"], fm["audio_channels"])
+                loudnorm(dry, tmp, ld["target_lufs"], ld["true_peak_db"], ld["lra"], fm["sample_rate"], fm["audio_channels"])
                 a, sr = read_mono(tmp)
                 a = np.pad(a, (0, max(0, tl["total_samples"] - len(a))))[: tl["total_samples"]]
                 write_pcm16(out, a, sr, channels=fm["audio_channels"])
@@ -922,7 +919,6 @@ class Production:
                             "camera": m.get("camera"), "head_boxes": m.get("heads"), "caption_bbox": m.get("caption_bbox")})
             r["outputs"] = [Path(o["path"]) for o in out]
         with self.tr.step("review", "contact_sheet", storyboard) as r:
-            lines = {l["line_id"]: l["text"] for l in tl["lines"]}
             cs = storyboard([(Path(o["path"]), f"{o['shot_id']} {o['role']} f{o['frame']} t={o['time_s']}s\n{o['caption'] or '(no caption)'}")
                              for o in out], self.out("review/contact_sheet.png"), cols=6, width=220,
                             title=f"{self.ep_id} key frames (first/mid/last per shot) - draft art")
