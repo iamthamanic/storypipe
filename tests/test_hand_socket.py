@@ -5,7 +5,6 @@ import json
 import math
 
 from storypipe.hand_socket import (
-    HandSocket,
     hand_socket_for_arm_chain,
     hand_socket_from_joint_solve,
 )

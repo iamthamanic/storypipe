@@ -12,7 +12,6 @@ from ..timeline import frame_state
 from ..util import save_json, sha_file, sha_json
 from .captions import badge_style, layout_badge_caption
 from .compose import render_split_frame
-from .detect import cartoon_size
 from .edit import (crossfade_cfg, mix_blocks, prepare_source_audio, resolve_blocks, schedule,
                    slice_block, write_stereo)
 from .formatcheck import validate_format

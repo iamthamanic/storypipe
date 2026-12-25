@@ -1,7 +1,6 @@
 import json
 from pathlib import Path
 
-import pytest
 
 from storypipe.cli import main
 from storypipe.contract import SCHEMAS, capabilities, load_schema

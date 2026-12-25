@@ -210,7 +210,7 @@ def test_screen_ui_swaps_inside_the_screen_only_follows_the_view_and_scale(glb_p
     frames = [{"id": "front", "screen_ui": "ui/bank.png"}, {"id": "q34", "yaw_deg": 35, "screen_ui": "ui/bank.png"},
               {"id": "back", "yaw_deg": 180, "screen_ui": "ui/bank.png"}]
     a = run_job(_job(glb_project, frames=frames), P, tmp_path / "a")
-    b = run_job(_job(glb_project, frames=[dict(f, screen_ui="ui/chat.png") for f in frames]), P, tmp_path / "b")
+    run_job(_job(glb_project, frames=[dict(f, screen_ui="ui/chat.png") for f in frames]), P, tmp_path / "b")
     img = lambda d, i: np.asarray(Image.open(tmp_path / d / f"{i}.png"), dtype=np.int16)
     diff_front = np.abs(img("a", "front") - img("b", "front")).max(axis=2) > 0
     assert diff_front.any() and not np.array_equal(img("a", "q34"), img("b", "q34"))

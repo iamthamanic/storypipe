@@ -9,12 +9,11 @@ from PIL import Image
 
 from storypipe.compose import compose_svg
 from storypipe.library import Library
-from storypipe.produce import Production
 from storypipe.project import Project
 from storypipe.splitscreen.pipeline import region_project
-from storypipe.timeline import frame_state, part_flight_at
+from storypipe.timeline import part_flight_at
 from test_v090_painted_parts import _find, _render, _rig_project
-from test_v090_splitscreen import fake_align_block, make_split_project
+from test_v090_splitscreen import make_split_project
 
 
 def test_part_flight_holds_detach_into_the_next_shot():

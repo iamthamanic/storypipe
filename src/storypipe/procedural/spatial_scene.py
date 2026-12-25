@@ -6,7 +6,6 @@ and shared perspective or orthographic cameras.
 """
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -33,7 +32,6 @@ from .scene import (
     AXIS,
     SCENE_SCHEMA,
     CameraSpec,
-    SpatialSceneSpace,
     project_world_point,
     scene_manifest,
 )

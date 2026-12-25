@@ -18,7 +18,6 @@ import math
 from dataclasses import dataclass
 
 from .hand import (
-    FINGER_ORDER,
     HandProportions,
     build_bones,
     clamp_pose,

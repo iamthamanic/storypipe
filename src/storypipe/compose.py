@@ -70,7 +70,7 @@ def camera(shot: dict, project, library) -> dict:
         ids = [shot["focus"]] if mode == "head" else [a["instance_id"] for a in shot["actors"]]
         boxes = [head_box(by_id[i], library.rig(by_id[i]["rig"]), W, H) for i in ids]
         x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-        x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
+        x1 = max(b[2] for b in boxes)
         hh = max(b[3] - b[1] for b in boxes)
         z = preset.get("head_height", 400) / hh
         if mode == "group":
@@ -222,7 +222,7 @@ def posed_body_box(a: dict, sa: dict | None, library, W: int, H: int, project=No
     if info is None:
         try:
             info = pose_actor(ET.Element(tag("g")), a, sa, "ext", project, library, None)
-        except Exception:
+        except (StoryPipeError, KeyError, ValueError, TypeError):
             return base
     xs, ys = [base[0], base[2]], [base[1], base[3]]
     pad = 36.0 * float(a.get("scale") or 1.0)
@@ -302,7 +302,6 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
         else:
             add(world, f"background/{bg['id']}/{bg['view']}/back", "bgb")
     by_id = {a["instance_id"]: a for a in shot["actors"]}
-    st = {a["instance_id"]: a for a in state["actors"]}
     props = [(p, prop_matrix(p, shot, library, W, H, by_id)) for p in shot["props"]]
     for i, (p, m) in enumerate(props):  # (0.3) z "back": behind every actor (set by the staging solver or the project)
         if m[0] == "world" and p["layout"].get("z") == "back":
@@ -320,7 +319,7 @@ def compose_svg(shot: dict, state: dict, cam: dict, project, library, used: set 
     managed = {i for i, (p, m) in enumerate(props) if (p.get("prop_id") or p["requested"]) in pstates}
     owned = {}
     for n, a in enumerate(shot["actors"]):
-        rig = library.rig(a["rig"])
+        library.rig(a["rig"])
         attach = lambda p: (p["layout"].get("attach", "speaker") in (a["instance_id"],) or
                             (p["layout"].get("attach", "speaker") == "speaker" and shot["speaker"] == a["instance_id"]) or
                             (p["layout"].get("attach") == "focus" and shot["focus"] == a["instance_id"]))
@@ -609,7 +608,7 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
     whole-figure procedural motion. SVG skeleton posing is not applied (no part ids)."""
     frame = int((sa or {}).get("frame") or 0)
     view = a["angle"]
-    from .painted import is_painted, resolve as resolve_painted
+    from .painted import is_painted
     if is_painted(rig, view):
         return _pose_painted_parts(g, inner, a, sa, pre, library, used, rig, s, tx, ty, frame, view)
     gb = ET.SubElement(inner, tag("g"))
@@ -620,7 +619,7 @@ def _pose_raster_actor(parent, g, inner, a, sa, pre, project, library, used, rig
     try:
         from . import rigmotion as _rm
         spec = _rm.pose_spec(rig, pz.get("to", a.get("pose")), view) or {}
-    except Exception:
+    except (StoryPipeError, KeyError, ValueError):
         spec = {}
     swaps = spec.get("parts") or {}
     for i, layer in enumerate(layers):

@@ -9,7 +9,6 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from storypipe import rigmotion as rm
 from storypipe.modular_arm_metrics import audit_ik_poles, measure_arm_chain, rest_segment_angles
 from storypipe.paket11c_rig import katulu_modular_11c_from_rig2
 
@@ -151,8 +150,6 @@ def test_joint_pivot_consistency_1px(rig11c):
     )
     e, w = res["elbow"], res["wrist"]
     assert e and w
-    sk = rig11c["skeleton"]["joints"]
-    pv = sk["fore_arm_l"]["pivot"]["front"]
     # Solved elbow should match IK geometry, not drift from hierarchy
     dist = math.hypot(e[0] - w[0], e[1] - w[1])
     rest_l2 = res["rest_lengths"][1]

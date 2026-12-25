@@ -20,11 +20,9 @@ from storypipe.procedural.prop_builder import (
     build_watertight_reagent_flask,
 )
 from storypipe.procedural.retarget_godot_webxr import (
-    _mat_to_q,
     _q_to_mat,
     _WEBXR_PARENT,
     refine_grip_contact_curl,
-    retarget_pose,
     write_pose,
 )
 

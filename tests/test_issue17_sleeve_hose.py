@@ -5,7 +5,7 @@ import math
 import xml.etree.ElementTree as ET
 
 from storypipe import rigmotion as rm
-from storypipe.cel.sleeve_hose import paint_sleeve_hose_limb, polygon_area, sleeve_hose_polygon
+from storypipe.cel.sleeve_hose import polygon_area, sleeve_hose_polygon
 from storypipe.svgsafe import tag
 
 

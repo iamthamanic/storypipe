@@ -1,5 +1,4 @@
 import io
-import xml.etree.ElementTree as ET
 
 import cairosvg
 import numpy as np

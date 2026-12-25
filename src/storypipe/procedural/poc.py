@@ -25,7 +25,6 @@ from .scene import (
     VIEW_TO_S2,
     POC_CLOSEUP_CAMERA,
     AnchorRef,
-    forearm_attach_anchor,
     scene_manifest,
 )
 from .three_export import export_clip_json, stage_assets_into
@@ -203,7 +202,7 @@ def _side_by_side(poc_png: Path, s2_png: Path, dest: Path, *, label_poc: str, la
 
 def _contact_sheet(pairs: list[tuple[str, Path, Path]], dest: Path) -> None:
     """3-row sheet: contact / hold / place — PoC | S2."""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image
 
     rows = []
     labels = []
@@ -917,16 +916,16 @@ def _acceptance_md(acc: dict, run: Path, mp4s, s2, pkg: Path) -> str:
         "# Procedural hand PoC — acceptance (skinned Handhold path)\n",
         f"Run: `{run}`\n",
         f"GrokBot package: `{pkg}`\n",
-        f"| Criterion | Result |",
-        f"|---|---|",
+        "| Criterion | Result |",
+        "|---|---|",
         f"| Renderer | `{acc.get('renderer')}` |",
         f"| Handhold stable | {'PASS' if acc.get('handhold_stable') else 'FAIL'} |",
         f"| Frames all | {'PASS' if acc.get('frames_all') else 'FAIL'} |",
         f"| Lift vs hold (prop ΔY) | {acc.get('lift_prop_delta_m')} m |",
         f"| Multi-view renders | {'PASS' if acc.get('views_rendered') else 'FAIL'} |",
         f"| SVG capsule as acceptance | {'FAIL (forbidden)' if acc.get('svg_capsule_acceptance') is False else 'UNEXPECTED'} |",
-        f"| External visual review | pending |",
-        f"| Production path untouched | PASS |",
+        "| External visual review | pending |",
+        "| Production path untouched | PASS |",
         "",
         "## Misses (honest)",
         *[f"- {m}" for m in acc.get("misses", [])],

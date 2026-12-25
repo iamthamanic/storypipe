@@ -7,7 +7,6 @@ from storypipe.deferred import (
     DEFERRED_ISSUES,
     AgentOverviewSnapshot,
     CharacterLifeProfile,
-    FaceTurnLimits,
     LocomotionProfile,
     deferred_audit_rows,
     validate_deferred_design,

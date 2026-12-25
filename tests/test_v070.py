@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import SVG, w
-from test_v03 import _ctx, _shot, _state, add_puppet
+from test_v03 import _ctx, _shot, add_puppet
 
 GRIPS = {"wrap": {"at": [60, 120], "type": "wrap", "hand_shapes": ["fist"], "sides": ["right_hand"], "rot_range": [-30, 30]},
          "pinch": {"at": [60, 40], "type": "pinch"}}

@@ -6,6 +6,9 @@ import xml.etree.ElementTree as ET
 from functools import lru_cache
 from pathlib import Path
 
+from defusedxml import ElementTree as DET
+from defusedxml.common import DefusedXmlException
+
 from .errors import StoryPipeError
 
 NS = "http://www.w3.org/2000/svg"
@@ -23,8 +26,8 @@ def sanitize_text(raw: str, name: str):
         if s in low:
             raise StoryPipeError("UNSAFE_SVG", f"{name}: forbidden construct {s!r}")
     try:
-        el = ET.fromstring(raw)
-    except ET.ParseError as e:
+        el = DET.fromstring(raw)
+    except (ET.ParseError, DefusedXmlException) as e:
         raise StoryPipeError("UNSAFE_SVG", f"{name}: XML parse error {e}")
     for node in el.iter():
         for key, val in node.attrib.items():

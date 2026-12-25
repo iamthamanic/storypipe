@@ -10,7 +10,7 @@ from PIL import Image
 
 from storypipe.library import Library
 from storypipe.produce import Production
-from test_v090_detach_persist import _svg, _svg_project
+from test_v090_detach_persist import _svg_project
 from test_v090_splitscreen import fake_align_block, make_split_project
 
 

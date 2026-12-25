@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import numpy as np
 import pytest
 from PIL import Image
 
@@ -14,7 +13,7 @@ from storypipe.library import Library
 from storypipe.produce import Production
 from storypipe.project import Project
 from storypipe.splitscreen.camera import apply_region_camera, lerp_camera
-from storypipe.splitscreen.deliver import encode_phone, side_by_side
+from storypipe.splitscreen.deliver import side_by_side
 from storypipe.splitscreen.fx import apply_shimmer, rhythm_phase
 from storypipe.timeline import frame_state
 from test_v090_splitscreen import fake_align_block, make_split_project

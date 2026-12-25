@@ -529,7 +529,7 @@ def test_animqa_motion_spacing_string_keys_no_keyerror():
 
 def test_animqa_frame_index_resolves_relative_cache(tmp_path):
     from PIL import Image
-    from storypipe.animqa import _frame_index, analyze_run, inspect_frames, _fps_from_sources
+    from storypipe.animqa import _frame_index, analyze_run, _fps_from_sources
 
     run = tmp_path / "ep" / "R1"
     cache = tmp_path / "ep" / "cache" / "ab"
@@ -737,7 +737,6 @@ def test_current_inputs_does_not_reuse_stale_timeline(project, no_ml):
 
 def test_hydrate_voice_fails_closed_on_missing_wav(project, no_ml, tmp_path):
     """Seed path fails closed when a parent utterance WAV is missing."""
-    from storypipe.errors import StoryPipeError
     from storypipe.produce import Production
     from storypipe.util import load_json, save_json
 

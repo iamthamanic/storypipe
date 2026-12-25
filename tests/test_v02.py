@@ -188,7 +188,6 @@ def test_registry_voice_swap_protection_and_onboarding(project, capsys):
                  "--provider-config", json.dumps({"takes": {"_sample": "takes/l2.wav"}})] + P) == 0
     assert main(["character", "define", "nurse", "--rig", "bob", "--voice", "en=nurse.en", "--views", "front", "back"] + P) == 0
     assert main(["character", "gaps", "nurse"] + P) == 0
-    g = json.loads(capsys.readouterr().out.strip().split("\n{\n")[-1].join(["{\n", ""])) if False else None
     capsys.readouterr()
     assert main(["character", "workorder", "nurse"] + P) == 0
     wo = json.loads(capsys.readouterr().out)

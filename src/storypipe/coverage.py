@@ -165,7 +165,6 @@ def exclusive_on_target_share(d, boxes: dict, target: str, frame_w: int, frame_h
 
 
 def planned_coverage(ep: dict, plan: dict) -> dict:
-    shots = {s["shot_id"]: s for s in plan["shots"]}
     by_action = {}
     for s in plan["shots"]:
         for e in s.get("events", []):

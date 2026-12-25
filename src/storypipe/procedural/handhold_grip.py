@@ -456,7 +456,7 @@ def sample_skinned_clip(
     Transform invariant while holding:
     ``T_world_prop = T_world_handBone @ T_handBone_prop``.
     """
-    from .motion import DEFAULT_PHASES, _phase_at, _smooth
+    from .motion import _phase_at
 
     pose = grip.pose
     oih = pose["objectInHandBone"]
