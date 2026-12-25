@@ -10,13 +10,10 @@ provenance. 'until' stops after a stage (used by plan/voice/align/compile/previe
 """
 from __future__ import annotations
 
-import json
 import os
-import secrets
 import shutil
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -29,8 +26,8 @@ from .director import make_plan, required_asset_ids
 from .episode import load_episode
 from .errors import StoryPipeError
 from .library import Library
-from .project import PROJECT_FILE, Project
-from .render import busyness, encode, layout_caption, render_frames, renderer_identity, verify_mp4
+from .project import Project
+from .render import encode, layout_caption, render_frames, renderer_identity, verify_mp4
 from .review import geometric_checks, key_frames, storyboard, transcript_check
 from .timeline import compile_timeline, frame_state
 from .registry import Registry, resolve_role_voice
@@ -42,39 +39,21 @@ STAGES = ["validate", "plan", "voice", "align", "compile", "storyboard", "render
           "review", "provenance"]
 
 
-def registry_files(project: Project) -> list[Path]:
-    reg = project.opt_path("registry", "registry")
-    out = []
-    for kind in ("characters", "voices"):
-        d = project.snap_dir(reg / kind)
-        if d.is_dir():
-            out += sorted(d.glob("*.json"))
-    return out
-
-
-def run_fingerprint(project: Project, ep_path: Path, library: Library, lang: str | None = None) -> tuple[str, dict]:
-    p = project.data["paths"]
-    regf = registry_files(project)
-    inputs = {"episode": sha_file(ep_path), "project": sha_file(project.file(PROJECT_FILE)),
-              "library_manifest": sha_file(library.manifest_path),
-              "library_index": sha_file(library.index_path) if library.index_path.is_file() else None,
-              "registry": sha_json({f.parent.name + "/" + f.name: sha_file(f) for f in regf}) if regf else None,
-              "substitutions": sha_file(project.file(p["substitutions"])) if p.get("substitutions") else None,
-              "language": lang}
-    eng = engine_identity()
-    return sha_json({"inputs": inputs, "engine": [eng["version"], eng["git_commit"]]})[:16], inputs
-
-
-def production_id(project: Project, ep_id: str, lang: str, preview: bool) -> str:
-    h = sha_json([project.data["name"], ep_id, lang, bool(preview)])[:8]
-    return f"{ep_id}.{lang}{'.preview' if preview else ''}.{h}"
-
-
-def new_run_id() -> str:
-    return "R" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
-
-
-VISIBILITY_VERSION = "vis-0.8"  # bump when the visibility / on-target method changes (invalidates the QA cache)
+from .produce_hydrate import (
+    hydrate_stage as _hydrate_stage_fn,
+    hydrate_voices_contract as _hydrate_voices_contract_fn,
+    new_run_id as new_run_id,
+    production_id as production_id,
+    registry_files as registry_files,
+    run_fingerprint as run_fingerprint,
+    snapshot_inputs as _snapshot_inputs_fn,
+)
+from .produce_qa import (
+    VISIBILITY_VERSION as VISIBILITY_VERSION,
+    choose_caption_box as _choose_caption_box_fn,
+    measure_event_audibility as _measure_event_audibility_fn,
+    measure_event_visibility as _measure_event_visibility_fn,
+)
 
 FRAME_META_COORDS = {
     "landmarks": "world px of the project design space (format width x height, y down) before camera; hands carry [x, y, rot_deg]; joint:name = pivot; joint_tip:name = distal child pivot (or short offset)",
@@ -349,257 +328,13 @@ class Production:
         self.state["tl"] = tl
 
     def _event_visibility(self, threshold: float = 0.004, actor_threshold: float = 0.005) -> dict:
-        """(0.3) For every visual event (and line-level pose) compare the composed frame with and without it at up to three
-        sample frames inside its window (low-res raster, no captions). visible = changed-pixel ratio above threshold."""
-        import io
-        import cairosvg
-        import numpy as np
-        from PIL import Image
-        import time
-        from .compose import screen_body_boxes, screen_head_boxes
-        from .coverage import ON_TARGET_MIN, VISUAL_CHANNELS, exclusive_on_target_share, figure_on_target_share, figure_states
-        ACTOR_CHANNELS = {"expression", "look", "clip", "hand", "pose", "body", "view"}
-        tl, plan = self.state["tl"], self.state["plan"]
-        W, H = self.project.fmt["width"], self.project.fmt["height"]
-        cams = self.state.setdefault("cams", {})
-
-        last = {}
-        mask_cost = {"rasters": 0, "seconds": 0.0, "fallbacks": 0}
-
-        def raster(sh, st):
-            es, cam = frame_camera(sh, st, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            posed, layers = {}, {}
-            svg = compose_svg(es, st, cam, self.project, self.library, None, posed_out=posed, layers_out=layers)
-            png = cairosvg.svg2png(bytestring=svg, output_width=216, output_height=384)
-            last.update(es=es, cam=cam, posed=posed, state=st, layers=layers)
-            return np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16)
-
-        def boxes_of(f_):
-            return screen_body_boxes(f_["es"], f_["cam"], self.library, W, H, state=f_["state"], project=self.project, posed=f_["posed"])
-
-        def on_target_share(d, target, f1, f0):
-            """(0.5.1) share of the changed pixels on the target's own visible figure in either compared state (alpha of the
-            figure cut from the composed frames, see coverage.figure_on_target_share). Falls back to the posed-box exclusive
-            share only if a figure cannot be rendered."""
-            t0_ = time.perf_counter()
-            try:
-                states, n = figure_states(target, (f1, f0), boxes_of, W, H)
-                mask_cost["rasters"] += n
-                return figure_on_target_share(d, states), "figure_alpha"
-            except Exception as ex:  # noqa: BLE001 - recorded; the fallback is still a geometric check, never a PASS by default
-                mask_cost["fallbacks"] += 1
-                self.tr.emit(kind="warning", code="COVERAGE_MASK_FALLBACK", message=f"{target}: {ex}")
-                return exclusive_on_target_share(d, boxes_of(f1), target, W, H), "posed_box_exclusive"
-            finally:
-                mask_cost["seconds"] += time.perf_counter() - t0_
-
-        def actor_ratio(sh, st, sh0, st0, target):
-            """(0.4.4) actor-level events: pixels changed anywhere in the frame (half resolution) relative to the target's
-            on-screen head-box area. Only this event differs between the two renders, so every changed pixel is its effect;
-            the head area is the size reference, so a small eye or thumb change of a small figure still counts and a moving
-            figure (walk) is not missed by a static crop."""
-            k = 0.5
-            res = []
-            for s_, t_ in ((sh, st), (sh0, st0)):
-                es, cam = frame_camera(s_, t_, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-                svg = compose_svg(es, t_, cam, self.project, self.library, None)
-                png = cairosvg.svg2png(bytestring=svg, output_width=int(W * k), output_height=int(H * k))
-                res.append((np.asarray(Image.open(io.BytesIO(png)).convert("L"), dtype=np.int16), es, cam))
-            box = screen_head_boxes(res[0][1], res[0][2], self.library, W, H).get(target)
-            if not box:
-                return 0.0
-            area = max(1.0, (box[2] - box[0]) * (box[3] - box[1]) * k * k)
-            return float(np.sum(np.abs(res[0][0] - res[1][0]) > 12)) / area
-
-        def actor_of(e):
-            if e["channel"] == "prop":
-                v = str(e.get("value", ""))
-                return v.split(":")[1] if v.startswith("hold:") and v.count(":") >= 2 else None
-            return e.get("target") if e["channel"] in ACTOR_CHANNELS else None
-
-        shots = {s["shot_id"]: s for s in plan["shots"]}
-        tshots = {s["shot_id"]: s for s in tl["shots"]}
-        out = {}
-        jobs = []
-        for e in tl.get("events", []):
-            if e["channel"] in VISUAL_CHANNELS and e.get("index") is not None:
-                jobs.append((e["shot_id"], e["index"], e))
-        for s in plan["shots"]:
-            if s.get("line_action"):
-                ts = tshots[s["shot_id"]]
-                jobs.append((s["shot_id"], -1, {"start_frame": ts["start_frame"], "end_frame": ts["end_frame"], "channel": "pose"}))
-        from .coverage import CUT_INDEX_BASE
-        tcuts = tl.get("cuts", [])
-        for c in tcuts:  # (0.4) cuts: frame with the cut's set-up vs. the shot's own camera
-            nxt = [x["start_frame"] for x in tcuts if x["shot_id"] == c["shot_id"] and x["start_frame"] > c["start_frame"]]
-            end = min(nxt + [tshots[c["shot_id"]]["end_frame"]])
-            jobs.append((c["shot_id"], CUT_INDEX_BASE + c["index"], {"start_frame": c["start_frame"], "end_frame": end, "channel": "cut",
-                                                                     "value": c["camera"]}))
-        qcache = self.cache / "qa" / "visibility"
-        qstat = {"hits": 0, "misses": 0, "corrupt": 0}
-        from importlib import metadata as _md
-
-        def svg_sha(sh_, st_):
-            es, cam = frame_camera(sh_, st_, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-            return sha_bytes(compose_svg(es, st_, cam, self.project, self.library, None))
-        for sid, idx, e in jobs:
-            sh = shots[sid]
-            a, b = e["start_frame"], max(e["start_frame"] + 1, e["end_frame"])
-            frames = sorted({a, (a + b - 1) // 2, max(a, b - 2)})
-            best = {"visible": False, "changed_ratio": 0.0, "frame": None}
-            samples = []
-            for f in frames:
-                st = frame_state(tl, plan, f)
-                if st.get("black"):
-                    continue
-                if idx >= CUT_INDEX_BASE:
-                    tl0 = dict(tl, cuts=[x for x in tcuts if not (x["shot_id"] == sid and x["index"] == idx - CUT_INDEX_BASE)])
-                    sh0 = sh
-                elif idx >= 0:
-                    tl0 = dict(tl, events=[x for x in tl["events"] if not (x["shot_id"] == sid and x.get("index") == idx)])
-                    sh0 = sh
-                else:  # line-level pose: counterfactual = speaker in the rest pose
-                    tl0 = tl
-                    sh0 = dict(sh, actors=[dict(x, pose="neutral") if x["instance_id"] == sh["speaker"] else x for x in sh["actors"]])
-                st0 = frame_state(tl0, plan, f) if idx >= 0 else frame_state(tl, dict(plan, shots=[sh0 if s_["shot_id"] == sid else s_ for s_ in plan["shots"]]), f)
-                samples.append((f, st, sh0, st0))
-            # (0.8) QA cache: the result is a pure function of the SVGs it rasterises (actual + counterfactual per sample frame),
-            # the method version, thresholds and renderer; composing is cheap, rasterising is the cost
-            qkey = sha_json({"v": VISIBILITY_VERSION, "thr": [threshold, actor_threshold, ON_TARGET_MIN], "cairosvg": _md.version("cairosvg"),
-                             "channel": e["channel"], "target": actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None,
-                             "samples": [[f, svg_sha(sh, st), svg_sha(sh0, st0)] for f, st, sh0, st0 in samples]})
-            qf = qcache / qkey[:2] / f"{qkey}.json"
-            if qf.is_file():
-                try:
-                    cached = json.loads(qf.read_text())
-                    if cached.get("key") != qkey:
-                        raise ValueError("key mismatch")
-                    out[(sid, idx)] = cached["result"]
-                    qstat["hits"] += 1
-                    continue
-                except (ValueError, KeyError, OSError) as ex:
-                    qstat["corrupt"] += 1
-                    self.tr.emit(kind="warning", code="QA_CACHE_CORRUPT", message=f"{qf.name}: {ex}; recomputed")
-            qstat["misses"] += 1
-            for f, st, sh0, st0 in samples:
-                img1 = raster(sh, st)
-                f1 = dict(last)
-                d = np.abs(img1 - raster(sh0, st0))
-                f0 = dict(last)
-                ratio = float(np.mean(d > 12))
-                tgt = actor_of(e) if 0 <= idx < CUT_INDEX_BASE else None
-                if ratio > best["changed_ratio"]:
-                    best = {**best, "visible": best["visible"] or ratio > threshold, "changed_ratio": round(ratio, 5), "frame": f}
-                    if tgt and e["channel"] != "prop":
-                        sh_, method = on_target_share(d, tgt, f1, f0)
-                        best["on_target_method"] = method
-                        if sh_ is not None:
-                            best["on_target_share"] = round(sh_, 3)
-                            best["on_target"] = sh_ >= ON_TARGET_MIN
-                        else:
-                            # missing geometry / no assignable change → never invent a correct_target PASS
-                            best["on_target"] = False
-                            best["on_target_share"] = None
-                if tgt and not best["visible"]:
-                    hr = actor_ratio(sh, st, sh0, st0, tgt)
-                    if hr >= best.get("actor_changed_ratio", 0.0):
-                        best["actor_changed_ratio"] = round(hr, 5)
-                        if hr > actor_threshold:
-                            best["visible"] = True
-                            best["frame"] = f
-            best["channel"] = e["channel"]
-            best["value"] = e.get("value")
-            out[(sid, idx)] = best
-            qf.parent.mkdir(parents=True, exist_ok=True)
-            tmp = qf.with_suffix(f".tmp{os.getpid()}")
-            tmp.write_text(json.dumps({"key": qkey, "result": best}))
-            tmp.replace(qf)  # atomic: a reader never sees a half-written entry
-        self.tr.emit(kind="metric", code="QA_VISIBILITY_CACHE", **qstat)
-        self.state["qa_visibility_cache"] = qstat
-        self.tr.emit(kind="metric", code="COVERAGE_FIGURE_MASKS", rasters=mask_cost["rasters"],
-                     seconds=round(mask_cost["seconds"], 3), fallbacks=mask_cost["fallbacks"])
-        self.state["coverage_mask_cost"] = {**mask_cost, "seconds": round(mask_cost["seconds"], 3)}
-        out.update(self._event_audibility())
-        return out
+        return _measure_event_visibility_fn(self, threshold=threshold, actor_threshold=actor_threshold)
 
     def _event_audibility(self, min_dbfs: float = -40.0, min_snr_db: float = -10.0) -> dict:
-        """(0.4) sfx events: the effect's own contribution (library WAV x gain at its start frame, before loudnorm) must reach
-        min_dbfs peak and must not be buried under dialogue (RMS ratio vs. the dialogue in the same window >= min_snr_db)."""
-        import numpy as np
-        tl = self.state["tl"]
-        out = {}
-        evs = [e for e in tl.get("events", []) if e["channel"] == "sfx" and e.get("index") is not None]
-        if not evs:
-            return out
-        dia = np.zeros(tl["total_samples"], dtype=np.float32)
-        for ln in tl["lines"]:
-            a, _ = read_mono(Path(self.state["utts"][ln["line_id"]]["wav"]))
-            s0 = ln["start_sample"]
-            dia[s0:s0 + len(a)] += a[: max(0, len(dia) - s0)]
-        for e in evs:
-            ent, pth = self.library.resolve(e["value"])
-            a, _ = read_mono(pth)
-            g = (10 ** (float(ent.get("gain_db", -12.0)) / 20.0)) * float(e.get("intensity", 1.0))
-            x = g * a
-            s0 = e["start_frame"] * tl["samples_per_frame"]
-            d = dia[s0:s0 + len(x)]
-            pk = float(np.max(np.abs(x))) if len(x) else 0.0
-            peak = 20 * np.log10(max(1e-9, pk))
-            act = np.abs(x) >= 0.1 * pk  # the effect's active part (ignores its silent tail)
-            act = act[: len(d)]
-            # masking-aware: compare power only in the frequency bands the effect occupies (its spectrum vs. the dialogue's)
-            if act.any():
-                idx = np.nonzero(act)[0]
-                xs, ds = x[idx[0]: idx[-1] + 1], d[idx[0]: idx[-1] + 1]
-                X, D = np.abs(np.fft.rfft(xs)) ** 2, np.abs(np.fft.rfft(ds, n=len(xs))) ** 2
-                band = X >= 0.01 * X.max()
-                px, pd = float(X[band].sum()), float(D[band].sum())
-            else:
-                px = pd = 0.0
-            snr = 99.0 if pd < 1e-12 else 10 * np.log10(max(1e-12, px) / pd)
-            ok = peak >= min_dbfs and snr >= min_snr_db
-            out[(e["shot_id"], e["index"])] = {"visible": bool(ok), "check": "audibility", "peak_dbfs": round(peak, 1),
-                                               "snr_vs_dialogue_db": round(snr, 1), "changed_ratio": None, "frame": e["start_frame"],
-                                               "channel": "sfx", "value": e["value"]}
-        return out
+        return _measure_event_audibility_fn(self, min_dbfs=min_dbfs, min_snr_db=min_snr_db)
 
     def _caption_choice(self, cap_state: dict, sh: dict) -> dict:
-        """(0.3) caption box + backing plate, decided once per caption chunk on the chunk's first frame (so storyboard,
-        preview and full render agree). Candidates come from the project (safe_area.caption_boxes); default = caption_box."""
-        memo = self.state.setdefault("caption_choice", {})
-        ck = f"{sh['shot_id']}:{cap_state['start_frame']}"
-        if ck in memo:
-            return memo[ck]
-        safe = self.safe()
-        caps = self.project.data["captions"]
-        place = caps.get("placement") or {}
-        plate = {"mode": "auto", "threshold": 0.16, "color": "#000000", "opacity": 0.55, "radius": 26, "pad": 18, **(caps.get("plate") or {})}
-        cands = [list(b) for b in (place.get("candidates") or safe.get("caption_boxes") or [safe["caption_box"]])]
-        W, H = self.project.fmt["width"], self.project.fmt["height"]
-        res = {"box": cands[0], "index": 0}
-        if place.get("mode", "auto") == "fixed" and plate["mode"] == "never":
-            memo[ck] = res
-            return res
-        tl, plan = self.state["tl"], self.state["plan"]
-        st0 = frame_state(tl, plan, cap_state["start_frame"])
-        cams = self.state.setdefault("cams", {})
-        sh, cam = frame_camera(sh, st0, self.project, self.library, cams, tl=self.state["tl"], plan=self.state["plan"])
-        svg0 = compose_svg(sh, st0, cam, self.project, self.library, None)
-        heads = list(screen_head_boxes(sh, cam, self.library, W, H).values())
-        sc = busyness(svg0, post_ops(cam, W, H), cands if place.get("mode", "auto") != "fixed" else cands[:1], W, H, heads,
-                      ink_light=caps.get("ink", "light") == "light")
-        idx = 0
-        margin = float(place.get("prefer_margin", 0.12))
-        for i, s in enumerate(sc[1:], 1):
-            if s["score"] < sc[idx]["score"] - margin:
-                idx = i
-        res = {"box": sc[idx]["box"], "index": idx, "scores": sc}
-        chosen = sc[idx]
-        if plate["mode"] == "always" or (plate["mode"] == "auto" and (chosen["busy"] > plate["threshold"] or chosen["lum"] > 0.6)):
-            res["plate"] = plate
-            res["plate_reason"] = "always" if plate["mode"] == "always" else f"busy {chosen['busy']} lum {chosen['lum']}"
-        memo[ck] = res
-        return res
+        return _choose_caption_box_fn(self, cap_state, sh)
 
     def _jobs(self, frames: list[int]):
         tl, plan = self.state["tl"], self.state["plan"]
@@ -1090,45 +825,7 @@ class Production:
 
     # ---------------------------------------------------------------- driver
     def snapshot_inputs(self) -> dict:
-        """Copy every structured input into <run>/inputs/files/<project-relative path> (replay/rerender read from here)."""
-        root = self.run_dir / "inputs" / "files"
-        files = {}
-
-        def put(src: Path, rel: str):
-            dst = root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
-            files[rel] = {"sha256": sha_file(dst), "bytes": dst.stat().st_size}
-
-        put(self.project.file(PROJECT_FILE), PROJECT_FILE)
-        if "series_preset" in self.project.data:
-            from .presets import resolved_record
-            save_json(self.run_dir / "inputs" / "resolved_preset.json", resolved_record(self.project.data))
-        snapf = self.project.snapshot / "files" if self.project.snapshot else None
-        if snapf and self.ep_path.is_relative_to(snapf):
-            ep_rel = str(self.ep_path.relative_to(snapf))
-        elif self.ep_path.is_relative_to(self.project.root):
-            ep_rel = str(self.ep_path.relative_to(self.project.root))
-        else:
-            ep_rel = f"_external/{self.ep_path.name}"
-        put(self.ep_path, ep_rel)
-        lib_rel = self.project.data["paths"]["library"]
-        put(self.library.manifest_path, f"{lib_rel}/manifest.json")
-        if self.library.index_path.is_file():
-            put(self.library.index_path, f"{lib_rel}/library_index.json")
-        if self.project.data["paths"].get("substitutions"):
-            put(self.project.file(self.project.data["paths"]["substitutions"]), self.project.data["paths"]["substitutions"])
-        reg_rel = self.project.data["paths"].get("registry", "registry")
-        for f in registry_files(self.project):
-            put(f, f"{reg_rel}/{f.parent.name}/{f.name}")
-        dec = self.decisions_path()
-        if dec.is_file():
-            put(dec, str(dec.relative_to(self.project.root)))
-        doc = {"schema_version": "1.0", "kind": "storypipe.run_inputs", "episode": ep_rel, "language": self.lang,
-               "fingerprint": self.fp, "input_hashes": self.input_hashes, "files": files,
-               "note": "Media (SVG assets, model weights) are referenced by hash via the library index / environment, not copied."}
-        save_json(self.run_dir / "inputs" / "inputs.json", doc)
-        return doc
+        return _snapshot_inputs_fn(self)
 
     def decisions_path(self) -> Path:
         return self.project.opt_path("decisions", "decisions") / f"{self.production_id}.jsonl"
@@ -1147,114 +844,10 @@ class Production:
         return n
 
     def _hydrate_voices_contract(self, short_voices: dict) -> tuple[dict, dict]:
-        """Expand shortened utterances.json voice refs into full registry records for provenance.
-
-        utterances.json stores ``{role: {voice_id, version}}``; ``s_provenance`` needs provider /
-        language / approval. Fail closed when a voice_id cannot be loaded from the registry.
-        """
-        voices, chars = {}, {}
-        ep = self.state.get("episode") or {}
-        for role, meta in (short_voices or {}).items():
-            if isinstance(meta, dict) and meta.get("provider") and isinstance(meta.get("approval"), dict):
-                voices[role] = meta
-                continue
-            vid = meta.get("voice_id") if isinstance(meta, dict) else meta
-            if not vid:
-                raise StoryPipeError("SEED_VOICE_INCOMPLETE", f"role {role}: utterances voices entry missing voice_id",
-                                     stage="voice")
-            try:
-                voices[role] = self.registry.voice(vid)
-            except StoryPipeError as e:
-                raise StoryPipeError("SEED_VOICE_MISSING", f"role {role}: cannot resolve voice_id {vid} from registry ({e.message})",
-                                     stage="voice") from e
-            if isinstance(meta, dict) and meta.get("version") is not None and voices[role].get("version") != meta["version"]:
-                self.tr.emit(kind="warning", code="SEED_VOICE_VERSION_DRIFT",
-                             message=f"role {role}: registry version {voices[role].get('version')} != seeded {meta['version']}")
-            if ep:
-                rv = resolve_role_voice(ep, role, self.registry)
-                if rv.get("character"):
-                    ch = self.registry.character(rv["character"]["id"])
-                    chars[role] = {"character_id": ch["character_id"], "version": ch["version"],
-                                   "approval": ch["approval"]["status"], "rig": ch["rig"], "species": ch["species"],
-                                   "sha256": sha_json(ch)}
-        return voices, chars
+        return _hydrate_voices_contract_fn(self, short_voices)
 
     def _hydrate_stage(self, stage: str) -> bool:
-        """Seed voice/align/compile artifacts from a parent run (model-free render regression).
-
-        Copies saved WAVs + utterances / alignment / timeline into the new run and state so ML
-        voice/align are not required. Returns True when hydration succeeded and the stage can be skipped.
-        Voice WAV paths must exist and match ``wav_sha256`` when recorded (fail closed).
-        """
-        parent = self.seed_parent
-        if parent is None or not parent.is_dir():
-            return False
-        mapping = {
-            "voice": ("utterances.json", "utts", "voice"),
-            "align": ("alignment.json", "aligns", None),
-            "compile": ("timeline.json", "tl", None),
-        }
-        if stage not in mapping:
-            return False
-        fname, state_key, voice_dir = mapping[stage]
-        src = parent / fname
-        if not src.is_file():
-            self.tr.emit(kind="warning", code="SEED_MISSING", message=f"cannot seed {stage}: {src} missing")
-            return False
-        with self.tr.span(stage, kind="stage"):
-            with self.tr.step(stage, f"seed_from_parent_{fname}", "storypipe.produce._hydrate_stage") as r:
-                data = load_json(src)
-                dst = self.out(fname)
-                save_json(dst, data)
-                if stage == "voice":
-                    utts = data.get("utterances") or {}
-                    for lid, u in utts.items():
-                        wp = Path(u.get("wav") or "")
-                        if not wp.is_file():
-                            cand = parent / "voice" / (wp.name if wp.name else f"{lid}.wav")
-                            if cand.is_file():
-                                wp = cand
-                            else:
-                                # also try any wav under parent/voice matching line id prefix
-                                alt = parent / "voice"
-                                hits = sorted(alt.glob(f"{lid}*.wav")) if alt.is_dir() else []
-                                wp = hits[0] if hits else wp
-                        if not wp.is_file():
-                            raise StoryPipeError("SEED_WAV_MISSING",
-                                                 f"cannot seed voice: WAV for {lid} missing (looked at {u.get('wav')})",
-                                                 stage="voice", details=[{"line_id": lid}])
-                        got = sha_file(wp)
-                        expect = u.get("wav_sha256")
-                        if expect and got != expect:
-                            raise StoryPipeError("SEED_WAV_HASH_MISMATCH",
-                                                 f"WAV hash mismatch for {lid}: file {got[:12]}… != recorded {expect[:12]}…",
-                                                 stage="voice", details=[{"line_id": lid, "path": str(wp)}])
-                        dest = self.out(f"voice/{wp.name}")
-                        if not dest.is_file():
-                            shutil.copyfile(wp, dest)
-                        # re-hash after copy (fail closed if copy truncated)
-                        if sha_file(dest) != got:
-                            raise StoryPipeError("SEED_WAV_HASH_MISMATCH",
-                                                 f"copied WAV hash mismatch for {lid}", stage="voice")
-                        utts[lid] = {**u, "wav": str(dest), "wav_sha256": got}
-                    voices, chars = self._hydrate_voices_contract(data.get("voices") or {})
-                    # rewrite utterances voices as short refs (stable on-disk contract) but keep full in state
-                    short = {role: {"voice_id": v["voice_id"], "version": v["version"]} for role, v in voices.items()}
-                    save_json(dst, {**data, "voices": short or data.get("voices") or {}, "utterances": utts})
-                    self.state["utts"] = utts
-                    self.state["voices"] = voices
-                    self.state["characters"] = chars
-                elif stage == "align":
-                    self.state["aligns"] = data.get("lines") or data
-                elif stage == "compile":
-                    self.state["tl"] = data
-                r["reason"] = "seeded_from_parent"
-                r["status"] = "cached"
-                r["result"] = {"parent": str(parent), "file": fname}
-                r["outputs"] = [dst]
-                self.skipped_checks.append({"stage": stage, "reason": "seeded_from_parent", "skipped": ["speech_model"]})
-                self.tr.emit(kind="stage_seeded", stage=stage, parent=str(parent), note="model-free path; speech/review ML checks skipped")
-        return True
+        return _hydrate_stage_fn(self, stage)
 
     def run(self, until: str | None = None) -> dict:
         from . import envinfo
