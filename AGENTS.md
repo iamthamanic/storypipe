@@ -23,6 +23,13 @@ renders, and records everything it did in its own trace. You do not need to summ
 `{"ok", "command", "engine_version", ...}`. Exit code 0 means ok and 1 means failed or blocked. A failure carries `error{code, message, stage, details, retryable}`.
 A run argument accepts a run directory, `<episode>/<run_id>` or `<episode>/latest`.
 
+## Agent Skills (`.agents/skills/`)
+Load the matching skill before starting multi-step work:
+- [`storypipe-produce`](.agents/skills/storypipe-produce/SKILL.md) — deterministic `cartoon`/`splitscreen` episode runs, macOS/font/align-cache rules, visual QA.
+- [`storypipe-podclip`](.agents/skills/storypipe-podclip/SKILL.md) — unified `storypipe clip ...` bridge to `podclip` (`PODCLIP_BIN` or shared venv) and splitscreen export.
+- [`storypipe-assets`](.agents/skills/storypipe-assets/SKILL.md) — SVG/PNG rigs, chroma-key sprites, turnaround lateralities, registry approval hygiene.
+- [`storypipe-hand-gates`](.agents/skills/storypipe-hand-gates/SKILL.md) — G00–G07 hand-integration pipeline, portable review ZIPs, fail-closed gate rules.
+
 ## Commands
 | Command | Purpose |
 |---|---|
