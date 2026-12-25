@@ -12,11 +12,33 @@ conflicting configuration.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TypedDict
 
 from .errors import StoryPipeError
 
-MODES: dict[str, dict[str, Any]] = {
+
+class ModeSpec(TypedDict):
+    id: str
+    label: str
+    description: str
+    typical_format: dict[str, int]
+    requires: list[str]
+    optional_features: list[str]
+    forbids: list[str]
+
+
+class ResolvedMode(TypedDict):
+    mode: str
+    source: str
+    spec: ModeSpec
+
+
+class ModesCatalog(TypedDict):
+    default: str
+    modes: dict[str, ModeSpec]
+
+
+MODES: dict[str, ModeSpec] = {
     "cartoon": {
         "id": "cartoon",
         "label": "Cartoon (Full-Frame / Hybrid)",
@@ -87,7 +109,7 @@ def resolve_mode(
     cli_mode: str | None = None,
     *,
     strict_requirements: bool = False,
-) -> dict[str, Any]:
+) -> ResolvedMode:
     """Resolve the active production mode with deterministic precedence and fail-closed checks.
 
     Precedence:
@@ -143,7 +165,7 @@ def resolve_mode(
     }
 
 
-def list_modes() -> dict[str, Any]:
+def list_modes() -> ModesCatalog:
     return {
         "default": "cartoon",
         "modes": MODES,

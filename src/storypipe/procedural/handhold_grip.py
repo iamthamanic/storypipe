@@ -9,7 +9,6 @@ Optional ``solve_grip`` shells out to a pinned Handhold checkout when
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
@@ -60,12 +59,9 @@ class GripZoneSpec:
     object_in_hand_bone_trs: dict
 
 
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from ..util import sha_file
+
+_sha256 = sha_file
 
 
 def _quat_mul(a, b):

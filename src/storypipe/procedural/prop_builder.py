@@ -8,7 +8,6 @@ share byte-identical vertex positions and triangle indices.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import struct
@@ -261,12 +260,9 @@ def _write_single_mesh_glb(
     path.write_bytes(bytes(glb))
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from ..util import sha_file
+
+_sha256_file = sha_file
 
 
 def build_watertight_medicine_bottle(

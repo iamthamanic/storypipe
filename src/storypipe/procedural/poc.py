@@ -6,7 +6,6 @@ assets stay private. Also refreshes a stable GrokBot inbox folder
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -58,11 +57,8 @@ THREE_RENDERER = _three_renderer_path()  # may be None until experimental instal
 def _sha256(path: Path) -> str | None:
     if not path.is_file():
         return None
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    from ..util import sha_file
+    return sha_file(path)
 
 
 def _cairosvg_png(svg: str, dest: Path, scale: float = 1.0) -> None:

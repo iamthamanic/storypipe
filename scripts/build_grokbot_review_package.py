@@ -38,14 +38,7 @@ from storypipe.procedural.handhold_grip import (  # noqa: E402
     load_grip_first_bundle,
 )
 from storypipe.procedural.three_export import export_grip_first_clip_json  # noqa: E402
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+from storypipe.util import sha_file as _sha256  # noqa: E402
 
 
 def _git_head() -> str:

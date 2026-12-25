@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -24,7 +23,7 @@ class HandSocket:
     wrist_xy: tuple[float, float]
     depth: float  # 2D z-order hint; positive = toward camera in staging
 
-    def to_json(self) -> dict[str, Any]:
+    def to_json(self) -> dict[str, object]:
         d = asdict(self)
         for k in ("local_xy", "world_xy", "wrist_xy"):
             d[k] = [round(d[k][0], 4), round(d[k][1], 4)]
@@ -68,7 +67,7 @@ def hand_socket_from_joint_solve(
 
 
 def hand_socket_from_rigmotion_pose(
-    res: dict[str, Any],
+    res: dict[str, object],
     *,
     side: str,
     elbow_joint: str,
