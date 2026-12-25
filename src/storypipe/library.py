@@ -32,10 +32,16 @@ class Library:
         require_major(self.manifest, SUPPORTED_LIBRARY_MAJORS, "library manifest")
         self._index = None
         self._verified_sequences: dict[str, str] = {}
+        self._resolved_files: dict[str, Path] = {}
 
     # ------------------------------------------------------------------ index
     def file(self, rel: str) -> Path:
-        return inside(self.root, rel, "asset path")
+        cached = self._resolved_files.get(rel)
+        if cached is not None:
+            return cached
+        resolved = inside(self.root, rel, "asset path")
+        self._resolved_files[rel] = resolved
+        return resolved
 
     def models3d(self, collection="models3d"):
         """Read a verified draft collection separately from the approved raster/SVG index."""
@@ -44,18 +50,31 @@ class Library:
 
     def build_index(self) -> dict:
         m, entries = self.manifest, {}
+        checked_wav: set[Path] = set()
+        checked_svg: set[Path] = set()
+        sha_cache: dict[Path, str] = {}
 
         def add(aid, rel, kind, description, **meta):
             p = self.file(rel)
             if kind == "sfx":
-                _check_wav(p)
+                if p not in checked_wav:
+                    _check_wav(p)
+                    checked_wav.add(p)
             elif str(rel).lower().endswith(".png") and "raster" not in meta:
                 from . import raster as _raster
                 meta["raster"] = _raster.index_meta(self.root, rel, "background_back" if kind == "background" else "prop")
                 meta.setdefault("viewBox", [0, 0, meta["raster"]["frames"][0]["w"], meta["raster"]["frames"][0]["h"]])
             elif "raster" not in meta:
-                read_svg(p)
-            h = sha_file(p) if "raster" not in meta else sha_json([f["sha256"] for f in meta["raster"]["frames"]])
+                if p not in checked_svg:
+                    read_svg(p)
+                    checked_svg.add(p)
+            if "raster" not in meta:
+                h = sha_cache.get(p)
+                if h is None:
+                    h = sha_file(p)
+                    sha_cache[p] = h
+            else:
+                h = sha_json([f["sha256"] for f in meta["raster"]["frames"]])
             status = meta.pop("status", "draft")
             entries[aid] = {"id": aid, "kind": kind, "description": description, "path": rel, "sha256": h,
                             "version": f"{meta.pop('revision', 'r1')}+{h[:12]}", "status": status,
