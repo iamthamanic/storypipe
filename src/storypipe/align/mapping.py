@@ -1,98 +1,14 @@
-"""Forced word timing + mouth cues.
-
-Word timing: faster-whisper word timestamps on each isolated line WAV (deterministic decoding: temperature 0, one thread),
-mapped onto script tokens with difflib plus group matching for compounds and contractions (Wi-Fi ~ 'Wi' '-Fi', they're ~ 'they are').
-Script words the recogniser missed get boundaries interpolated strictly between neighbouring measured words and are
-flagged. If too few script words are measured the line fails closed (no guessed timing).
-Mouth cues: Rhubarb Lip Sync (phonetic recogniser + dialog text) -> A-H/X shapes. Never amplitude, never random.
-"""
+"""Number words, contraction variants, word mapping, Rhubarb, and align_line."""
 from __future__ import annotations
 
 import difflib
 import json
 import re
-import unicodedata
-import subprocess  # noqa: F401
-from importlib import metadata
+from .. import proc
+from ..errors import StoryPipeError
+from ..util import sha_json
+from .asr import is_english, norm, tokens
 from pathlib import Path
-
-import numpy as np
-
-from . import proc
-from .errors import StoryPipeError
-from .util import sha_file, sha_json
-
-_MODELS = {}
-WORD_RE = re.compile(r"[^\W_](?:[^\W_]|['’\-])*")  # unicode letters/digits (ASCII behaviour unchanged from 0.1)
-
-
-def tokens(text: str) -> list[str]:
-    return WORD_RE.findall(text)
-
-
-def norm(w: str) -> str:
-    w = "".join(c for c in unicodedata.normalize("NFKD", w.lower()) if not unicodedata.combining(c))
-    return re.sub(r"[^a-z0-9]", "", w.replace("ß", "ss"))
-
-
-def is_english(lang: str | None) -> bool:
-    return (lang or "en").lower().split("-")[0] == "en"
-
-
-def pcm16k(path: Path) -> np.ndarray:
-    p = proc.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
-                       capture_output=True, timeout=300)
-    if p.returncode != 0:
-        raise StoryPipeError("AUDIO_DECODE_FAILED", p.stderr.decode()[-300:], stage="align")
-    return np.frombuffer(p.stdout, dtype=np.float32).copy()
-
-
-WHISPER_THREADS = 1
-WHISPER_COMPUTE_TYPE = "float32"
-# Deterministic decoding: temperature 0 only. faster-whisper's default temperature fallback (0.2 ... 1.0) samples when
-# compression/logprob thresholds trip, which changed word times between identical runs (0.2.0 EP001 full-res replay).
-WHISPER_DECODING = {"beam_size": 5, "temperature": 0.0, "condition_on_previous_text": False, "vad_filter": False}
-MAPPER_VERSION = "group-match-1"
-
-
-def whisper_model(name: str):
-    if name not in _MODELS:
-        try:
-            from faster_whisper import WhisperModel
-        except ImportError as e:
-            raise StoryPipeError("ALIGNER_MISSING", f"faster-whisper not installed (pip install 'storypipe[align]'): {e}", stage="align")
-        # cpu_threads=1: with automatic threading, ctranslate2 int8 decoding was measured to change word times and even
-        # drop words between identical runs on the same machine (0.2 replay finding); one thread is reproducible.
-        # float32 (0.2.1): int8 kernels gave different words/probabilities for the same audio depending on the input buffer's
-        # memory layout (measured: up to 4 distinct outputs in 8 calls); float32 was identical in every trial (about 2x slower).
-        _MODELS[name] = WhisperModel(name, device="cpu", compute_type=WHISPER_COMPUTE_TYPE, cpu_threads=WHISPER_THREADS)
-    return _MODELS[name]
-
-
-def aligner_identity(cfg: dict) -> dict:
-    def v(p):
-        try:
-            return metadata.version(p)
-        except metadata.PackageNotFoundError:
-            return None
-    name = cfg.get("whisper_model", "small")
-    snaps = sorted((Path.home() / ".cache/huggingface/hub" / f"models--Systran--faster-whisper-{name}" / "snapshots").glob("*"))
-    return {"word_timing": f"faster-whisper {v('faster-whisper')} model={name}", "whisper_cpu_threads": WHISPER_THREADS,
-            "whisper_decoding": dict(WHISPER_DECODING), "whisper_compute_type": WHISPER_COMPUTE_TYPE, "word_mapper": MAPPER_VERSION,
-            "whisper_model_revision": snaps[-1].name if snaps else None, "ctranslate2": v("ctranslate2"),
-            "visemes": f"rhubarb {cfg.get('rhubarb_version', '?')}", "rhubarb_path": cfg.get("rhubarb"),
-            "rhubarb_sha256": sha_file(Path(cfg["rhubarb"])) if cfg.get("rhubarb") and Path(cfg["rhubarb"]).is_file() else None}
-
-
-def transcribe(path: Path, model_name: str, prompt: str | None = None, language: str = "en") -> list[dict]:
-    m = whisper_model(model_name)
-    segs, _ = m.transcribe(pcm16k(path), language=(language or "en").lower().split("-")[0], word_timestamps=True,
-                           initial_prompt=prompt, **WHISPER_DECODING)
-    out = []
-    for s in segs:
-        for w in s.words or []:
-            out.append({"word": w.word.strip(), "start": float(w.start), "end": float(w.end), "p": float(w.probability)})
-    return out
 
 
 _ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -310,8 +226,10 @@ def rhubarb(wav: Path, text: str, exe: str, workdir: Path, n_samples: int, sr: i
 
 
 def align_line(utt: dict, cfg: dict, cache: Path, min_ratio: float) -> tuple[dict, str]:
+    from storypipe import align as _align
+
     wav = Path(utt["wav"])
-    ident = {"wav": utt["wav_sha256"], "text": utt["text"], **aligner_identity(cfg), "min_ratio": min_ratio,
+    ident = {"wav": utt["wav_sha256"], "text": utt["text"], **_align.aligner_identity(cfg), "min_ratio": min_ratio,
              "unmatched": cfg.get("unmatched_words", "fail"), "prompt_mode": cfg.get("whisper_prompt", "none"), "v": 5}
     lang = utt.get("language") or "en"
     recognizer = "pocketSphinx" if is_english(lang) else "phonetic"
@@ -326,9 +244,9 @@ def align_line(utt: dict, cfg: dict, cache: Path, min_ratio: float) -> tuple[dic
     prompt = None
     if cfg.get("whisper_prompt") == "vocabulary":
         prompt = "Vocabulary: " + ", ".join(sorted({norm(t) for t in tokens(utt["text"])}))
-    recog = transcribe(wav, cfg.get("whisper_model", "small"), prompt=prompt, language=lang)
+    recog = _align.transcribe(wav, cfg.get("whisper_model", "small"), prompt=prompt, language=lang)
     words, rep = map_words(utt["text"], recog, utt["samples"], sr, min_ratio, cfg.get("unmatched_words", "fail"), lang)
-    cues = rhubarb(wav, utt["text"], cfg.get("rhubarb"), cache / "work", utt["samples"], sr, recognizer)
+    cues = _align.rhubarb(wav, utt["text"], cfg.get("rhubarb"), cache / "work", utt["samples"], sr, recognizer)
     res = {"line_id": utt["line_id"], "words": words, "mouth_cues": cues, "report": rep, "aligner": ident, "cache_key": key}
     cache.mkdir(parents=True, exist_ok=True)
     cp.write_text(json.dumps(res, indent=1))
