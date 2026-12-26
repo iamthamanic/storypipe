@@ -1,7 +1,7 @@
 """3D triangle self-intersection and finger clearance helpers."""
 from __future__ import annotations
 
-from typing import Any
+from ..hand_protocol import SkinnedHand
 
 import numpy as np
 
@@ -108,7 +108,7 @@ def _count_finger_pair_tri_intersections(
     return hits
 
 
-def finger_self_intersections(hand: Any, pose: dict) -> dict:
+def finger_self_intersections(hand: SkinnedHand, pose: dict) -> dict:
     """Index/middle, middle/ring, and ring/pinky triangle hits on the skinned pose."""
     loc = {b["name"]: {"translation": b["position"], "rotation": b["quaternion"]} for b in pose["bones"]}
     vertices, _ = hand.skin(loc)
@@ -118,7 +118,7 @@ def finger_self_intersections(hand: Any, pose: dict) -> dict:
     return _measure_all_finger_self_intersections(vertices, hand.idx, dom_name)
 
 
-def clear_index_middle_intersection(hand: Any, pose: dict, *, max_deg: float = 8.0) -> tuple[dict, float]:
+def clear_index_middle_intersection(hand: SkinnedHand, pose: dict, *, max_deg: float = 8.0) -> tuple[dict, float]:
     """Spread the index chain until it no longer crosses the middle finger.
 
     One degree at a time, both directions. The first pose with zero adjacent-finger

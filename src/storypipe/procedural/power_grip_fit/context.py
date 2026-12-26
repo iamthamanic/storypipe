@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Callable
+
+from ..hand_protocol import SkinnedHand
 
 import numpy as np
 
@@ -50,7 +52,7 @@ def _fit_progress(side: str, msg: str) -> None:
 class FitContext:
     """Mutable state carried across power-grip fitting phases."""
 
-    hand: Any
+    hand: SkinnedHand
     tgt_rig: dict
     m_oih0: np.ndarray
     side: str

@@ -33,10 +33,9 @@ sys.path.insert(0, str(REPO / "experimental/procedural-hand-three/src"))
 from g02b_retarget_cup import SkinnedHand  # noqa: E402
 from storypipe.procedural.handhold_grip import (  # noqa: E402
     _mat_from_trs,
-    _mat_invert,
-    _mat_mul,
     load_grip_first_bundle,
 )
+from storypipe.procedural.power_grip_fit import CylinderGripTarget, _grip_sdf_fn  # noqa: E402
 from storypipe.procedural.three_export import export_grip_first_clip_json  # noqa: E402
 from storypipe.util import sha_file as _sha256  # noqa: E402
 
@@ -72,7 +71,6 @@ def _load_glb_tris(glb_path: Path) -> tuple[np.ndarray, np.ndarray]:
         cnt = acc["count"]
         if stride and stride > ncomp * np.dtype(ct).itemsize:
             arr = np.empty((cnt, ncomp), dtype=ct)
-            esz = np.dtype(ct).itemsize * ncomp
             for i in range(cnt):
                 arr[i] = np.frombuffer(bin_blob, dtype=ct, count=ncomp, offset=start + i * stride)
             return arr
@@ -178,8 +176,9 @@ def _render_penetration_overlay_sheets(bundle_dir: Path, out_dir: Path) -> list[
     """Render GrokBot-style 4-view translucent contact/penetration overlays for R & L."""
     summary = json.loads((bundle_dir / "summary.json").read_text())
     d_mm = float(summary["shared_diameter_mm"])
-    r_m = d_mm / 2000.0
-    bottle_verts, bottle_tris = _load_glb_tris(bundle_dir / "props/medicine_bottle_cup_retarget.glb")
+    bottle_glb = bundle_dir / "props/medicine_bottle_cup_retarget.glb"
+    bottle_verts, bottle_tris = _load_glb_tris(bottle_glb)
+    sdf_fn = _grip_sdf_fn(CylinderGripTarget(diameter_mm=d_mm, y_range_m=(-0.056, 0.036), prop_glb=bottle_glb))
     written: list[Path] = []
     views = ["front_dorsal", "q34", "profile_thumbside", "palmar"]
 
@@ -192,18 +191,12 @@ def _render_penetration_overlay_sheets(bundle_dir: Path, out_dir: Path) -> list[
         Vp, Wm = hand.skin(loc)
         m_base = np.linalg.inv(Wm[hand.name["wrist"]] @ m_oih)
         Vw = (m_base[:3, :3] @ Vp.T).T + m_base[:3, 3]
-        # Orient wrist upright in overlay camera: match GrokBot overlay (hand fingers +Y up, palm/dorsal +-Z)
-        # Apply -90X then -90Y to map upright prop cylinder cleanly beside vertical hand
-        # Actually just compute SDF in prop frame first, then orient hand vertically (wrist at bottom, tips +Y)!
-        rr = np.hypot(Vw[:, 0], Vw[:, 2]) - r_m
-        dy = np.maximum(-0.056 - Vw[:, 1], Vw[:, 1] - 0.036)
-        sdf_mm = (np.hypot(np.maximum(rr, 0.0), np.maximum(dy, 0.0)) + np.minimum(np.maximum(rr, dy), 0.0)) * 1000.0
+        # Compute SDF in prop frame against the real bottle mesh (VTK when available), then orient hand vertically.
+        sdf_mm = sdf_fn(Vw) * 1000.0
 
         # Transform BOTH hand & bottle into upright hand-bone frame (so wrist at bottom, fingers +Y, dorsal/palmar along Z!)
-        m_wrist = Wm[hand.name["wrist"]]
         hand_to_vertical = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=float)
-        # Wait: WebXR rest hand has -Z = fingers, +Y = dorsal -> R(+90 deg X) maps -Z -> +Y (up) and +Y -> +Z (front)!
-        m_world_to_disp = hand_to_vertical @ np.linalg.inv(m_wrist) @ (m_wrist @ m_oih)
+        # WebXR rest hand has -Z = fingers, +Y = dorsal -> R(+90 deg X) maps -Z -> +Y (up) and +Y -> +Z (front).
         # Since Vw is in prop frame: P_disp = hand_to_vertical @ m_oih @ [Vw, 1]
         M_prop_disp = hand_to_vertical @ m_oih
         Vh_disp = (M_prop_disp[:3, :3] @ Vw.T).T + M_prop_disp[:3, 3]
@@ -450,7 +443,7 @@ def main() -> None:
     # Build portable ZIP with relative manifest + SHA256SUMS + private g05/result.json
     head = _git_head()
     short = head[:8]
-    summary = load_grip_first_bundle(bundle_dir, side="right")  # validates sha/compat
+    load_grip_first_bundle(bundle_dir, side="right")  # validates sha/compat
     g02_sum = json.loads((bundle_dir / "summary.json").read_text())
 
     # Normalize spatial_acceptance_report.json paths inside stage_root to portable relative ZIP paths

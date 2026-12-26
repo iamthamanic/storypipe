@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from ..hand_protocol import SkinnedHand
 
 import numpy as np
 
 from .geometry import _rotation_of
 
 def vtk_vs_three_vertex_samples(
-    hand: Any,
+    hand: SkinnedHand,
     pose: dict,
     *,
     tip_bones: tuple[str, ...] = (
@@ -72,7 +72,7 @@ def vtk_vs_three_vertex_samples(
     }
 
 
-def _apply_mcp_splay_search(pose: dict, hand: Any, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
+def _apply_mcp_splay_search(pose: dict, hand: SkinnedHand, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
     """Splay used by the curl search.
 
     Bone translations live in the armature frame. The search was tuned to turn
@@ -115,7 +115,7 @@ def _apply_mcp_splay_search(pose: dict, hand: Any, *, index_deg: float = 0.0, pi
     return out
 
 
-def _apply_mcp_splay(pose: dict, hand: Any, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
+def _apply_mcp_splay(pose: dict, hand: SkinnedHand, *, index_deg: float = 0.0, pinky_deg: float = 0.0) -> dict:
     """Abduct the index and pinky chains around the MCP in their shared parent frame.
 
     The WebXR file parents every finger joint to the armature, so the joint

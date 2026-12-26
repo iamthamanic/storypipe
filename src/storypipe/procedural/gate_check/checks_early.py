@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from ...errors import StoryPipeError
 from .core import INVENTORY_STATUSES, VALID_STATUSES, _private_evidence_root
-from typing import Any
 
 import json
 from pathlib import Path
@@ -22,7 +21,7 @@ def check_g00(*, repo: Path | None = None, require_phr03: bool = False) -> GateR
     baseline = load_baseline()
     head = git_head(root)
     pin = baseline.get("baseline_engine_sha")
-    evidence: dict[str, Any] = {"git_head": head, "baseline_sha": pin}
+    evidence: dict[str, object] = {"git_head": head, "baseline_sha": pin}
 
     pin_errs = verify_asset_pins(baseline, repo=root)
     if pin_errs:

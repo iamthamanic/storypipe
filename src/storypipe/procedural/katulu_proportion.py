@@ -12,7 +12,7 @@ so the measured grip aperture stays the bottle diameter.
 from __future__ import annotations
 
 import json
-from typing import Any
+from .hand_protocol import SkinnedHand
 
 import numpy as np
 
@@ -41,7 +41,7 @@ def _pose_locals(pose: dict) -> dict[str, dict]:
     }
 
 
-def wrist_to_middle_tip_m(hand: Any, pose: dict) -> float:
+def wrist_to_middle_tip_m(hand: SkinnedHand, pose: dict) -> float:
     """Straight-line distance from the wrist joint to the middle fingertip, metres."""
     _V, Wm = hand.skin(_pose_locals(pose))
     inv = np.linalg.inv(Wm[hand.name["wrist"]])
@@ -57,7 +57,7 @@ def slide_object_with_fingers(m_oih: np.ndarray, slide_m: np.ndarray) -> np.ndar
     return out
 
 
-def _slide_finger_rig(hand: Any, pose: dict, slide_m: np.ndarray) -> dict:
+def _slide_finger_rig(hand: SkinnedHand, pose: dict, slide_m: np.ndarray) -> dict:
     """Translate every non-wrist bone by ``slide_m`` in wrist space. Wrist stays."""
     out = json.loads(json.dumps(pose))
     slide = np.asarray(slide_m, dtype=float)
@@ -87,7 +87,7 @@ def _slide_finger_rig(hand: Any, pose: dict, slide_m: np.ndarray) -> dict:
     return out
 
 
-def apply_katulu_length_ratio(hand: Any, pose: dict, inscribed_diameter_mm: float) -> tuple[dict, float, np.ndarray]:
+def apply_katulu_length_ratio(hand: SkinnedHand, pose: dict, inscribed_diameter_mm: float) -> tuple[dict, float, np.ndarray]:
     """Slide the finger rig toward the wrist until wrist→middle tip is 1.79 × D.
 
     Returns the updated pose, the achieved tip distance in metres, and the

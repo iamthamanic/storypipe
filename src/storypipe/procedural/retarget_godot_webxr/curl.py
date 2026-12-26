@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from .math_basis import _anatomical_frame, _nodes_by_name, _qconj
-from typing import Any
 
 import json
 import math
@@ -94,13 +93,13 @@ def _axis_angle_mat(axis: np.ndarray, rad: float) -> np.ndarray:
 
 
 def refine_grip_contact_curl(
-    pose: dict[str, Any],
-    target_rig: dict[str, Any],
+    pose: dict[str, object],
+    target_rig: dict[str, object],
     *,
     side: str,
     curl_deg_by_joint: dict[str, float],
     reason: str = "Compensate Godot rest-pose PIP pre-curl offset against flat WebXR rest.",
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Documented FK palmar curl refinement preserving segment lengths & outgoing axes.
 
     Rigidly rotates each requested joint subtree around its local palmar flexion axis

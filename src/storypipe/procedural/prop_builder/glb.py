@@ -6,7 +6,6 @@ import math
 import numpy as np
 import struct
 from pathlib import Path
-from typing import Any
 
 
 def _srgb_hex_to_linear_rgba(hex_color: str) -> tuple[float, float, float, float]:
@@ -19,7 +18,7 @@ def _srgb_hex_to_linear_rgba(hex_color: str) -> tuple[float, float, float, float
     return (to_lin(r), to_lin(g), to_lin(b), 1.0)
 
 
-def check_mesh_topology(verts: np.ndarray, faces: np.ndarray, weld_decimals: int = 6) -> dict[str, Any]:
+def check_mesh_topology(verts: np.ndarray, faces: np.ndarray, weld_decimals: int = 6) -> dict[str, object]:
     """Check watertightness, non-manifold edges, and signed volume at 1 um weld."""
     _, ids = np.unique(np.round(verts, weld_decimals), axis=0, return_inverse=True)
     wf = ids[faces]

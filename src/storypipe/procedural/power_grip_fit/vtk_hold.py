@@ -1,7 +1,7 @@
 """Rigid OIH distal nudge and final VTK hold coherence pass."""
 from __future__ import annotations
 
-from typing import Any
+from ..hand_protocol import SkinnedHand
 
 import numpy as np
 
@@ -21,7 +21,7 @@ from .metrics import evaluate_grip_hold_metrics, polish_distal_digit_shells
 
 
 def nudge_oih_for_distal_vtk(
-    hand: Any,
+    hand: SkinnedHand,
     pose_wb: dict,
     tgt_rig: dict,
     m_oih: np.ndarray,
@@ -102,7 +102,7 @@ def _vtk_hold_coherent(met: dict) -> bool:
 
 
 def finalize_power_grip_vtk_hold(
-    hand: Any,
+    hand: SkinnedHand,
     pose_wb: dict,
     tgt_rig: dict,
     m_oih: np.ndarray,

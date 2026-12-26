@@ -1,6 +1,7 @@
 """Phase 2 verification/hashing (parallel PNG/WAV + stat cache) and Phase 3 index assembly."""
 from __future__ import annotations
 
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -24,7 +25,11 @@ def build_library_index(lib, specs: list[tuple], raw_rasters: list[tuple[int, ob
     sha_file = _l.sha_file
     read_svg = _l.read_svg
     inspect_svg_file = _l.inspect_svg_file
-    use_fast_path = (sha_file is _util.sha_file) and (read_svg is _svgsafe.read_svg)
+    use_fast_path = (
+        (sha_file is _util.sha_file)
+        and (read_svg is _svgsafe.read_svg)
+        and (inspect_svg_file is _svgsafe.inspect_svg_file)
+    )
 
     # Phase 2: validate & hash unique files (parallel fast path or monkeypatch-compatible sequential path)
     raster_by_idx = {idx: (spec, rkind) for idx, spec, rkind in raw_rasters}
@@ -161,43 +166,42 @@ def build_library_index(lib, specs: list[tuple], raw_rasters: list[tuple[int, ob
                     out.append((f_, na_, p_, mtime_ns_, size_, info_))
                 return out
 
+            def _do_svg_read_chunk(chunk):
+                out = []
+                for rel_, p_, mtime_ns_, size_ in chunk:
+                    data_ = p_.read_bytes()
+                    out.append((rel_, p_, mtime_ns_, size_, hashlib.sha256(data_).hexdigest(), data_))
+                return out
+
             def _chunks(items, n_chunks):
                 if not items:
                     return []
                 step = max(1, (len(items) + n_chunks - 1) // n_chunks)
                 return [items[i:i + step] for i in range(0, len(items), step)]
 
-            # Run GIL-free PNG decoding + WAV checks in threads while SVGs validate sequentially (avoids GIL contention)
-            if wav_misses or png_misses:
-                with ThreadPoolExecutor(max_workers=workers) as ex:
-                    fut_wav = [ex.submit(_do_wav, it) for it in wav_misses]
-                    fut_png = [ex.submit(_do_png_chunk, ch) for ch in _chunks(png_misses, workers * 2)]
-                    for rel_, p_, mtime_ns_, size_ in svg_misses:
-                        h_, ids_ = inspect_svg_file(p_, mtime_ns=mtime_ns_, size=size_)
+            # Overlap GIL-free file reads, SHA-256, PNG decoding & WAV checks in threads while XML sanitizes on main thread
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                fut_wav = [ex.submit(_do_wav, it) for it in wav_misses]
+                fut_png = [ex.submit(_do_png_chunk, ch) for ch in _chunks(png_misses, workers * 2)]
+                fut_svg = [ex.submit(_do_svg_read_chunk, ch) for ch in _chunks(svg_misses, workers * 2)]
+                for fut in fut_svg:
+                    for rel_, p_, mtime_ns_, size_, h_, data_ in fut.result():
+                        ids_ = _svgsafe.inspect_svg_bytes(data_, p_.name)
                         sha_by_path[p_] = h_
                         svg_ids_by_path[p_] = ids_
                         rec = {"kind": "svg", "mtime_ns": mtime_ns_, "size": size_, "sha256": h_}
                         if rel_ in need_ids_rels:
                             rec["ids"] = list(ids_)
                         stat_files[rel_] = rec
-                    for fut in fut_wav:
-                        rel_, p_, mtime_ns_, size_, h_ = fut.result()
-                        sha_by_path[p_] = h_
-                        stat_files[rel_] = {"kind": "wav", "mtime_ns": mtime_ns_, "size": size_, "sha256": h_}
-                    for fut in fut_png:
-                        for f_, na_, p_, mtime_ns_, size_, info_ in fut.result():
-                            png_cache[(f_, na_, p_)] = info_
-                            png_ok.add((p_, na_))
-                            stat_files[f"png:{int(na_)}:{f_}"] = {"kind": "png", "mtime_ns": mtime_ns_, "size": size_, "meta": info_}
-            else:
-                for rel_, p_, mtime_ns_, size_ in svg_misses:
-                    h_, ids_ = inspect_svg_file(p_, mtime_ns=mtime_ns_, size=size_)
+                for fut in fut_wav:
+                    rel_, p_, mtime_ns_, size_, h_ = fut.result()
                     sha_by_path[p_] = h_
-                    svg_ids_by_path[p_] = ids_
-                    rec = {"kind": "svg", "mtime_ns": mtime_ns_, "size": size_, "sha256": h_}
-                    if rel_ in need_ids_rels:
-                        rec["ids"] = list(ids_)
-                    stat_files[rel_] = rec
+                    stat_files[rel_] = {"kind": "wav", "mtime_ns": mtime_ns_, "size": size_, "sha256": h_}
+                for fut in fut_png:
+                    for f_, na_, p_, mtime_ns_, size_, info_ in fut.result():
+                        png_cache[(f_, na_, p_)] = info_
+                        png_ok.add((p_, na_))
+                        stat_files[f"png:{int(na_)}:{f_}"] = {"kind": "png", "mtime_ns": mtime_ns_, "size": size_, "meta": info_}
 
         if stat_dirty:
             lib._save_stat_cache(cp, stat_files)

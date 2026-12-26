@@ -6,7 +6,6 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from ...errors import StoryPipeError
 from ...util import sha_file
@@ -83,7 +82,7 @@ class GateResult:
     gate: str
     status: str
     reasons: list[str] = field(default_factory=list)
-    evidence: dict[str, Any] = field(default_factory=dict)
+    evidence: dict[str, object] = field(default_factory=dict)
     exit_code: int = 0
 
     def to_dict(self) -> dict:
@@ -154,7 +153,7 @@ def verify_private_phr03(baseline: dict) -> list[str]:
     return []
 
 
-def detect_pose_position_drop(*, side: str = "right") -> dict[str, Any]:
+def detect_pose_position_drop(*, side: str = "right") -> dict[str, object]:
     """Reproduce RED-POSE-POSITION-DROP on current blend_bones output.
 
     Handhold free bones carry local ``position``; StoryPipe blend must preserve it.
@@ -189,7 +188,7 @@ def detect_pose_position_drop(*, side: str = "right") -> dict[str, Any]:
     }
 
 
-def detect_prop_mesh_mismatch() -> dict[str, Any]:
+def detect_prop_mesh_mismatch() -> dict[str, object]:
     """Detect RED-PROP-MESH-MISMATCH: job prop dims vs calibrated GLB + renderer load path."""
     baseline = load_baseline()
     bottle = baseline["assets"]["medicine_bottle_calibrated.glb"]

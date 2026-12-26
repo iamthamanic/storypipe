@@ -15,7 +15,7 @@ jobs:
       - name: System deps
         run: sudo apt-get update && sudo apt-get install -y ffmpeg libcairo2 libsndfile1
       - name: Lint (ruff)
-        run: uv run --python ${{ matrix.python }} --locked ruff check src/ tests/
+        run: uv run --python ${{ matrix.python }} --locked ruff check src/ tests/ scripts/
       - name: Max LOC gate (<=300)
         run: uv run --python ${{ matrix.python }} --locked python scripts/max_loc_check.py --max 300 --root src/storypipe
       - name: Tests

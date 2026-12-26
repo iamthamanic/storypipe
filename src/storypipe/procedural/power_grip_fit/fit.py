@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from ..hand_protocol import SkinnedHand
 
 import numpy as np
 
@@ -17,7 +17,7 @@ from .phase_palm import run_palm_closure
 
 
 def fit_power_grip_cylinder(
-    hand: Any,
+    hand: SkinnedHand,
     pose0: dict,
     tgt_rig: dict,
     m_oih0: np.ndarray,

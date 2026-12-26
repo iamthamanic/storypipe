@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from .core import _sha256
-from typing import Any
 
 import json
 from pathlib import Path
@@ -106,7 +105,7 @@ def aggregate(
     gates: tuple[str, ...] | None = None,
     mode: str = "ready",
     allow_dirty: bool = False,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Aggregate gate results. Fail closed.
 
     mode:
