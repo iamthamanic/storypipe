@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import math
 from .math_basis import POSE_FORMAT, POSE_VERSION
-from typing import Any
 
 import json
 from pathlib import Path
@@ -22,7 +21,7 @@ def retarget_pose(
     mapping_pairs: list[dict[str, str]],
     source_commit: str,
     mapping_path: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Retarget one source pose onto the flat WebXR target rig."""
     src_nodes = _nodes_by_name(source_rig)
     tgt_nodes = _nodes_by_name(target_rig)
@@ -78,7 +77,7 @@ def retarget_pose(
         "index-finger-phalanx-proximal",
         "pinky-finger-phalanx-proximal",
     )
-    anat_meta: dict[str, Any] = {"mode": "wrist_basis_fallback"}
+    anat_meta: dict[str, object] = {"mode": "wrist_basis_fallback"}
     if all(lm in tgt_to_src and lm in tgt_nodes and tgt_to_src[lm] in src_rest_m for lm in anat_landmarks):
         sw, sm, si, sp = (tgt_to_src[lm] for lm in anat_landmarks)
         f_src = _anatomical_frame(
@@ -122,7 +121,7 @@ def retarget_pose(
 
     posed_pos: dict[str, np.ndarray] = {}
     r_t_pose: dict[str, np.ndarray] = {}
-    diagnostics: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, object]] = []
 
     # Pass 1: rest-relative anatomical FK positions (axis-angle segment transfer).
     for tname in order:
@@ -201,7 +200,7 @@ def retarget_pose(
                 d["aim_role"] = aim_role
                 d["aim_swing_deg"] = round(ang, 3)
                 break
-    bones_out: list[dict[str, Any]] = []
+    bones_out: list[dict[str, object]] = []
     mapped = set(r_t_pose.keys())
     for tname, r_pose_model in r_t_pose.items():
         tn = tgt_nodes[tname]

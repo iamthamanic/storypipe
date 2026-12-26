@@ -1,7 +1,7 @@
 """VTK 15-region hold metrics and distal digit-shell polish."""
 from __future__ import annotations
 
-from typing import Any
+from ..hand_protocol import SkinnedHand
 
 import numpy as np
 
@@ -22,7 +22,7 @@ from .geometry import (
 
 
 def evaluate_grip_hold_metrics(
-    hand: Any,
+    hand: SkinnedHand,
     pose_hold: dict,
     m_oih: np.ndarray,
     curls: dict[str, float],
@@ -119,7 +119,7 @@ def evaluate_grip_hold_metrics(
 
 
 def polish_distal_digit_shells(
-    hand: Any,
+    hand: SkinnedHand,
     pose_wb: dict,
     tgt_rig: dict,
     m_oih: np.ndarray,

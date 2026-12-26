@@ -5,7 +5,6 @@ import math
 from .glb import _build_lathe_geometry, _sha256_file, _write_single_mesh_glb, check_mesh_topology
 from pathlib import Path
 from storypipe.procedural.katulu_proportion import BOTTLE_BODY_HEIGHT_PER_DIAMETER, CAP_DIAMETER_PER_DIAMETER, CAP_HEIGHT_PER_DIAMETER
-from typing import Any
 
 
 def build_watertight_medicine_bottle(
@@ -17,7 +16,7 @@ def build_watertight_medicine_bottle(
     body_y_range: tuple[float, float] | None = None,
     cap_diameter_per_d: float | None = None,
     cap_height_per_d: float | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Build watertight Katulu medicine bottle GLB with conical shoulder, neck, cap, and label/cross colors."""
     d_m = float(body_d_mm) / 1000.0
     body_r = 0.5 * d_m
@@ -96,7 +95,7 @@ def build_watertight_medicine_bottle(
     )
 
     total_h = y_cap1 - y_bot
-    spec: dict[str, Any] = {
+    spec: dict[str, object] = {
         "schema": "g02b.prop_manifest/2",
         "status": "KANDIDAT",
         "asset_id": "medicine_bottle_cup_retarget",
@@ -144,7 +143,7 @@ def build_watertight_reagent_flask(
     grip_height_mm: float | None = None,
     segs: int = 48,
     body_y_range: tuple[float, float] | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Build 2nd reuse prop (flared-base lab reagent flask) with IDENTICAL grip zone."""
     d_m = float(grip_d_mm) / 1000.0
     grip_r = 0.5 * d_m

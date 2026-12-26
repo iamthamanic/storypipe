@@ -28,10 +28,13 @@ def s_mix(prod):
               **({"sfx": sfx} if sfx else {})}
     key = sha_json(inputs)
     out = prod.out("audio/mix.wav")
+    dry = prod.out("audio/dialogue_dry.wav")
     cached = prod.cache / "mix" / f"{key}.wav"
+    cached_dry = prod.cache / "mix" / f"{key}_dry.wav"
     with prod.tr.step("mix", "dialogue_mix_loudnorm", loudnorm, inputs={"key": key}, params=ld) as r:
-        if cached.is_file() and "mix" not in prod.force_stages:
+        if cached.is_file() and cached_dry.is_file() and "mix" not in prod.force_stages:
             shutil.copyfile(cached, out)
+            shutil.copyfile(cached_dry, dry)
             r["reason"], r["status"] = "cache_hit", "cached"
         else:
             bus = np.zeros(tl["total_samples"], dtype=np.float32)
@@ -52,7 +55,6 @@ def s_mix(prod):
             if sfx:
                 bus = bus + fxbus
                 prod.state["sfx_bus"] = fxbus
-            dry = prod.out("audio/dialogue_dry.wav")
             write_pcm16(dry, bus, fm["sample_rate"])
             tmp = prod.out("audio/mix_norm.wav")
             loudnorm(dry, tmp, ld["target_lufs"], ld["true_peak_db"], ld["lra"], fm["sample_rate"], fm["audio_channels"])
@@ -62,6 +64,7 @@ def s_mix(prod):
             tmp.unlink()
             cached.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out, cached)
+            shutil.copyfile(dry, cached_dry)
             r["reason"] = "forced" if "mix" in prod.force_stages else "cache_miss"
         meas = measure_loudness(out)
         r["outputs"] = [out]

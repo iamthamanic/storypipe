@@ -62,6 +62,7 @@ def validate_rig(rig: dict) -> list[str]:
     if isinstance(poses, dict):
         limbs = set((sk or {}).get("limbs", {}))
         hands = set(rig.get("hands") or {})
+        parts_map = rig.get("parts") or {}
         for name, spec in poses.items():
             if not isinstance(spec, dict):
                 errs.append(f"pose {name} must be an object")
@@ -81,7 +82,12 @@ def validate_rig(rig: dict) -> list[str]:
                         elif jn not in ("shoulder", "elbow") or not isinstance(v, (int, float)) or abs(v) > 360:
                             errs.append(f"pose {name}: {lid}.{jn} must be shoulder/elbow degrees or one of {LIMB_SCALES}")
                 for hid, shape in (part.get("hands") or {}).items():
-                    if shape not in hands:
+                    part_key = "hand_r" if hid == "right_hand" else "hand_l" if hid == "left_hand" else hid
+                    if (
+                        shape not in hands
+                        and shape not in (parts_map.get(part_key) or {})
+                        and shape not in (parts_map.get(hid) or {})
+                    ):
                         errs.append(f"pose {name}: hand shape {shape} not in rig hands")
                 for k in ("torso", "head"):
                     if k in part and (not isinstance(part[k], (int, float)) or abs(part[k]) > 90):

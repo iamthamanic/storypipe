@@ -3,7 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable, TypeVar
+
+from ..hand_protocol import SkinnedHand
+
+_StateT = TypeVar("_StateT")
 
 import numpy as np
 
@@ -75,7 +79,7 @@ def _rot_xz(rx: float, rz: float) -> np.ndarray:
     return Rz @ Rx
 
 
-def _hand_extents_mm(hand: Any, pose: dict) -> tuple[float, float]:
+def _hand_extents_mm(hand: SkinnedHand, pose: dict) -> tuple[float, float]:
     """Return (wrist_local_Z_span_mm, max_wrist_radius_mm) of skinned hand."""
     loc = {b["name"]: {"rotation": b["quaternion"], "translation": b["position"]} for b in pose["bones"]}
     Vp, Wm = hand.skin(loc)
@@ -93,7 +97,7 @@ def hard_constraints_allow(*, pen_mm: float, self_intersections: int, pen_cap_mm
     return float(pen_mm) <= float(pen_cap_mm) + 1e-6
 
 
-def choose_lower_loss(best_loss: float, best_state: Any, trial_loss: float, trial_state: Any) -> tuple[float, Any]:
+def choose_lower_loss(best_loss: float, best_state: _StateT, trial_loss: float, trial_state: _StateT) -> tuple[float, _StateT]:
     """Keep the better start. A worse alternate start does not replace it."""
     if float(trial_loss) < float(best_loss):
         return float(trial_loss), trial_state
@@ -120,12 +124,12 @@ def _rotation_of(matrix: np.ndarray) -> np.ndarray:
     return rot
 
 
-def region_quota_floor(value: Any) -> int:
+def region_quota_floor(value: int | float | str | None) -> int:
     """None means the field was absent. A measured 0 stays 0."""
     return 11 if value is None else int(value)
 
 
-def _finite_or_missing(value: Any, missing: float) -> float:
+def _finite_or_missing(value: int | float | str | None, missing: float) -> float:
     """A numeric 0 is a real measurement. None and non-finite values are missing."""
     if value is None:
         return missing

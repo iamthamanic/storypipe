@@ -103,12 +103,12 @@ def run_ten_stage_loop(
                     wq = _quat_slerp(w_ext_quat, wq0, _smoothstep(u / 0.28))
                 elif u < 0.78:
                     k7 = _smoothstep((u - 0.28) / 0.50)
-                    yaw_d = 192.0 + (106.0 - 192.0) * k7
+                    yaw_d = 192.0 + (94.0 - 192.0) * k7
                     pitch_d = 14.0 * k7
                     wp, wq, _ = _rolled_wrist(yaw_d, pitch_d)
                 else:
                     k7b = _smoothstep((u - 0.78) / 0.22)
-                    yaw_d = 106.0 + (125.0 - 106.0) * k7b
+                    yaw_d = 94.0 + (125.0 - 94.0) * k7b
                     pitch_d = 14.0 + (10.0 - 14.0) * k7b
                     wp, wq, _ = _rolled_wrist(yaw_d, pitch_d)
                 w_m = _mat_from(wp, wq)

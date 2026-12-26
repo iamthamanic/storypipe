@@ -21,7 +21,7 @@ def tag(x):
     return f"{{{NS}}}{x}"
 
 
-def sanitize_text(raw: str, name: str):
+def _sanitize_and_ids(raw: str, name: str, *, collect_ids: bool) -> tuple[ET.Element, frozenset[str]]:
     low = raw.lower()
     for s in FORBIDDEN:
         if s in low:
@@ -30,17 +30,33 @@ def sanitize_text(raw: str, name: str):
         el = DET.fromstring(raw)
     except (ET.ParseError, DefusedXmlException) as e:
         raise StoryPipeError("UNSAFE_SVG", f"{name}: XML parse error {e}")
+    has_url = "url(" in low
+    has_href = "href" in low
+    ids: list[str] = []
     for node in el.iter():
         attrib = node.attrib
         if not attrib:
             continue
+        if collect_ids:
+            nid = attrib.get("id")
+            if nid:
+                ids.append(nid)
         for key, val in attrib.items():
-            k = key.rsplit("}", 1)[-1].lower() if "}" in key else key.lower()
+            if "}" in key:
+                k = key.rsplit("}", 1)[-1].lower()
+            elif key[0] in ("o", "O") or (has_href and ("h" in key or "H" in key)) or (has_url and "url(" in val):
+                k = key.lower()
+            else:
+                continue
             if (k.startswith("on")
                     or (k == "href" and not val.startswith("#"))
                     or ("url(" in val and "url(#" not in val)):
                 raise StoryPipeError("UNSAFE_SVG", f"{name}: unsafe attribute {k}")
-    return el
+    return el, frozenset(ids) if collect_ids else frozenset()
+
+
+def sanitize_text(raw: str, name: str) -> ET.Element:
+    return _sanitize_and_ids(raw, name, collect_ids=False)[0]
 
 
 @lru_cache(maxsize=32768)
@@ -64,8 +80,18 @@ def _inspect_svg(path: str, mtime_ns: int, size: int) -> tuple[str, frozenset[st
         raw = data.decode("utf-8")
     except UnicodeDecodeError as e:
         raise StoryPipeError("UNSAFE_SVG", f"{p.name}: invalid UTF-8 ({e})") from None
-    el = sanitize_text(raw, p.name)
-    return h, frozenset(n.get("id") for n in el.iter() if n.get("id"))
+    _, ids = _sanitize_and_ids(raw, p.name, collect_ids=True)
+    return h, ids
+
+
+def inspect_svg_bytes(data: bytes, name: str) -> frozenset[str]:
+    """Validate pre-read SVG bytes and collect element IDs in a single XML pass."""
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise StoryPipeError("UNSAFE_SVG", f"{name}: invalid UTF-8 ({e})") from None
+    _, ids = _sanitize_and_ids(raw, name, collect_ids=True)
+    return ids
 
 
 def inspect_svg_file(path: Path, *, mtime_ns: int | None = None, size: int | None = None) -> tuple[str, frozenset[str]]:
