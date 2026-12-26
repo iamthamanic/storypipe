@@ -12,7 +12,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 FREEZE = REPO / "experimental/procedural-hand-three/src/g02cd_freeze.py"
-GRIP_FIT = REPO / "src/storypipe/procedural/power_grip_fit.py"
+GRIP_FIT_DIR = REPO / "src/storypipe/procedural/power_grip_fit"
 
 
 def test_g02cd_freeze_uses_sha256_file_not_undefined_helper() -> None:
@@ -43,14 +43,11 @@ def test_g02cd_freeze_sha256_file_roundtrip(tmp_path: Path) -> None:
 
 
 def test_power_grip_fit_better_defined_before_first_use() -> None:
-    """Regression: coupled Nelder-Mead path must not call _better before its def (086316c1 bug)."""
-    text = GRIP_FIT.read_text(encoding="utf-8")
-    if "_better(" not in text:
-        pytest.skip("simplified fit_power_grip_cylinder has no _better helper")
-    first_call = text.index("_better(")
-    def_match = re.search(r"\n    def _better\(", text)
-    assert def_match is not None, "_better must be defined inside fit_power_grip_cylinder"
-    assert def_match.start() < first_call, "_better definition must precede first call"
+    """Regression: coupled Nelder-Mead path must not call better() before FitContext defines it."""
+    ctx_text = (GRIP_FIT_DIR / "context.py").read_text(encoding="utf-8")
+    assert re.search(r"\n    def better\(", ctx_text) is not None, "FitContext.better must be defined in context.py"
+    coupled_text = (GRIP_FIT_DIR / "phase_coupled.py").read_text(encoding="utf-8")
+    assert "ctx.better(" in coupled_text, "phase_coupled must use FitContext.better"
 
 
 def test_measure_contact_rejects_stale_json_after_crash(tmp_path: Path) -> None:

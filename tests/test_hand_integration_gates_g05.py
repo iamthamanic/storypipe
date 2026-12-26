@@ -35,7 +35,8 @@ def test_no_stale_tracked_g05_result():
 
 
 def test_repro_does_not_target_tracked_pointer():
-    poc = (REPO / "src/storypipe/procedural/poc.py").read_text(encoding="utf-8")
+    poc_dir = REPO / "src/storypipe/procedural/poc"
+    poc = "\n".join(p.read_text(encoding="utf-8") for p in sorted(poc_dir.glob("*.py")))
     assert 'reports / "PROCEDURAL_HAND_VISUAL_REVIEW_POINTER.md"' not in poc
     assert "VISUAL_REVIEW_POINTER.md" in poc
 
