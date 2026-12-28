@@ -199,6 +199,21 @@ def cmd_preflight(args):
 
 
 def cmd_review(args):
+    """Review command dispatcher: show (default), export, or serve."""
+    review_cmd = getattr(args, "review_cmd", None)
+    # Handle subcommands
+    if review_cmd == "export":
+        from ..review_ui import cmd_review_export
+        return cmd_review_export(args)
+    if review_cmd == "serve":
+        from ..review_ui import cmd_review_serve
+        return cmd_review_serve(args)
+    # Default: show review.json (original behavior or explicit 'show' subcommand)
+    if review_cmd not in (None, "show"):
+        raise StoryPipeError("USAGE", f"unknown review subcommand: {review_cmd}")
+    # Need run arg for show
+    if not hasattr(args, "run") or not args.run:
+        raise StoryPipeError("USAGE", "review show requires a run argument")
     from ..util import load_json
     run = _resolve_run(args, args.run)
     rp = run / "review.json"
