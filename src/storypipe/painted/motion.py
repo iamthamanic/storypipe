@@ -86,9 +86,14 @@ def _driver_rot(rig: dict, driver: str, frame: int, posed: dict) -> float:
 
 def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w: float,
             clip_keys: list | None, clip_t: int, frame: int, swaps: dict | None = None,
-            flight: dict | None = None, frozen: dict | None = None) -> dict:
-    """Return {part: {matrix, opacity, art, z, pivot, world_pivot}} in rig space, parents before children."""
-    parts = parts_of(rig, view)
+            flight: dict | None = None, frozen: dict | None = None,
+            extra_parts: dict[str, dict] | None = None,
+            rot_overrides: dict[str, float] | None = None,
+            hidden: set[str] | None = None) -> dict:
+    """Return {part: {matrix, opacity, art, z, pivot, pivot_world}} in rig space, parents before children."""
+    parts = dict(parts_of(rig, view))
+    if extra_parts:
+        parts.update(extra_parts)
     if not parts:
         return {}
     a = pose_painted(rig, pose_from, view)
@@ -113,7 +118,10 @@ def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w:
         delayed = _driver_rot(rig, driver, max(0, frame - delay), posed) if driver else 0.0
         mot = _motion(rig, name, frame, now, delayed)
         xf = posed.get(name) or _xf({})
-        xf = {**xf, "dx": xf["dx"] + mot["dx"], "dy": xf["dy"] + mot["dy"], "rot": xf["rot"] + mot["rot"]}
+        rot = xf["rot"] + mot["rot"]
+        if rot_overrides and name in rot_overrides:
+            rot = float(rot_overrides[name])
+        xf = {**xf, "dx": xf["dx"] + mot["dx"], "dy": xf["dy"] + mot["dy"], "rot": rot}
         pivot = p.get("pivot") or [0, 0]
         at = p.get("at") or [0, 0]
         fl = flight.get(name) or _xf({})
@@ -139,6 +147,8 @@ def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w:
         else:
             mat = attached
             opacity = xf["opacity"]
+        if hidden and name in hidden:
+            opacity = 0.0
         world[name] = mat
         local_rot[name] = xf["rot"]
         art = (swaps or {}).get(name) or p.get("art")
@@ -147,7 +157,9 @@ def resolve(rig: dict, view: str, pose_from: str | None, pose_to: str | None, w:
     out = {}
     for name in sorted(parts, key=lambda n: (parts[n].get("_z", 10), n)):
         p = parts[name]
-        px, py = rm.apply(p["_mat"], float((p.get("pivot") or [0, 0])[0]), float((p.get("pivot") or [0, 0])[1]))
+        pv = p.get("pivot") or [0, 0]
+        pv_x, pv_y = float(pv[0]), float(pv[1])
+        px, py = rm.apply(p["_mat"], pv_x, pv_y)
         out[name] = {"matrix": p["_mat"], "opacity": p["_opacity"], "art": p.get("_art") or p.get("art"),
-                     "z": p.get("_z", 10), "pivot_world": [px, py]}
+                     "z": p.get("_z", 10), "pivot": [pv_x, pv_y], "pivot_world": [px, py]}
     return out

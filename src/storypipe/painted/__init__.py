@@ -31,3 +31,9 @@ from .motion import (
     pose_painted as pose_painted,
     resolve as resolve,
 )
+from .rig_bridge import (
+    HAND_ALIASES as HAND_ALIASES,
+    merge_painted_outfit as merge_painted_outfit,
+    painted_pose_exports as painted_pose_exports,
+    solve_painted_ik as solve_painted_ik,
+)

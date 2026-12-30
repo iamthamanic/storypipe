@@ -51,6 +51,8 @@ def collect_manifest_specs(lib) -> tuple[list[tuple], list[tuple[int, object, st
                 arts = dict(vs.get("swap") or {})
                 arts.update({l["name"]: l["art"] for l in vs.get("add") or []})
                 for nm, rel in sorted(arts.items()):
+                    if not rel:
+                        continue
                     add(f"character/{rig}/outfit/{oname}/{angle}/{nm}", rel, "outfit", f"{rig} outfit '{oname}' layer {nm} at {angle}",
                         layer=11, rig=rig, angle=angle, outfit=oname, viewBox=r.get("canvas", [0, 0, 300, 460]),
                         status=o.get("status", r.get("status", "draft")), source=o.get("source", r.get("source", m.get("default_source", "unspecified"))))
