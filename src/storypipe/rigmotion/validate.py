@@ -67,7 +67,8 @@ def validate_rig(rig: dict) -> list[str]:
             if not isinstance(spec, dict):
                 errs.append(f"pose {name} must be an object")
                 continue
-            if spec and sk is None and set(spec) - {"painted", "angles"}:
+            no_sk_allowed = {"painted", "angles", "ik", "hands", "parts"} if rig.get("painted_parts") else {"painted", "angles"}
+            if spec and sk is None and set(spec) - no_sk_allowed:
                 errs.append(f"pose {name} has joint data but the rig has no skeleton")
             for k in sorted(set(spec) - POSE_KEYS):
                 errs.append(f"pose {name}: unknown key {k} (allowed: {', '.join(sorted(POSE_KEYS))})")

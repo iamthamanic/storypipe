@@ -54,6 +54,8 @@ def pose_spec(rig: dict, name: str | None, angle: str) -> dict:
     chains_src = (rig.get("skeleton") or {}).get("ik_chains") or {}
     if ik and chains_src:
         spec = resolve_ik(rig, angle, spec, ik)
+    elif ik and (rig.get("painted_ik_chains") or rig.get("painted_parts")):
+        spec["ik"] = ik
     # Normalize jaw_deg → rot so downstream always sees joint channels
     if spec.get("joints"):
         spec["joints"] = {n: joint_values(v) for n, v in spec["joints"].items()}
