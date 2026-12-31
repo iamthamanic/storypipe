@@ -141,7 +141,22 @@ def build_parser():
     x.add_argument("--by"); x.add_argument("--note")
     chs.add_parser("list", parents=[nested])
     ch.set_defaults(fn=cmd_character)
-    s = sub.add_parser("review", parents=[common], help="review packet of a run"); s.add_argument("run"); s.set_defaults(fn=cmd_review)
+    # Review command with subcommands: show (default), export, serve
+    r = sub.add_parser("review", parents=[common], help="review packet, HTML export, or local review server")
+    rsub = r.add_subparsers(dest="review_cmd")
+    # Default: show review.json (original behavior)
+    x = rsub.add_parser("show", parents=[nested], help="show review.json (default if no subcommand)")
+    x.add_argument("run")
+    # Export: single-file HTML
+    x = rsub.add_parser("export", parents=[nested], help="export single-file HTML for review")
+    x.add_argument("run")
+    x.add_argument("--out", "-o", help="output HTML path (default: <run>/review_ui.html)")
+    # Serve: local HTTP server
+    x = rsub.add_parser("serve", parents=[nested], help="start local review server with live edit sync")
+    x.add_argument("run")
+    x.add_argument("--port", type=int, default=8787, help="server port (default 8787)")
+    x.add_argument("--no-browser", action="store_true", help="do not open browser automatically")
+    r.set_defaults(fn=cmd_review)
     s = sub.add_parser("animqa", parents=[common], help="(0.5.1/0.7) animation quality diagnostics (JSON+MD; never artistic approval)")
     s.add_argument("run"); s.add_argument("--out", help="output directory (default: runs/<episode>/annotations/<run_id>/animqa)")
     s.add_argument("--landmarks", help="optional landmarks JSON {frame:{name:[x,y]}}")
@@ -224,6 +239,9 @@ def _handle_clip(rest: list[str]) -> int:
         return 1
 
 
+REVIEW_SUBCOMMANDS = {"show", "export", "serve", "-h", "--help"}
+
+
 def main(argv=None):
     ap = build_parser()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -231,6 +249,9 @@ def main(argv=None):
         return _handle_clip(argv[1:])
     if len(argv) >= 2 and argv[0] == "voice" and argv[1] not in VOICE_SUBCOMMANDS and not argv[1].startswith("-"):
         argv.insert(1, "synth")  # 0.1 compatibility: 'storypipe voice <episode>'
+    # Backwards compatibility: 'storypipe review <run>' -> 'storypipe review show <run>'
+    if len(argv) >= 2 and argv[0] == "review" and argv[1] not in REVIEW_SUBCOMMANDS and not argv[1].startswith("-"):
+        argv.insert(1, "show")
     args = ap.parse_args(argv)
     try:
         return args.fn(args)
